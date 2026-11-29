@@ -93,9 +93,9 @@ run(npxCmd, [
   '--assets-dest', 'android/app/src/main/res'
 ], driverDir);
 
-run(gradlewCmd, ['assembleDebug'], driverAndroidDir);
+run(gradlewCmd, ['assembleRelease'], driverAndroidDir);
 
-const driverApkSrc = path.join(driverAndroidDir, 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk');
+const driverApkSrc = path.join(driverAndroidDir, 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk');
 const driverApkDest = path.join(buildApksDir, 'CT-Mart-Driver.apk');
 
 if (fs.existsSync(driverApkSrc)) {
