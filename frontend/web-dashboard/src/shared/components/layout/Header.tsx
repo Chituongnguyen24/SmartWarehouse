@@ -28,7 +28,7 @@ interface HeaderProps {
   onToggleMobileMenu?: () => void;
 }
 
-const Header: React.FC<HeaderProps> = ({ title, onToggleMobileMenu }) => {
+const Header: React.FC<HeaderProps> = ({ onToggleMobileMenu }) => {
   const { user } = useAuth();
   const {
     warehouses,
@@ -109,7 +109,6 @@ const Header: React.FC<HeaderProps> = ({ title, onToggleMobileMenu }) => {
           >
             <Menu size={20} />
           </button>
-          <div className="page-title">{title}</div>
 
           {/* Warehouse Selector for ADMIN */}
           {isAdmin && (

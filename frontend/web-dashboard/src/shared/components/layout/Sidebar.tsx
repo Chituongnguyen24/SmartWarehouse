@@ -1,11 +1,10 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { 
   LayoutDashboard, 
   Package, 
   Boxes, 
   Wifi, 
-  AlertTriangle, 
   ArrowUpRight, 
   ArrowDownLeft,
   TrendingUp, 
@@ -14,15 +13,8 @@ import {
   BarChart3, 
   Users,
   Settings,
-  Leaf,
   LogOut,
   Send,
-  Shield,
-  Inbox,
-  Clock,
-  Search,
-  Grid3X3,
-  ShoppingCart,
   Building2,
   Activity,
   Receipt,
@@ -30,6 +22,7 @@ import {
   Tag,
   FolderTree,
   MessageSquare,
+  ChevronDown,
   X
 } from 'lucide-react';
 import { useAuth, ROLE_LABELS, type UserRole } from '@/features/auth';
@@ -38,47 +31,93 @@ interface MenuItem {
   path: string;
   label: string;
   icon: React.ReactNode;
-  section: string;
   allowedRoles: UserRole[];
-  badge?: string;
 }
 
-const menuItems: MenuItem[] = [
-  // QUẢN LÝ KHO (ADMIN + WAREHOUSE_MANAGER)
-  { path: '/', label: 'Dashboard Tổng quan', icon: <LayoutDashboard size={18} />, section: 'QUẢN LÝ KHO', allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
-  { path: '/inventory', label: 'Sản phẩm & Tồn kho', icon: <Layers size={18} />, section: 'QUẢN LÝ KHO', allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
-  { path: '/inbound', label: 'Nhập kho', icon: <ArrowDownLeft size={18} />, section: 'QUẢN LÝ KHO', allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
-  { path: '/outbound', label: 'Xuất kho', icon: <ArrowUpRight size={18} />, section: 'QUẢN LÝ KHO', allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
-  { path: '/demand-forecast', label: 'Đề xuất nhập kho', icon: <TrendingUp size={18} />, section: 'QUẢN LÝ KHO', allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
-  { path: '/staff', label: 'Nhân viên Trực kho', icon: <Users size={18} />, section: 'QUẢN LÝ KHO', allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
-  { path: '/iot-controller', label: 'Giám sát IoT & Nhiệt ẩm', icon: <Wifi size={18} />, section: 'QUẢN LÝ KHO', allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
-  { path: '/orders', label: 'Tiếp nhận & Điều phối Đơn', icon: <Send size={18} />, section: 'QUẢN LÝ KHO', allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'] },
-  { path: '/sales?tab=chat', label: 'Hỗ trợ & Chat Khách hàng', icon: <MessageSquare size={18} />, section: 'QUẢN LÝ KHO', allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'] },
-  { path: '/reports', label: 'Báo cáo Thống kê', icon: <BarChart3 size={18} />, section: 'BÁO CÁO', allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
-  { path: '/cod-reconciliation', label: 'Đối soát Quỹ COD', icon: <Receipt size={18} />, section: 'BÁO CÁO', allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
+interface MenuHub {
+  id: string;
+  label: string;
+  icon: React.ReactNode;
+  allowedRoles: UserRole[];
+  items: MenuItem[];
+}
 
-  // QUẢN LÝ BÁN HÀNG
-  { path: '/sales', label: 'Đơn hàng Online & Tư vấn', icon: <Package size={18} />, section: 'QUẢN LÝ BÁN HÀNG', allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'] },
-  { path: '/products', label: 'Danh mục Sản phẩm', icon: <Boxes size={18} />, section: 'QUẢN LÝ BÁN HÀNG', allowedRoles: ['ADMIN', 'SALES_STAFF'] },
-  { path: '/categories', label: 'Quản lý Ngành hàng', icon: <FolderTree size={18} />, section: 'QUẢN LÝ BÁN HÀNG', allowedRoles: ['ADMIN', 'SALES_STAFF'] },
-  { path: '/flash-sale', label: 'Chương trình Flash Sale', icon: <Zap size={18} />, section: 'QUẢN LÝ BÁN HÀNG', allowedRoles: ['ADMIN', 'SALES_STAFF'] },
-  { path: '/vouchers', label: 'Mã Giảm Giá & Voucher', icon: <Tag size={18} />, section: 'QUẢN LÝ BÁN HÀNG', allowedRoles: ['ADMIN', 'SALES_STAFF'] },
-  { path: '/demand-forecast', label: 'Dự báo Tiêu thụ', icon: <TrendingUp size={18} />, section: 'QUẢN LÝ BÁN HÀNG', allowedRoles: ['ADMIN', 'SALES_STAFF', 'WAREHOUSE_MANAGER'] },
+const pinnedItems: MenuItem[] = [
+  { path: '/', label: 'Dashboard Tổng quan', icon: <LayoutDashboard size={17} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
+];
 
-
-  // QUẢN TRỊ HỆ THỐNG (ADMIN only)
-  { path: '/users', label: 'Quản lý Người dùng', icon: <Users size={18} />, section: 'QUẢN TRỊ HỆ THỐNG', allowedRoles: ['ADMIN'] },
-  { path: '/suppliers', label: 'Nhà cung cấp', icon: <Building2 size={18} />, section: 'QUẢN TRỊ HỆ THỐNG', allowedRoles: ['ADMIN'] },
-  { path: '/audit-log', label: 'Nhật ký Hệ thống', icon: <Activity size={18} />, section: 'QUẢN TRỊ HỆ THỐNG', allowedRoles: ['ADMIN'] },
-  { path: '/settings', label: 'Cài đặt Hệ thống', icon: <Settings size={18} />, section: 'QUẢN TRỊ HỆ THỐNG', allowedRoles: ['ADMIN'] },
-
-  // NHÂN VIÊN KHO - Tinh gọn đúng 3 chức năng cốt lõi, loại bỏ các mục trùng lặp
-  { path: '/orders', label: 'Soạn hàng & Bàn giao', icon: <Boxes size={18} />, section: 'NHÂN VIÊN KHO', allowedRoles: ['WAREHOUSE_STAFF'] },
-  { path: '/iot-controller', label: 'Điều khiển Kệ IoT', icon: <Wifi size={18} />, section: 'NHÂN VIÊN KHO', allowedRoles: ['WAREHOUSE_STAFF'] },
-  { path: '/inventory', label: 'Tồn kho & Vị trí kệ', icon: <Layers size={18} />, section: 'NHÂN VIÊN KHO', allowedRoles: ['WAREHOUSE_STAFF'] },
-
-  // TÀI XẾ
-  { path: '/transport', label: 'Tối ưu vận chuyển', icon: <Truck size={18} />, section: 'VẬN HÀNH KHO', allowedRoles: ['DRIVER'] },
+const menuHubs: MenuHub[] = [
+  {
+    id: 'warehouse',
+    label: 'Kho Vận & IoT',
+    icon: <Boxes size={17} />,
+    allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'],
+    items: [
+      { path: '/inventory', label: 'Sản phẩm & Tồn kho', icon: <Layers size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
+      { path: '/inbound', label: 'Nhập kho', icon: <ArrowDownLeft size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
+      { path: '/outbound', label: 'Xuất kho', icon: <ArrowUpRight size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
+      { path: '/demand-forecast', label: 'Dự báo & Đề xuất (ROP)', icon: <TrendingUp size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'] },
+      { path: '/iot-controller', label: 'Giám sát IoT & Nhiệt ẩm', icon: <Wifi size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
+    ],
+  },
+  {
+    id: 'sales',
+    label: 'Đơn Hàng & Bán Hàng',
+    icon: <Package size={17} />,
+    allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'],
+    items: [
+      { path: '/orders', label: 'Tiếp nhận & Điều phối Đơn', icon: <Send size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'] },
+      { path: '/sales', label: 'Đơn hàng Online & Tư vấn', icon: <Package size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'] },
+      { path: '/sales?tab=chat', label: 'Hỗ trợ & Chat Khách hàng', icon: <MessageSquare size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'] },
+      { path: '/products', label: 'Danh mục Sản phẩm', icon: <Boxes size={16} />, allowedRoles: ['ADMIN', 'SALES_STAFF'] },
+      { path: '/categories', label: 'Quản lý Ngành hàng', icon: <FolderTree size={16} />, allowedRoles: ['ADMIN', 'SALES_STAFF'] },
+      { path: '/flash-sale', label: 'Chương trình Flash Sale', icon: <Zap size={16} />, allowedRoles: ['ADMIN', 'SALES_STAFF'] },
+      { path: '/vouchers', label: 'Mã Giảm Giá & Voucher', icon: <Tag size={16} />, allowedRoles: ['ADMIN', 'SALES_STAFF'] },
+    ],
+  },
+  {
+    id: 'reports',
+    label: 'Báo Cáo & Tài Chính',
+    icon: <BarChart3 size={17} />,
+    allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'],
+    items: [
+      { path: '/reports', label: 'Báo cáo Thống kê', icon: <BarChart3 size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
+      { path: '/cod-reconciliation', label: 'Đối soát Quỹ COD', icon: <Receipt size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
+    ],
+  },
+  {
+    id: 'system',
+    label: 'Nhân Sự & Hệ Thống',
+    icon: <Settings size={17} />,
+    allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'],
+    items: [
+      { path: '/staff', label: 'Nhân viên Trực kho', icon: <Users size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
+      { path: '/users', label: 'Quản lý Người dùng', icon: <Users size={16} />, allowedRoles: ['ADMIN'] },
+      { path: '/suppliers', label: 'Nhà cung cấp', icon: <Building2 size={16} />, allowedRoles: ['ADMIN'] },
+      { path: '/audit-log', label: 'Nhật ký Hệ thống', icon: <Activity size={16} />, allowedRoles: ['ADMIN'] },
+      { path: '/settings', label: 'Cài đặt Hệ thống', icon: <Settings size={16} />, allowedRoles: ['ADMIN'] },
+    ],
+  },
+  {
+    id: 'staff-ops',
+    label: 'Nhân Viên Kho',
+    icon: <Boxes size={17} />,
+    allowedRoles: ['WAREHOUSE_STAFF'],
+    items: [
+      { path: '/orders', label: 'Soạn hàng & Bàn giao', icon: <Boxes size={16} />, allowedRoles: ['WAREHOUSE_STAFF'] },
+      { path: '/iot-controller', label: 'Điều khiển Kệ IoT', icon: <Wifi size={16} />, allowedRoles: ['WAREHOUSE_STAFF'] },
+      { path: '/inventory', label: 'Tồn kho & Vị trí kệ', icon: <Layers size={16} />, allowedRoles: ['WAREHOUSE_STAFF'] },
+    ],
+  },
+  {
+    id: 'driver-ops',
+    label: 'Vận Hành Giao Hàng',
+    icon: <Truck size={17} />,
+    allowedRoles: ['DRIVER'],
+    items: [
+      { path: '/transport', label: 'Tối ưu vận chuyển', icon: <Truck size={16} />, allowedRoles: ['DRIVER'] },
+    ],
+  },
 ];
 
 interface SidebarProps {
@@ -92,15 +131,14 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => {
   const location = useLocation();
   const currentRole = user?.role || 'ADMIN';
 
-  // Filter items by role — each role sees only its own section
-  const visibleItems = menuItems.filter(item => item.allowedRoles.includes(currentRole));
-
-  // Group by section
-  const sections = visibleItems.reduce<Record<string, MenuItem[]>>((acc, item) => {
-    if (!acc[item.section]) acc[item.section] = [];
-    acc[item.section].push(item);
-    return acc;
-  }, {});
+  const visiblePinned = pinnedItems.filter(item => item.allowedRoles.includes(currentRole));
+  const visibleHubs = menuHubs
+    .filter(hub => hub.allowedRoles.includes(currentRole))
+    .map(hub => ({
+      ...hub,
+      items: hub.items.filter(item => item.allowedRoles.includes(currentRole)),
+    }))
+    .filter(hub => hub.items.length > 0);
 
   const handleLogout = () => {
     logout();
@@ -115,7 +153,37 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => {
       const currentTab = currentParams.get('tab') || 'tasks';
       return location.pathname === url.pathname && currentTab === itemTab;
     }
+    if (itemPath === '/sales' && location.pathname === '/sales') {
+      const currentTab = new URLSearchParams(location.search).get('tab');
+      return currentTab !== 'chat';
+    }
     return location.pathname === itemPath;
+  };
+
+  const [openHubs, setOpenHubs] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    for (const hub of visibleHubs) {
+      if (hub.items.some(it => isItemActive(it.path))) {
+        initial[hub.id] = true;
+      }
+    }
+    // Default expand first hub if none active (e.g. on '/')
+    if (Object.keys(initial).length === 0 && visibleHubs[0]) {
+      initial[visibleHubs[0].id] = true;
+    }
+    return initial;
+  });
+
+  // Auto-expand the hub containing the active route on navigation
+  useEffect(() => {
+    const activeHub = visibleHubs.find(hub => hub.items.some(it => isItemActive(it.path)));
+    if (activeHub) {
+      setOpenHubs(prev => (prev[activeHub.id] ? prev : { ...prev, [activeHub.id]: true }));
+    }
+  }, [location.pathname, location.search]);
+
+  const toggleHub = (hubId: string) => {
+    setOpenHubs(prev => ({ ...prev, [hubId]: !prev[hubId] }));
   };
 
   return (
@@ -138,10 +206,10 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => {
         </button>
       </div>
 
-      {Object.entries(sections).map(([section, items]) => (
-        <div className="nav-section" key={section}>
-          <div className="nav-section-title">{section}</div>
-          {items.map((item) => (
+      {/* Pinned Top Navigation */}
+      {visiblePinned.length > 0 && (
+        <div className="nav-section" style={{ marginBottom: '6px' }}>
+          {visiblePinned.map((item) => (
             <NavLink
               key={item.path}
               to={item.path}
@@ -153,7 +221,95 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => {
             </NavLink>
           ))}
         </div>
-      ))}
+      )}
+
+      {/* Collapsible Hub Dropdowns */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1, overflowY: 'auto', paddingRight: '2px' }}>
+        {visibleHubs.map((hub) => {
+          const isOpenHub = Boolean(openHubs[hub.id]);
+          const hasActiveChild = hub.items.some(it => isItemActive(it.path));
+
+          return (
+            <div key={hub.id} style={{ display: 'flex', flexDirection: 'column' }}>
+              <button
+                type="button"
+                onClick={() => toggleHub(hub.id)}
+                aria-expanded={isOpenHub}
+                style={{
+                  width: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  padding: '9px 12px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  cursor: 'pointer',
+                  backgroundColor: hasActiveChild
+                    ? 'rgba(255, 255, 255, 0.12)'
+                    : isOpenHub
+                    ? 'rgba(255, 255, 255, 0.06)'
+                    : 'transparent',
+                  color: hasActiveChild ? '#ffffff' : 'rgba(255, 255, 255, 0.85)',
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                  textAlign: 'left',
+                  transition: 'background-color 150ms ease, color 150ms ease',
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: '9px', minWidth: 0 }}>
+                  <span style={{ color: hasActiveChild ? '#5eead4' : 'rgba(255,255,255,0.7)', display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+                    {hub.icon}
+                  </span>
+                  <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {hub.label}
+                  </span>
+                </span>
+                <ChevronDown
+                  size={15}
+                  style={{
+                    transform: isOpenHub ? 'rotate(180deg)' : 'rotate(0deg)',
+                    transition: 'transform 150ms ease',
+                    opacity: 0.75,
+                    flexShrink: 0,
+                  }}
+                />
+              </button>
+
+              {isOpenHub && (
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '2px',
+                    marginTop: '3px',
+                    marginBottom: '4px',
+                    marginLeft: '14px',
+                    paddingLeft: '8px',
+                    borderLeft: '1px solid rgba(255, 255, 255, 0.16)',
+                  }}
+                >
+                  {hub.items.map((item) => (
+                    <NavLink
+                      key={item.path}
+                      to={item.path}
+                      onClick={() => onClose?.()}
+                      className={() => `nav-item ${isItemActive(item.path) ? 'active' : ''}`}
+                      style={{
+                        padding: '7px 10px',
+                        fontSize: '0.8rem',
+                      }}
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                    </NavLink>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
 
       <div className="sidebar-footer">
         {/* User info & Logout */}

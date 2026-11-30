@@ -523,10 +523,10 @@ export const StaffManagement: React.FC = () => {
       </div>
 
       {/* Filter Toolbar */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px', background: '#fff', padding: '14px 20px', borderRadius: '16px', border: '1px solid #e2e8f0', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: '1 1 300px' }}>
-          <div style={{ position: 'relative', width: '100%', maxWidth: '380px' }}>
-            <Search style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} size={16} />
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px', background: '#ffffff', padding: '12px 16px', borderRadius: '8px', border: '2px solid #cbd5e1' }}>
+        <div style={{ flex: '1 1 280px', minWidth: '240px' }}>
+          <div style={{ position: 'relative', width: '100%', maxWidth: '400px' }}>
+            <Search style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} size={15} />
             <input
               type="text"
               value={searchQuery}
@@ -534,23 +534,26 @@ export const StaffManagement: React.FC = () => {
               placeholder="Tìm theo Tên, Mã NV, Email, SĐT, Phân khu..."
               style={{
                 width: '100%',
-                padding: '9px 12px 9px 36px',
-                borderRadius: '10px',
+                height: '36px',
+                padding: '0 12px 0 36px',
+                borderRadius: '6px',
                 border: '1px solid #cbd5e1',
-                fontSize: '0.85rem',
-                fontWeight: 600,
+                fontSize: '13px',
+                fontWeight: 500,
+                color: '#0f172a',
+                boxSizing: 'border-box',
                 outline: 'none',
               }}
             />
           </div>
         </div>
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
           {/* Role Filter */}
           <select
             value={selectedRoleFilter}
             onChange={e => setSelectedRoleFilter(e.target.value)}
-            style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 600, fontSize: '0.85rem', background: '#f8fafc', outline: 'none', cursor: 'pointer' }}
+            style={{ height: '36px', padding: '0 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 500, fontSize: '12.5px', color: '#0f172a', background: '#f8fafc', outline: 'none', cursor: 'pointer' }}
           >
             <option value="ALL">Tất cả chức vụ</option>
             <option value="WAREHOUSE_STAFF">Nhân viên trực kho</option>
@@ -563,7 +566,7 @@ export const StaffManagement: React.FC = () => {
           <select
             value={selectedShiftFilter}
             onChange={e => setSelectedShiftFilter(e.target.value)}
-            style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 600, fontSize: '0.85rem', background: '#f8fafc', outline: 'none', cursor: 'pointer' }}
+            style={{ height: '36px', padding: '0 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 500, fontSize: '12.5px', color: '#0f172a', background: '#f8fafc', outline: 'none', cursor: 'pointer' }}
           >
             <option value="ALL">Tất cả ca trực</option>
             <option value="CA_SANG">Ca Sáng (06:00 - 14:00)</option>
@@ -576,7 +579,7 @@ export const StaffManagement: React.FC = () => {
           <select
             value={selectedStatusFilter}
             onChange={e => setSelectedStatusFilter(e.target.value)}
-            style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 600, fontSize: '0.85rem', background: '#f8fafc', outline: 'none', cursor: 'pointer' }}
+            style={{ height: '36px', padding: '0 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 500, fontSize: '12.5px', color: '#0f172a', background: '#f8fafc', outline: 'none', cursor: 'pointer' }}
           >
             <option value="ALL">Tất cả trạng thái</option>
             <option value="ACTIVE">Đang hoạt động</option>
@@ -587,164 +590,177 @@ export const StaffManagement: React.FC = () => {
       </div>
 
       {/* Staff Table */}
-      <div style={{ background: '#fff', borderRadius: '18px', border: '1px solid #e2e8f0', overflow: 'hidden', boxShadow: '0 4px 6px rgba(0,0,0,0.02)' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' }}>
-          <thead>
-            <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontWeight: 800, textTransform: 'uppercase', fontSize: '11px', letterSpacing: '0.5px' }}>
-              <th style={{ padding: '14px 20px' }}>Mã NV & Họ Tên</th>
-              <th style={{ padding: '14px 16px' }}>Chức Vụ & Quyền Hạn</th>
-              <th style={{ padding: '14px 16px' }}>Kho Trực Thuộc</th>
-              <th style={{ padding: '14px 16px' }}>Phân Khu / Phương Tiện</th>
-              <th style={{ padding: '14px 16px' }}>Ca Trực</th>
-              <th style={{ padding: '14px 16px' }}>Trạng Thái</th>
-              <th style={{ padding: '14px 20px', textAlign: 'right' }}>Thao Tác</th>
-            </tr>
-          </thead>
-          <tbody>
-            {isLoading ? (
-              <tr>
-                <td colSpan={7} style={{ padding: '60px', textAlign: 'center', color: '#64748b' }}>
-                  <RefreshCw size={28} style={{ animation: 'spin 1s linear infinite', color: '#0f766e', margin: '0 auto 10px' }} />
-                  <div>Đang tải dữ liệu nhân sự từ máy chủ...</div>
-                </td>
+      <div style={{ background: '#ffffff', borderRadius: '8px', border: '2px solid #cbd5e1', overflow: 'hidden' }}>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '12.5px' }}>
+            <thead>
+              <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontWeight: 600, textTransform: 'uppercase', fontSize: '11px', letterSpacing: '0.03em' }}>
+                <th style={{ padding: '11px 12px', whiteSpace: 'nowrap' }}>Mã NV & Họ Tên</th>
+                <th style={{ padding: '11px 10px', whiteSpace: 'nowrap' }}>Chức Vụ</th>
+                <th style={{ padding: '11px 10px', whiteSpace: 'nowrap' }}>Kho</th>
+                <th style={{ padding: '11px 10px', whiteSpace: 'nowrap' }}>Phân Khu / Phương Tiện</th>
+                <th style={{ padding: '11px 10px', whiteSpace: 'nowrap' }}>Ca Trực</th>
+                <th style={{ padding: '11px 10px', whiteSpace: 'nowrap' }}>Trạng Thái</th>
+                <th style={{ padding: '11px 12px', textAlign: 'right', whiteSpace: 'nowrap' }}>Thao Tác</th>
               </tr>
-            ) : filteredStaff.length === 0 ? (
-              <tr>
-                <td colSpan={7} style={{ padding: '60px', textAlign: 'center', color: '#64748b' }}>
-                  <Users size={40} style={{ color: '#cbd5e1', margin: '0 auto 10px' }} />
-                  <div style={{ fontWeight: 700, color: '#0f172a' }}>Không tìm thấy nhân viên nào</div>
-                  <div style={{ fontSize: '12px', marginTop: '4px' }}>Thử thay đổi bộ lọc hoặc cấp tài khoản mới.</div>
-                </td>
-              </tr>
-            ) : (
-              filteredStaff.map((staff, idx) => {
-                const whName = warehouses.find(w => w.code === staff.warehouseCode)?.name || staff.warehouseCode || 'Kho Tổng';
-                const isActive = staff.status === 'ACTIVE';
+            </thead>
+            <tbody>
+              {isLoading ? (
+                <tr>
+                  <td colSpan={7} style={{ padding: '60px', textAlign: 'center', color: '#64748b' }}>
+                    <RefreshCw size={28} style={{ animation: 'spin 1s linear infinite', color: '#0f766e', margin: '0 auto 10px' }} />
+                    <div>Đang tải dữ liệu nhân sự từ máy chủ...</div>
+                  </td>
+                </tr>
+              ) : filteredStaff.length === 0 ? (
+                <tr>
+                  <td colSpan={7} style={{ padding: '60px', textAlign: 'center', color: '#64748b' }}>
+                    <Users size={40} style={{ color: '#cbd5e1', margin: '0 auto 10px' }} />
+                    <div style={{ fontWeight: 600, color: '#0f172a' }}>Không tìm thấy nhân viên nào</div>
+                    <div style={{ fontSize: '12px', marginTop: '4px' }}>Thử thay đổi bộ lọc hoặc cấp tài khoản mới.</div>
+                  </td>
+                </tr>
+              ) : (
+                filteredStaff.map((staff, idx) => {
+                  const whName = warehouses.find(w => w.code === staff.warehouseCode)?.name || staff.warehouseCode || 'Kho Tổng';
+                  const isActive = staff.status === 'ACTIVE';
 
-                return (
-                  <tr
-                    key={staff.id}
-                    style={{
-                      borderBottom: idx === filteredStaff.length - 1 ? 'none' : '1px solid #f1f5f9',
-                      backgroundColor: idx % 2 === 0 ? '#ffffff' : '#fcfdfd',
-                      transition: 'background-color 0.15s ease',
-                    }}
-                  >
-                    {/* Name & Contact */}
-                    <td style={{ padding: '14px 20px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                        <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: '#f1f5f9', color: '#0f766e', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900, fontSize: '13px', border: '1px solid #e2e8f0' }}>
-                          {staff.name.slice(0, 2).toUpperCase()}
-                        </div>
-                        <div>
-                          <div style={{ fontWeight: 800, color: '#0f172a', fontSize: '13px' }}>{staff.name}</div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '2px', fontSize: '11.5px', color: '#64748b' }}>
-                            <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0f766e', background: '#f0fdfa', padding: '1px 5px', borderRadius: '4px' }}>
-                              {staff.code || `NV-${staff.id.slice(0, 4)}`}
-                            </span>
-                            <span>{staff.email}</span>
-                            {staff.phone && <span>• {staff.phone}</span>}
+                  return (
+                    <tr
+                      key={staff.id}
+                      style={{
+                        borderBottom: idx === filteredStaff.length - 1 ? 'none' : '1px solid #f1f5f9',
+                        backgroundColor: '#ffffff',
+                        transition: 'background-color 0.15s ease',
+                      }}
+                      onMouseEnter={e => (e.currentTarget.style.backgroundColor = '#f8fafc')}
+                      onMouseLeave={e => (e.currentTarget.style.backgroundColor = '#ffffff')}
+                    >
+                      {/* Name & Contact */}
+                      <td style={{ padding: '12px 16px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <div style={{ width: '36px', height: '36px', borderRadius: '8px', background: '#f1f5f9', color: '#0f766e', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '12.5px', border: '1px solid #e2e8f0', flexShrink: 0 }}>
+                            {staff.name.slice(0, 2).toUpperCase()}
+                          </div>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'nowrap' }}>
+                              <span style={{ fontWeight: 600, color: '#0f172a', fontSize: '13px', whiteSpace: 'nowrap' }}>{staff.name}</span>
+                              <span style={{ fontFamily: 'monospace', fontWeight: 600, fontSize: '11px', color: '#0f766e', background: '#f0fdfa', border: '1px solid #ccfbf1', padding: '1px 6px', borderRadius: '4px', whiteSpace: 'nowrap' }}>
+                                {staff.code || `NV-${staff.id.slice(0, 4)}`}
+                              </span>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '3px', fontSize: '11.5px', color: '#64748b', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                              <span>{staff.email}</span>
+                              {staff.phone && <span>• {staff.phone}</span>}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    </td>
+                      </td>
 
-                    {/* Role */}
-                    <td style={{ padding: '14px 16px' }}>
-                      {getRoleBadge(staff.role)}
-                      <div style={{ fontSize: '11px', color: '#64748b', marginTop: '4px' }}>{staff.department || 'Vận hành'}</div>
-                    </td>
+                      {/* Role */}
+                      <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-block', whiteSpace: 'nowrap' }}>{getRoleBadge(staff.role)}</div>
+                        <div style={{ fontSize: '11px', color: '#64748b', marginTop: '4px' }}>{staff.department || 'Vận hành'}</div>
+                      </td>
 
-                    {/* Warehouse */}
-                    <td style={{ padding: '14px 16px' }}>
-                      <div style={{ fontWeight: 800, color: '#0f172a' }}>{staff.warehouseCode || 'Tất cả kho'}</div>
-                      <div style={{ fontSize: '11px', color: '#64748b' }}>{whName}</div>
-                    </td>
+                      {/* Warehouse */}
+                      <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
+                        <div style={{ fontWeight: 600, color: '#0f172a', fontSize: '12.5px' }}>{staff.warehouseCode || 'Tất cả kho'}</div>
+                        <div style={{ fontSize: '11.5px', color: '#64748b', maxWidth: '180px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={whName}>{whName}</div>
+                      </td>
 
-                    {/* Assigned Zone */}
-                    <td style={{ padding: '14px 16px' }}>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', background: '#f8fafc', padding: '3px 8px', borderRadius: '6px', border: '1px solid #e2e8f0', fontWeight: 700, color: '#334155', fontSize: '11.5px' }}>
-                        <MapPin size={12} color="#0f766e" />
-                        {staff.assignedZone || 'Toàn bộ kho'}
-                      </span>
-                    </td>
+                      {/* Assigned Zone */}
+                      <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', background: '#f8fafc', padding: '4px 9px', borderRadius: '6px', border: '1px solid #e2e8f0', fontWeight: 500, color: '#334155', fontSize: '11.5px', whiteSpace: 'nowrap' }}>
+                          <MapPin size={12} color="#0f766e" style={{ flexShrink: 0 }} />
+                          <span>{staff.assignedZone || 'Toàn bộ kho'}</span>
+                        </span>
+                      </td>
 
-                    {/* Shift */}
-                    <td style={{ padding: '14px 16px' }}>
-                      {getShiftBadge(staff.shift)}
-                    </td>
+                      {/* Shift */}
+                      <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
+                        {getShiftBadge(staff.shift)}
+                      </td>
 
-                    {/* Status */}
-                    <td style={{ padding: '14px 16px' }}>
-                      <span
-                        onClick={() => handleToggleStatus(staff)}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          padding: '3px 10px',
-                          borderRadius: '20px',
-                          fontSize: '11px',
-                          fontWeight: 800,
-                          cursor: 'pointer',
-                          backgroundColor: isActive ? '#ecfdf5' : '#fee2e2',
-                          color: isActive ? '#059669' : '#dc2626',
-                          border: `1px solid ${isActive ? '#a7f3d0' : '#fecaca'}`,
-                        }}
-                        title="Bấm để bật/tắt trạng thái hoạt động"
-                      >
-                        <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: isActive ? '#10b981' : '#ef4444' }} />
-                        {isActive ? 'Hoạt động' : staff.status === 'ON_LEAVE' ? 'Nghỉ phép' : 'Tạm khóa'}
-                      </span>
-                    </td>
-
-                    {/* Actions */}
-                    <td style={{ padding: '14px 20px', textAlign: 'right' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px' }}>
-                        <button
-                          onClick={() => handleOpenEdit(staff)}
+                      {/* Status */}
+                      <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
+                        <span
+                          onClick={() => handleToggleStatus(staff)}
                           style={{
-                            padding: '6px 10px',
-                            borderRadius: '8px',
-                            border: '1px solid #cbd5e1',
-                            background: '#f8fafc',
-                            color: '#334155',
-                            cursor: 'pointer',
-                            fontSize: '11.5px',
-                            fontWeight: 700,
-                            display: 'flex',
+                            display: 'inline-flex',
                             alignItems: 'center',
-                            gap: '4px',
-                          }}
-                          title="Sửa thông tin / Cấp lại mật khẩu"
-                        >
-                          <Edit size={13} />
-                          <span>Sửa</span>
-                        </button>
-
-                        <button
-                          onClick={() => handleDeleteStaff(staff)}
-                          style={{
-                            padding: '6px 8px',
-                            borderRadius: '8px',
-                            border: '1px solid #fecaca',
-                            background: '#fef2f2',
-                            color: '#dc2626',
-                            cursor: 'pointer',
+                            gap: '6px',
+                            padding: '3px 10px',
+                            borderRadius: '20px',
                             fontSize: '11.5px',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                            backgroundColor: isActive ? '#f0fdf4' : '#fef2f2',
+                            color: isActive ? '#15803d' : '#b91c1c',
+                            border: `1px solid ${isActive ? '#bbf7d0' : '#fecaca'}`,
                           }}
-                          title="Xóa tài khoản"
+                          title="Bấm để bật/tắt trạng thái hoạt động"
                         >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+                          <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: isActive ? '#16a34a' : '#dc2626', flexShrink: 0 }} />
+                          <span>{isActive ? 'Hoạt động' : staff.status === 'ON_LEAVE' ? 'Nghỉ phép' : 'Tạm khóa'}</span>
+                        </span>
+                      </td>
+
+                      {/* Actions */}
+                      <td style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px' }}>
+                          <button
+                            onClick={() => handleOpenEdit(staff)}
+                            style={{
+                              height: '30px',
+                              padding: '0 10px',
+                              borderRadius: '6px',
+                              border: '1px solid #cbd5e1',
+                              background: '#ffffff',
+                              color: '#334155',
+                              cursor: 'pointer',
+                              fontSize: '12px',
+                              fontWeight: 500,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              whiteSpace: 'nowrap',
+                            }}
+                            title="Sửa thông tin / Cấp lại mật khẩu"
+                          >
+                            <Edit size={13} />
+                            <span>Sửa</span>
+                          </button>
+
+                          <button
+                            onClick={() => handleDeleteStaff(staff)}
+                            style={{
+                              height: '30px',
+                              width: '30px',
+                              padding: 0,
+                              borderRadius: '6px',
+                              border: '1px solid #fecaca',
+                              background: '#fef2f2',
+                              color: '#dc2626',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                            title="Xóa tài khoản"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* ───────────────────────────────────────────────────────── */}
@@ -768,215 +784,266 @@ export const StaffManagement: React.FC = () => {
           <div
             onClick={e => e.stopPropagation()}
             style={{
-              backgroundColor: '#fff',
-              borderRadius: '20px',
-              maxWidth: '560px',
+              backgroundColor: '#ffffff',
+              borderRadius: '10px',
+              border: '1px solid #e2e8f0',
+              maxWidth: '640px',
               width: '100%',
-              padding: '24px',
-              boxShadow: '0 25px 50px -12px rgba(0,0,0,0.25)',
+              maxHeight: '92vh',
+              overflowY: 'auto',
+              boxShadow: '0 12px 32px rgba(15, 23, 42, 0.16)',
               display: 'flex',
               flexDirection: 'column',
-              gap: '16px',
             }}
           >
             {/* Modal Header */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '14px', borderBottom: '1px solid #f1f5f9' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: '#ccfbf1', color: '#0f766e', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 22px', borderBottom: '1px solid #e2e8f0', backgroundColor: '#ffffff' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <div style={{ width: '38px', height: '38px', borderRadius: '8px', backgroundColor: '#f0fdfa', border: '1px solid #99f6e4', color: '#0f766e', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                   {editingStaff ? <Edit size={18} /> : <UserPlus size={18} />}
                 </div>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 900, color: '#0f172a' }}>
+                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: '#0f172a', letterSpacing: '-0.01em' }}>
                     {editingStaff ? 'Cập Nhật Nhân Viên & Cấp Mật Khẩu' : 'Cấp Tài Khoản Nhân Viên Trực Kho'}
                   </h3>
-                  <p style={{ margin: '2px 0 0 0', fontSize: '0.8rem', color: '#64748b' }}>
+                  <p style={{ margin: '2px 0 0 0', fontSize: '12.5px', color: '#64748b' }}>
                     Tài khoản được cấp sẽ dùng để đăng nhập vào Staff App / Driver App
                   </p>
                 </div>
               </div>
               <button
+                type="button"
+                aria-label="Đóng"
                 onClick={() => setIsModalOpen(false)}
-                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: '4px' }}
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '6px',
+                  backgroundColor: 'transparent',
+                  border: '1px solid transparent',
+                  color: '#64748b',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  transition: 'background-color 150ms ease, color 150ms ease',
+                }}
+                onMouseEnter={e => {
+                  e.currentTarget.style.backgroundColor = '#f1f5f9';
+                  e.currentTarget.style.color = '#0f172a';
+                }}
+                onMouseLeave={e => {
+                  e.currentTarget.style.backgroundColor = 'transparent';
+                  e.currentTarget.style.color = '#64748b';
+                }}
               >
-                <X size={20} />
+                <X size={18} />
               </button>
             </div>
 
             {/* Form */}
-            <form onSubmit={handleSubmitForm} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: '12px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#475569', marginBottom: '4px' }}>
-                    Mã Nhân Viên
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.code}
-                    onChange={e => setFormData({ ...formData, code: e.target.value })}
-                    style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 700, fontFamily: 'monospace' }}
-                  />
+            <form onSubmit={handleSubmitForm} style={{ display: 'flex', flexDirection: 'column' }}>
+              <div style={{ padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                {/* Section 1: Thông tin định danh & đăng nhập */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em', paddingBottom: '4px', borderBottom: '1px solid #f1f5f9' }}>
+                    1. Thông tin tài khoản
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: '12px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+                        Mã Nhân Viên
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.code}
+                        onChange={e => setFormData({ ...formData, code: e.target.value })}
+                        style={{ width: '100%', height: '38px', padding: '0 12px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#f8fafc', color: '#0f172a', fontSize: '13px', fontWeight: 600, fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums', boxSizing: 'border-box', outline: 'none' }}
+                      />
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+                        Họ và Tên Nhân Viên <span style={{ color: '#dc2626' }}>*</span>
+                      </label>
+                      <input
+                        required
+                        type="text"
+                        value={formData.name}
+                        onChange={e => setFormData({ ...formData, name: e.target.value })}
+                        placeholder="Ví dụ: Trần Văn Bình"
+                        style={{ width: '100%', height: '38px', padding: '0 12px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 500, boxSizing: 'border-box', outline: 'none' }}
+                      />
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+                        Email Đăng Nhập <span style={{ color: '#dc2626' }}>*</span>
+                      </label>
+                      <input
+                        required
+                        type="email"
+                        value={formData.email}
+                        onChange={e => setFormData({ ...formData, email: e.target.value })}
+                        placeholder="binh.tran@sfwms.vn"
+                        style={{ width: '100%', height: '38px', padding: '0 12px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 500, boxSizing: 'border-box', outline: 'none' }}
+                      />
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+                        Số Điện Thoại
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.phone}
+                        onChange={e => setFormData({ ...formData, phone: e.target.value })}
+                        placeholder="0912345678"
+                        style={{ width: '100%', height: '38px', padding: '0 12px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 500, fontVariantNumeric: 'tabular-nums', boxSizing: 'border-box', outline: 'none' }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Password */}
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+                      {editingStaff ? 'Mật Khẩu Mới (Để trống nếu không đổi)' : <>Mật Khẩu Khởi Tạo <span style={{ color: '#dc2626' }}>*</span></>}
+                    </label>
+                    <div style={{ position: 'relative' }}>
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required={!editingStaff}
+                        value={formData.password}
+                        onChange={e => setFormData({ ...formData, password: e.target.value })}
+                        placeholder={editingStaff ? 'Nhập mật khẩu mới để đổi...' : 'Mặc định: password123'}
+                        style={{ width: '100%', height: '38px', padding: '0 38px 0 12px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 500, boxSizing: 'border-box', outline: 'none' }}
+                      />
+                      <button
+                        type="button"
+                        aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                        onClick={() => setShowPassword(!showPassword)}
+                        style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', display: 'flex', alignItems: 'center', padding: '4px' }}
+                      >
+                        {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#475569', marginBottom: '4px' }}>
-                    Họ và Tên Nhân Viên *
-                  </label>
-                  <input
-                    required
-                    type="text"
-                    value={formData.name}
-                    onChange={e => setFormData({ ...formData, name: e.target.value })}
-                    placeholder="Ví dụ: Trần Văn Bình"
-                    style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 700 }}
-                  />
+                {/* Section 2: Phân công & Ca trực */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em', paddingBottom: '4px', borderBottom: '1px solid #f1f5f9' }}>
+                    2. Phân công & Quyền hạn
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+                        Vai Trò Quyền Hạn <span style={{ color: '#dc2626' }}>*</span>
+                      </label>
+                      <select
+                        value={formData.role}
+                        onChange={e => {
+                          const r = e.target.value as any;
+                          const dept = r === 'DRIVER' ? 'Vận chuyển (Fleet)' : r === 'WAREHOUSE_MANAGER' ? 'Quản trị kho' : 'Vận hành kho';
+                          setFormData({ ...formData, role: r, department: dept });
+                        }}
+                        style={{ width: '100%', height: '38px', padding: '0 10px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 500, boxSizing: 'border-box', outline: 'none', cursor: 'pointer' }}
+                      >
+                        <option value="WAREHOUSE_STAFF">Nhân viên trực kho (Đa năng)</option>
+                        <option value="WAREHOUSE_MANAGER">Thủ kho / Quản lý kho</option>
+                        <option value="DRIVER">Tài xế giao hàng (Driver App)</option>
+                        <option value="ADMIN">Quản trị viên hệ thống</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+                        Kho Làm Việc <span style={{ color: '#dc2626' }}>*</span>
+                      </label>
+                      <select
+                        value={formData.warehouseCode}
+                        onChange={e => setFormData({ ...formData, warehouseCode: e.target.value })}
+                        style={{ width: '100%', height: '38px', padding: '0 10px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 500, boxSizing: 'border-box', outline: 'none', cursor: 'pointer' }}
+                      >
+                        {warehouses.map(w => (
+                          <option key={w.code} value={w.code}>
+                            {w.name} ({w.code})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+                        Phân Khu / Phương Tiện
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.assignedZone}
+                        onChange={e => setFormData({ ...formData, assignedZone: e.target.value })}
+                        placeholder="Ví dụ: Khu Khô C & Soạn hàng"
+                        style={{ width: '100%', height: '38px', padding: '0 12px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 500, boxSizing: 'border-box', outline: 'none' }}
+                      />
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+                        Ca Trực
+                      </label>
+                      <select
+                        value={formData.shift}
+                        onChange={e => setFormData({ ...formData, shift: e.target.value })}
+                        style={{ width: '100%', height: '38px', padding: '0 10px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 500, boxSizing: 'border-box', outline: 'none', cursor: 'pointer' }}
+                      >
+                        <option value="CA_SANG">Ca Sáng (06:00 - 14:00)</option>
+                        <option value="CA_CHIEU">Ca Chiều (14:00 - 22:00)</option>
+                        <option value="CA_DEM">Ca Đêm (22:00 - 06:00)</option>
+                        <option value="HANH_CHINH">Hành chính (08:00 - 17:00)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+                      Trạng Thái Hoạt Động
+                    </label>
+                    <select
+                      value={formData.status}
+                      onChange={e => setFormData({ ...formData, status: e.target.value })}
+                      style={{ width: '100%', height: '38px', padding: '0 10px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 500, boxSizing: 'border-box', outline: 'none', cursor: 'pointer' }}
+                    >
+                      <option value="ACTIVE">Đang hoạt động / Đang trong ca trực</option>
+                      <option value="ON_LEAVE">Đang nghỉ phép</option>
+                      <option value="INACTIVE">Tạm khóa tài khoản</option>
+                    </select>
+                  </div>
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#475569', marginBottom: '4px' }}>
-                    Email Đăng Nhập (Tài Khoản) *
-                  </label>
-                  <input
-                    required
-                    type="email"
-                    value={formData.email}
-                    onChange={e => setFormData({ ...formData, email: e.target.value })}
-                    placeholder="binh.tran@sfwms.vn"
-                    style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 600 }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#475569', marginBottom: '4px' }}>
-                    Số Điện Thoại
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.phone}
-                    onChange={e => setFormData({ ...formData, phone: e.target.value })}
-                    placeholder="0912345678"
-                    style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
-                  />
-                </div>
-              </div>
-
-              {/* Password */}
-              <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#475569', marginBottom: '4px' }}>
-                  {editingStaff ? 'Mật Khẩu Mới (Để trống nếu không muốn đổi)' : 'Mật Khẩu Khởi Tạo *'}
-                </label>
-                <div style={{ position: 'relative' }}>
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required={!editingStaff}
-                    value={formData.password}
-                    onChange={e => setFormData({ ...formData, password: e.target.value })}
-                    placeholder={editingStaff ? 'Nhập mật khẩu mới để đổi...' : 'Mặc định: password123'}
-                    style={{ width: '100%', padding: '8px 36px 8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 600 }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
-                  >
-                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </button>
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#475569', marginBottom: '4px' }}>
-                    Vai Trò Quyền Hạn *
-                  </label>
-                  <select
-                    value={formData.role}
-                    onChange={e => {
-                      const r = e.target.value as any;
-                      const dept = r === 'DRIVER' ? 'Vận chuyển (Fleet)' : r === 'WAREHOUSE_MANAGER' ? 'Quản trị kho' : 'Vận hành kho';
-                      setFormData({ ...formData, role: r, department: dept });
-                    }}
-                    style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 600, background: '#fff' }}
-                  >
-                    <option value="WAREHOUSE_STAFF">Nhân viên trực kho (Đa năng: Soạn/Đóng/Nhập/Kiểm kê)</option>
-                    <option value="WAREHOUSE_MANAGER">Thủ kho / Quản lý kho</option>
-                    <option value="DRIVER">Tài xế giao hàng (Driver App)</option>
-                    <option value="ADMIN">Quản trị viên hệ thống</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>
-                    Kho Làm Việc (Khóa Cố Định) *
-                  </label>
-                  <select
-                    value={formData.warehouseCode}
-                    onChange={e => setFormData({ ...formData, warehouseCode: e.target.value })}
-                    style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 600, background: '#fff' }}
-                  >
-                    {warehouses.map(w => (
-                      <option key={w.code} value={w.code}>
-                        {w.name} ({w.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>
-                    Phân Khu Phụ Trách / Phương Tiện
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.assignedZone}
-                    onChange={e => setFormData({ ...formData, assignedZone: e.target.value })}
-                    placeholder="Ví dụ: Khu Khô C & Soạn hàng"
-                    style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>
-                    Ca Trực
-                  </label>
-                  <select
-                    value={formData.shift}
-                    onChange={e => setFormData({ ...formData, shift: e.target.value })}
-                    style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 600, background: '#fff' }}
-                  >
-                    <option value="CA_SANG">Ca Sáng (06:00 - 14:00)</option>
-                    <option value="CA_CHIEU">Ca Chiều (14:00 - 22:00)</option>
-                    <option value="CA_DEM">Ca Đêm (22:00 - 06:00)</option>
-                    <option value="HANH_CHINH">Hành chính (08:00 - 17:00)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>
-                  Trạng Thái Hoạt Động
-                </label>
-                <select
-                  value={formData.status}
-                  onChange={e => setFormData({ ...formData, status: e.target.value })}
-                  style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 600, background: '#fff' }}
-                >
-                  <option value="ACTIVE">Đang hoạt động / Đang trong ca trực</option>
-                  <option value="ON_LEAVE">Đang nghỉ phép</option>
-                  <option value="INACTIVE">Tạm khóa tài khoản</option>
-                </select>
-              </div>
-
-              {/* Action Buttons */}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '12px', borderTop: '1px solid #f1f5f9' }}>
+              {/* Action Buttons Footer */}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '10px', padding: '14px 22px', backgroundColor: '#f8fafc', borderTop: '1px solid #e2e8f0' }}>
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
                   disabled={isSubmitting}
-                  style={{ padding: '8px 16px', borderRadius: '10px', border: '1px solid #cbd5e1', background: '#fff', fontWeight: 700, cursor: 'pointer' }}
+                  style={{
+                    height: '36px',
+                    padding: '0 16px',
+                    borderRadius: '6px',
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#ffffff',
+                    color: '#334155',
+                    fontSize: '13px',
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    transition: 'background-color 150ms ease, border-color 150ms ease',
+                  }}
                 >
                   Hủy
                 </button>
@@ -984,17 +1051,19 @@ export const StaffManagement: React.FC = () => {
                   type="submit"
                   disabled={isSubmitting}
                   style={{
-                    padding: '8px 20px',
-                    borderRadius: '10px',
+                    height: '36px',
+                    padding: '0 18px',
+                    borderRadius: '6px',
                     border: 'none',
-                    background: '#0f766e',
-                    color: '#fff',
-                    fontWeight: 800,
+                    backgroundColor: '#0f766e',
+                    color: '#ffffff',
+                    fontSize: '13px',
+                    fontWeight: 600,
                     cursor: isSubmitting ? 'not-allowed' : 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     gap: '6px',
-                    boxShadow: '0 4px 12px rgba(15,118,110,0.3)',
+                    transition: 'background-color 150ms ease',
                   }}
                 >
                   {isSubmitting ? (
@@ -1004,7 +1073,7 @@ export const StaffManagement: React.FC = () => {
                     </>
                   ) : (
                     <>
-                      <ShieldCheck size={16} />
+                      <ShieldCheck size={15} />
                       <span>{editingStaff ? 'Lưu Thay Đổi' : 'Xác Nhận Cấp Tài Khoản'}</span>
                     </>
                   )}

@@ -353,41 +353,109 @@ export const AIDemandForecastPanel: React.FC = () => {
   const market = forecastData?.marketInsight;
   const activeWhName = warehouses.find(w => w.code === activeWarehouse)?.name || activeWarehouse;
 
+  const sectionCardStyle: React.CSSProperties = {
+    backgroundColor: '#ffffff',
+    borderRadius: '14px',
+    border: '2px solid #cbd5e1',
+    padding: '18px 20px',
+  };
+
+  const controlBoxStyle: React.CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    height: '38px',
+    padding: '0 12px',
+    borderRadius: '10px',
+    border: '1px solid #cbd5e1',
+    backgroundColor: '#f8fafc',
+    fontSize: '12.5px',
+  };
+
   return (
-    <div className="space-y-4">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', paddingBottom: '32px' }}>
       
       {/* ── 1. HEADER & ACTION BAR ── */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white p-4 rounded-lg border border-slate-200 shadow-sm">
-        <div className="flex items-center gap-2.5">
-          <span className="p-2 rounded-lg bg-teal-50 text-teal-800 border border-teal-200">
-            <TrendingUp size={20} />
-          </span>
-          <div>
-            <h3 className="text-base font-bold text-slate-900 m-0">
-              Dự Báo Nhu Cầu & Điểm Đặt Hàng Lại (ROP)
-            </h3>
-            <span className="text-xs text-slate-500 font-medium">
-              Định mức tồn an toàn và kế hoạch nhập hàng theo kho
-            </span>
+      <div style={{ ...sectionCardStyle, display: 'flex', flexDirection: 'column', gap: '14px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <div style={{ width: '38px', height: '38px', borderRadius: '10px', backgroundColor: '#f0fdfa', border: '1px solid #99f6e4', color: '#0f766e', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <TrendingUp size={20} />
+            </div>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: '#0f172a' }}>
+                Dự Báo Nhu Cầu & Điểm Đặt Hàng Lại (ROP)
+              </h3>
+              <span style={{ fontSize: '12.5px', color: '#64748b', fontWeight: 500 }}>
+                Định mức tồn an toàn và kế hoạch nhập hàng theo kho
+              </span>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              onClick={() => fetchForecast(true)}
+              disabled={recalculating}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                height: '36px',
+                padding: '0 14px',
+                backgroundColor: '#ffffff',
+                border: '1px solid #cbd5e1',
+                borderRadius: '10px',
+                fontSize: '12.5px',
+                fontWeight: 600,
+                color: '#334155',
+                cursor: recalculating ? 'wait' : 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <RefreshCw size={14} className={recalculating ? 'animate-spin' : ''} />
+              <span>{recalculating ? 'Đang tính...' : 'Tính Toán Lại'}</span>
+            </button>
+
+            <button
+              onClick={handleCreateAllCritical}
+              disabled={!s || s.criticalCount === 0}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                height: '36px',
+                padding: '0 14px',
+                backgroundColor: (!s || s.criticalCount === 0) ? '#cbd5e1' : '#be123c',
+                border: 'none',
+                borderRadius: '10px',
+                fontSize: '12.5px',
+                fontWeight: 600,
+                color: '#ffffff',
+                cursor: (!s || s.criticalCount === 0) ? 'not-allowed' : 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <Zap size={14} />
+              <span>Lập Phiếu Nhập Gấp ({s?.criticalCount || 0})</span>
+            </button>
           </div>
         </div>
 
-        {/* Warehouse Filter, Event Selector & Action Buttons */}
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Lựa chọn Kho */}
+        {/* Filter Controls Row */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px', paddingTop: '12px', borderTop: '1px solid #e2e8f0' }}>
           {isManagerOrStaff ? (
-            <div className="flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg text-emerald-800 text-xs font-medium">
+            <div style={{ ...controlBoxStyle, backgroundColor: '#f0fdf4', borderColor: '#bbf7d0', color: '#166534' }}>
               <Lock size={14} />
               <span>Kho: <strong>{activeWarehouse}</strong></span>
             </div>
           ) : (
-            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-300 px-2.5 py-1.5 rounded-lg text-xs">
-              <Building size={14} className="text-teal-700" />
-              <span className="text-slate-600 font-medium">Kho:</span>
+            <div style={controlBoxStyle}>
+              <Building size={14} color="#0f766e" style={{ flexShrink: 0 }} />
+              <span style={{ color: '#475569', fontWeight: 500, whiteSpace: 'nowrap' }}>Kho:</span>
               <select
                 value={activeWarehouse}
                 onChange={handleWarehouseChange}
-                className="bg-transparent font-semibold text-slate-900 outline-none cursor-pointer"
+                style={{ backgroundColor: 'transparent', border: 'none', fontWeight: 600, color: '#0f172a', outline: 'none', cursor: 'pointer', fontSize: '12.5px' }}
               >
                 <option value="ALL">Toàn hệ thống</option>
                 {warehouses.map(w => (
@@ -399,17 +467,16 @@ export const AIDemandForecastPanel: React.FC = () => {
             </div>
           )}
 
-          {/* Lựa chọn Sự Kiện Ngoại Cảnh */}
-          <div className="flex items-center gap-1.5 bg-purple-50/60 border border-purple-200 px-2.5 py-1.5 rounded-lg text-xs">
-            <Calendar size={14} className="text-purple-700" />
-            <span className="text-purple-900 font-semibold">Mùa vụ / Lễ Tết:</span>
+          <div style={{ ...controlBoxStyle, backgroundColor: '#faf5ff', borderColor: '#e9d5ff', flex: '1 1 320px' }}>
+            <Calendar size={14} color="#7e22ce" style={{ flexShrink: 0 }} />
+            <span style={{ color: '#581c87', fontWeight: 600, whiteSpace: 'nowrap' }}>Mùa vụ / Lễ Tết:</span>
             <select
               value={selectedEventId}
               onChange={(e) => {
                 setSelectedEventId(e.target.value);
                 setCurrentPage(1);
               }}
-              className="bg-transparent font-semibold text-purple-950 outline-none cursor-pointer max-w-[280px]"
+              style={{ backgroundColor: 'transparent', border: 'none', fontWeight: 600, color: '#3b0764', outline: 'none', cursor: 'pointer', width: '100%', fontSize: '12.5px' }}
             >
               {(forecastData?.marketInsight?.availableEvents && forecastData.marketInsight.availableEvents.length > 0
                 ? forecastData.marketInsight.availableEvents
@@ -418,71 +485,53 @@ export const AIDemandForecastPanel: React.FC = () => {
               ))}
             </select>
           </div>
-
-          <button
-            onClick={() => fetchForecast(true)}
-            disabled={recalculating}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
-          >
-            <RefreshCw size={13} className={recalculating ? 'animate-spin' : ''} />
-            {recalculating ? 'Đang tính...' : 'Tính Toán Lại'}
-          </button>
-
-          <button
-            onClick={handleCreateAllCritical}
-            disabled={!s || s.criticalCount === 0}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-rose-700 hover:bg-rose-800 disabled:bg-slate-300 text-white rounded-lg text-xs font-bold shadow-sm transition-colors"
-          >
-            <Zap size={14} />
-            Lập Phiếu Nhập Gấp ({s?.criticalCount || 0})
-          </button>
         </div>
       </div>
 
       {/* ── 2. EXTERNAL MARKET & FESTIVE INSIGHTS BANNER ── */}
       {market && (
-        <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-sm space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-            <div className="flex items-center gap-2">
-              <span className="p-1.5 rounded bg-purple-50 text-purple-800 border border-purple-200">
+        <div style={{ ...sectionCardStyle, display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', paddingBottom: '10px', borderBottom: '1px solid #e2e8f0' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span style={{ width: '28px', height: '28px', borderRadius: '8px', backgroundColor: '#faf5ff', color: '#7e22ce', border: '1px solid #e9d5ff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
                 <Calendar size={15} />
               </span>
-              <h4 className="text-sm font-bold text-slate-900">
-                Kế Hoạch Mùa Vụ & Lễ Tết: <span className="text-purple-800">{market.currentActiveEvent.name}</span>
+              <h4 style={{ margin: 0, fontSize: '14px', fontWeight: 600, color: '#0f172a' }}>
+                Kế Hoạch Mùa Vụ & Lễ Tết: <span style={{ color: '#6b21a8' }}>{market.currentActiveEvent.name}</span>
               </h4>
-              <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200">
-                Chu kỳ gom hàng: {market.eventNoticeDays} ngày trước sự kiện
-              </span>
             </div>
+            <span style={{ fontSize: '11.5px', fontWeight: 600, padding: '3px 10px', borderRadius: '999px', backgroundColor: '#faf5ff', color: '#6b21a8', border: '1px solid #e9d5ff', whiteSpace: 'nowrap' }}>
+              Chu kỳ gom hàng: {market.eventNoticeDays} ngày trước sự kiện
+            </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px' }}>
             {/* Impacted Categories */}
-            <div className="md:col-span-2 p-3 bg-slate-50/70 rounded-lg border border-slate-200 text-xs text-slate-700 space-y-2">
-              <div className="font-semibold text-slate-900 flex items-center gap-1.5">
-                <Info size={14} className="text-teal-700" />
-                Ngành hàng biến động tăng mạnh:
+            <div style={{ padding: '12px 14px', backgroundColor: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 600, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Info size={14} color="#0f766e" />
+                <span>Ngành hàng biến động tăng mạnh</span>
               </div>
-              <div className="flex items-center gap-2 pt-0.5 flex-wrap">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                 {market.topImpactedCategories.slice(0, 4).map(c => (
-                  <span key={c.category} className="text-[11px] px-2.5 py-1 rounded bg-white text-slate-800 border border-slate-200 font-medium shadow-2xs">
-                    {c.category}: <strong className="text-purple-700">+{c.growthPercent}%</strong>
+                  <span key={c.category} style={{ fontSize: '11.5px', padding: '4px 10px', borderRadius: '8px', backgroundColor: '#ffffff', color: '#1e293b', border: '1px solid #e2e8f0', fontWeight: 500 }}>
+                    {c.category}: <strong style={{ color: '#7e22ce' }}>+{c.growthPercent}%</strong>
                   </span>
                 ))}
               </div>
             </div>
 
             {/* Priority Stockpile Cards */}
-            <div className="p-3 bg-slate-50/70 rounded-lg border border-slate-200 text-xs space-y-1.5">
-              <div className="font-semibold text-slate-900 flex items-center gap-1.5">
-                <Flame size={14} className="text-amber-600" />
-                Mặt hàng trọng điểm ưu tiên gom sớm:
+            <div style={{ padding: '12px 14px', backgroundColor: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 600, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Flame size={14} color="#d97706" />
+                <span>Mặt hàng trọng điểm ưu tiên gom sớm</span>
               </div>
-              <div className="space-y-1 max-h-24 overflow-y-auto">
-                {market.priorityStockpileProducts.slice(0, 3).map((item, idx) => (
-                  <div key={idx} className="flex items-start justify-between gap-1 text-[11px] border-b border-slate-200/60 pb-1 last:border-none">
-                    <span className="font-semibold text-slate-900 capitalize">{item.keyword}</span>
-                    <span className="font-mono font-bold text-amber-900 bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200 shrink-0">
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                {market.priorityStockpileProducts.slice(0, 4).map((item, idx) => (
+                  <div key={idx} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', backgroundColor: '#ffffff', border: '1px solid #e2e8f0', padding: '4px 10px', borderRadius: '8px' }}>
+                    <span style={{ fontWeight: 600, color: '#0f172a', textTransform: 'capitalize' }}>{item.keyword}</span>
+                    <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#92400e', backgroundColor: '#fffbeb', padding: '1px 6px', borderRadius: '6px', border: '1px solid #fde68a' }}>
                       x{item.multiplier}
                     </span>
                   </div>
@@ -494,92 +543,90 @@ export const AIDemandForecastPanel: React.FC = () => {
       )}
 
       {/* ── 3. KPI METRICS ── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '14px' }}>
         {/* Total Recommended Units */}
-        <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-sm">
-          <div className="flex justify-between items-center">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Tổng Đề Xuất Nhập</span>
-            <span className="p-1.5 rounded-md bg-teal-50 text-teal-700">
-              <ShoppingCart size={17} />
+        <div style={{ ...sectionCardStyle, padding: '16px 18px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '11.5px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em', color: '#475569' }}>Tổng Đề Xuất Nhập</span>
+            <span style={{ width: '32px', height: '32px', borderRadius: '10px', backgroundColor: '#f0fdfa', color: '#0f766e', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <ShoppingCart size={16} />
             </span>
           </div>
-          <div className="text-2xl font-bold text-slate-900 mt-1.5" style={{ fontVariantNumeric: 'tabular-nums' }}>
+          <div style={{ fontSize: '26px', fontWeight: 700, color: '#0f172a', marginTop: '8px', fontVariantNumeric: 'tabular-nums' }}>
             {s?.totalSuggestedUnits.toLocaleString('vi-VN') || 0}
-            <span className="text-xs text-slate-500 font-normal ml-1">đơn vị</span>
+            <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 400, marginLeft: '6px' }}>đơn vị</span>
           </div>
-          <p className="text-xs text-slate-500 mt-1">
-            Kinh phí dự kiến: <strong className="text-slate-900">~{((s?.totalEstimatedBudget || 0) / 1000000).toFixed(1)} triệu ₫</strong>
+          <p style={{ fontSize: '12px', color: '#64748b', margin: '6px 0 0 0' }}>
+            Kinh phí dự kiến: <strong style={{ color: '#0f172a' }}>~{((s?.totalEstimatedBudget || 0) / 1000000).toFixed(1)} triệu ₫</strong>
           </p>
         </div>
 
         {/* Critical Red Alerts */}
-        <div className="bg-white p-4 rounded-lg border border-rose-200 shadow-sm">
-          <div className="flex justify-between items-center">
-            <span className="text-xs font-bold uppercase tracking-wider text-rose-800">Cần Nhập Gấp (Dưới ROP)</span>
-            <span className="p-1.5 rounded-md bg-rose-50 text-rose-700">
-              <AlertTriangle size={17} />
+        <div style={{ ...sectionCardStyle, padding: '16px 18px', borderColor: (s?.criticalCount || 0) > 0 ? '#fca5a5' : '#cbd5e1' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '11.5px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em', color: '#9f1239' }}>Cần Nhập Gấp (Dưới ROP)</span>
+            <span style={{ width: '32px', height: '32px', borderRadius: '10px', backgroundColor: '#fff1f2', color: '#be123c', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <AlertTriangle size={16} />
             </span>
           </div>
-          <div className="text-2xl font-bold text-rose-700 mt-1.5" style={{ fontVariantNumeric: 'tabular-nums' }}>
+          <div style={{ fontSize: '26px', fontWeight: 700, color: '#be123c', marginTop: '8px', fontVariantNumeric: 'tabular-nums' }}>
             {s?.criticalCount || 0}
-            <span className="text-xs text-rose-600 font-normal ml-1">mặt hàng</span>
+            <span style={{ fontSize: '12px', color: '#e11d48', fontWeight: 400, marginLeft: '6px' }}>mặt hàng</span>
           </div>
-          <p className="text-xs text-slate-500 mt-1">Chạm ngưỡng tồn kho an toàn</p>
+          <p style={{ fontSize: '12px', color: '#64748b', margin: '6px 0 0 0' }}>Chạm ngưỡng tồn kho an toàn</p>
         </div>
 
         {/* Event Surge SKUs */}
-        <div className="bg-white p-4 rounded-lg border border-purple-200 shadow-sm">
-          <div className="flex justify-between items-center">
-            <span className="text-xs font-bold uppercase tracking-wider text-purple-900">Hàng Cần Gom Mùa Vụ</span>
-            <span className="p-1.5 rounded-md bg-purple-50 text-purple-700">
-              <Sparkles size={17} />
+        <div style={{ ...sectionCardStyle, padding: '16px 18px', borderColor: (s?.eventSurgeCount || 0) > 0 ? '#d8b4fe' : '#cbd5e1' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '11.5px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em', color: '#6b21a8' }}>Hàng Cần Gom Mùa Vụ</span>
+            <span style={{ width: '32px', height: '32px', borderRadius: '10px', backgroundColor: '#faf5ff', color: '#7e22ce', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Sparkles size={16} />
             </span>
           </div>
-          <div className="text-2xl font-bold text-purple-800 mt-1.5" style={{ fontVariantNumeric: 'tabular-nums' }}>
+          <div style={{ fontSize: '26px', fontWeight: 700, color: '#6b21a8', marginTop: '8px', fontVariantNumeric: 'tabular-nums' }}>
             {s?.eventSurgeCount || 0}
-            <span className="text-xs text-purple-600 font-normal ml-1">mặt hàng</span>
+            <span style={{ fontSize: '12px', color: '#9333ea', fontWeight: 400, marginLeft: '6px' }}>mặt hàng</span>
           </div>
-          <p className="text-xs text-slate-500 mt-1">Áp dụng hệ số kích cầu Lễ Tết</p>
+          <p style={{ fontSize: '12px', color: '#64748b', margin: '6px 0 0 0' }}>Áp dụng hệ số kích cầu Lễ Tết</p>
         </div>
 
         {/* Service Level */}
-        <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-sm">
-          <div className="flex justify-between items-center">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Tỷ Lệ Sẵn Sàng Kho</span>
-            <span className="p-1.5 rounded-md bg-emerald-50 text-emerald-700">
-              <ShieldCheck size={17} />
+        <div style={{ ...sectionCardStyle, padding: '16px 18px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '11.5px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em', color: '#475569' }}>Tỷ Lệ Sẵn Sàng Kho</span>
+            <span style={{ width: '32px', height: '32px', borderRadius: '10px', backgroundColor: '#ecfdf5', color: '#047857', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <ShieldCheck size={16} />
             </span>
           </div>
-          <div className="text-2xl font-bold text-emerald-700 mt-1.5" style={{ fontVariantNumeric: 'tabular-nums' }}>
+          <div style={{ fontSize: '26px', fontWeight: 700, color: '#047857', marginTop: '8px', fontVariantNumeric: 'tabular-nums' }}>
             {m?.accuracyPct || 98.5}%
           </div>
-          <p className="text-xs text-slate-500 mt-1">
+          <p style={{ fontSize: '12px', color: '#64748b', margin: '6px 0 0 0' }}>
             Đảm bảo khả năng phục vụ xuất kho
           </p>
         </div>
       </div>
 
       {/* ── 4. INTERACTIVE TIME-SERIES FORECAST CHART WITH 95% CONFIDENCE BAND ── */}
-      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="p-1 rounded bg-teal-50 text-teal-800">
-                <BarChart2 size={16} />
-              </span>
-              <h4 className="text-sm font-bold text-slate-900">
-                Biểu Đồ Xu Hướng Tiêu Thụ & Dự Báo
-              </h4>
-            </div>
+      <div style={{ ...sectionCardStyle, display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', paddingBottom: '12px', borderBottom: '1px solid #e2e8f0' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span style={{ width: '28px', height: '28px', borderRadius: '8px', backgroundColor: '#f0fdfa', color: '#0f766e', border: '1px solid #99f6e4', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+              <BarChart2 size={16} />
+            </span>
+            <h4 style={{ margin: 0, fontSize: '14.5px', fontWeight: 600, color: '#0f172a' }}>
+              Biểu Đồ Xu Hướng Tiêu Thụ & Dự Báo
+            </h4>
           </div>
 
           {/* Sku Selector for Chart */}
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-500 font-medium">Chi tiết:</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 500 }}>Chi tiết:</span>
             <select
               value={selectedSkuForChart}
               onChange={(e) => setSelectedSkuForChart(e.target.value)}
-              className="text-xs border border-slate-300 rounded-md px-2.5 py-1.5 bg-white font-medium text-slate-900 outline-none focus:ring-1 focus:ring-teal-700 max-w-[280px]"
+              style={{ fontSize: '12.5px', border: '1px solid #cbd5e1', borderRadius: '10px', height: '36px', padding: '0 10px', backgroundColor: '#ffffff', fontWeight: 500, color: '#0f172a', outline: 'none', maxWidth: '300px', cursor: 'pointer' }}
             >
               <option value="AGGREGATE">Tổng hợp toàn bộ mặt hàng kho</option>
               {forecastData?.skuRecommendations.slice(0, 60).map((item) => (
@@ -648,11 +695,11 @@ export const AIDemandForecastPanel: React.FC = () => {
       </div>
 
       {/* ── 5. DETAILED SKU REPLENISHMENT TABLE ── */}
-      <div ref={tableTopRef} className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden space-y-4 p-5">
+      <div ref={tableTopRef} style={{ ...sectionCardStyle, padding: 0, overflow: 'hidden' }}>
         
         {/* Table Filters & Search */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 pb-4">
-          <div className="flex items-center gap-1.5 flex-wrap">
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px', padding: '16px 20px', borderBottom: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
             <button
               onClick={() => { setFilterUrgency('ALL'); setCurrentPage(1); }}
               className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors border ${

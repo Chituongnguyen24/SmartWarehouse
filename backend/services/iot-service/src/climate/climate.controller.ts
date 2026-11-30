@@ -18,7 +18,7 @@ export class ClimateController {
 
   @Post('simulate')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.ADMIN, UserRole.WAREHOUSE_MANAGER, UserRole.WAREHOUSE_STAFF)
+  @Roles(UserRole.ADMIN, UserRole.WAREHOUSE_MANAGER)
   @ApiOperation({ summary: 'Giả lập thông số nhiệt độ / độ ẩm để kiểm thử các kịch bản bất thường' })
   simulate(@Body() dto: SimulateClimateDto) {
     return this.climateService.setSimulation(dto);
