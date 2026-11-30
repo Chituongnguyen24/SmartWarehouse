@@ -100,7 +100,8 @@ const RACK_LIST: RackRowSpec[] = [
 ];
 
 export const IoTClimateDashboard: React.FC = () => {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
+  const canSimulateIoT = user?.role === 'ADMIN' || user?.role === 'WAREHOUSE_MANAGER';
   const iotBaseUrl = API_HOSTS.IOT;
 
   const [climate, setClimate] = useState<ClimateStatus | null>(null);
@@ -401,28 +402,30 @@ export const IoTClimateDashboard: React.FC = () => {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <button
-              type="button"
-              onClick={() => setIsSimModalOpen(true)}
-              style={{
-                flex: 1,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '6px',
-                padding: '8px 12px',
-                borderRadius: '6px',
-                backgroundColor: isSimulated ? '#fffbeb' : '#f8fafc',
-                color: isSimulated ? '#92400e' : '#334155',
-                border: `1px solid ${isSimulated ? '#fde68a' : '#cbd5e1'}`,
-                fontSize: '12.5px',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              <Sliders size={14} />
-              <span>{isSimulated ? `Mô phỏng: ${activeTemp.toFixed(1)}°C` : 'Mô phỏng'}</span>
-            </button>
+            {canSimulateIoT && (
+              <button
+                type="button"
+                onClick={() => setIsSimModalOpen(true)}
+                style={{
+                  flex: 1,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px',
+                  padding: '8px 12px',
+                  borderRadius: '6px',
+                  backgroundColor: isSimulated ? '#fffbeb' : '#f8fafc',
+                  color: isSimulated ? '#92400e' : '#334155',
+                  border: `1px solid ${isSimulated ? '#fde68a' : '#cbd5e1'}`,
+                  fontSize: '12.5px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                <Sliders size={14} />
+                <span>{isSimulated ? `Mô phỏng: ${activeTemp.toFixed(1)}°C` : 'Mô phỏng'}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -743,7 +746,7 @@ export const IoTClimateDashboard: React.FC = () => {
       </div>
 
       {/* 3. Pop-up Modal Mô phỏng Nhiệt độ & Độ ẩm */}
-      {isSimModalOpen && (
+      {canSimulateIoT && isSimModalOpen && (
         <div
           onClick={() => setIsSimModalOpen(false)}
           style={{

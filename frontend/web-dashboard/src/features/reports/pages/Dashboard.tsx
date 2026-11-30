@@ -117,7 +117,7 @@ export const Dashboard: React.FC = () => {
   const [coolTemp, setCoolTemp] = useState<number>(2.6);
   const [coolHum, setCoolHum] = useState<number>(76.5);
   const [isSimulatedOverheat, setIsSimulatedOverheat] = useState<boolean>(false);
-  const [isSirenMuted, setIsSirenMuted] = useState<boolean>(false);
+  const [isSirenMuted, setIsSirenMuted] = useState<boolean>(true);
   const [activeLocatingShelf, setActiveLocatingShelf] = useState<string | null>(null);
   const [chirpingShelf, setChirpingShelf] = useState<string | null>(null);
 
@@ -583,398 +583,126 @@ export const Dashboard: React.FC = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', paddingBottom: '32px' }}>
-      
-      {/* 1. OVERHEAT EMERGENCY BANNER */}
-      {isOverheatBreached && (
-        <div
-          style={{
-            backgroundColor: '#fef2f2',
-            backgroundImage: 'linear-gradient(90deg, #fef2f2 0%, #fee2e2 100%)',
-            border: '1.5px solid #f87171',
-            borderRadius: '10px',
-            padding: '14px 18px',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '12px',
-            boxShadow: '0 4px 12px rgba(239, 68, 68, 0.15)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <div
-              style={{
-                width: '36px',
-                height: '36px',
-                borderRadius: '8px',
-                backgroundColor: '#ef4444',
-                color: '#ffffff',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-                boxShadow: '0 2px 6px rgba(239, 68, 68, 0.35)',
-              }}
-            >
-              <AlertTriangle size={20} />
-            </div>
-            <div>
-              <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#991b1b', letterSpacing: '-0.01em' }}>
-                CẢNH BÁO: Nhiệt Độ Kho Mát Vượt Ngưỡng Cho Phép ({coolTemp.toFixed(1)}°C / Giới hạn: 4.0°C)
-              </div>
-              <div style={{ fontSize: '12px', color: '#b91c1c', marginTop: '2px', fontWeight: 500 }}>
-                Còi báo động đang phát tín hiệu. Yêu cầu kiểm tra kín cửa kho và cụm dàn lạnh ngay lập tức.
-              </div>
-            </div>
-          </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <button
-              onClick={() => setIsSirenMuted(!isSirenMuted)}
-              style={{
-                backgroundColor: '#ffffff',
-                color: '#334155',
-                border: '1.5px solid #cbd5e1',
-                padding: '6px 14px',
-                borderRadius: '6px',
-                fontWeight: 600,
-                fontSize: '12px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                cursor: 'pointer',
-                boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-              }}
-            >
-              {isSirenMuted ? <VolumeX size={15} color="#64748b" /> : <Volume2 size={15} color="#ef4444" />}
-              <span>{isSirenMuted ? 'Đã tắt chuông' : 'Tắt còi báo'}</span>
-            </button>
-            <button
-              onClick={handleRestoreSafeTemp}
-              style={{
-                backgroundColor: '#0f766e',
-                backgroundImage: 'linear-gradient(180deg, #0f766e 0%, #115e59 100%)',
-                color: '#ffffff',
-                border: 'none',
-                padding: '6px 16px',
-                borderRadius: '6px',
-                fontWeight: 600,
-                fontSize: '12px',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                boxShadow: '0 2px 6px rgba(15, 118, 110, 0.3)',
-              }}
-            >
-              <CheckCircle2 size={15} />
-              <span>Khôi Phục Nhiệt Độ Chuẩn (2.6°C)</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* 2. EXECUTIVE HEADER */}
-      <div
-        style={{
-          backgroundColor: '#ffffff',
-          borderRadius: '10px',
-          padding: '16px 20px',
-          border: '1px solid #e2e8f0',
-          boxShadow: '0 2px 6px rgba(15, 23, 42, 0.04)',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '14px',
-        }}
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span
-              style={{
-                backgroundColor: '#f0fdfa',
-                border: '1px solid #99f6e4',
-                color: '#0f766e',
-                padding: '3px 9px',
-                borderRadius: '6px',
-                fontSize: '11px',
-                fontWeight: 700,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                letterSpacing: '0.02em',
-              }}
-            >
-              <Building2 size={13} color="#0f766e" />
-              <span>TRUNG TÂM ĐIỀU HÀNH WMS • C.T MART</span>
-            </span>
-
-            <span
-              style={{
-                backgroundColor: isWsConnected ? '#ecfdf5' : '#fef2f2',
-                border: `1px solid ${isWsConnected ? '#86efac' : '#fca5a5'}`,
-                color: isWsConnected ? '#15803d' : '#991b1b',
-                padding: '3px 9px',
-                borderRadius: '6px',
-                fontSize: '11px',
-                fontWeight: 600,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-              }}
-            >
-              <span
-                style={{
-                  width: '7px',
-                  height: '7px',
-                  borderRadius: '50%',
-                  backgroundColor: isWsConnected ? '#16a34a' : '#dc2626',
-                  boxShadow: isWsConnected ? '0 0 0 2px rgba(34, 197, 94, 0.3)' : 'none',
-                }}
-              />
-              <span>{isWsConnected ? 'Thời gian thực' : 'Mất kết nối'}</span>
-            </span>
-          </div>
-
-          <h1
-            style={{
-              margin: '3px 0 0 0',
-              fontSize: '19px',
-              fontWeight: 700,
-              color: '#0f172a',
-              letterSpacing: '-0.02em',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-            }}
-          >
-            <span>Tổng Quan Tình Hình Kho Hàng</span>
-            <span style={{ fontSize: '13.5px', fontWeight: 500, color: '#64748b' }}>
-              — {selectedWarehouse?.name || `Kho ${effectiveWhCode}`}
-            </span>
-          </h1>
-        </div>
-
-        {/* Action Controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          {/* Warehouse Selector */}
-          {isAdmin ? (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '7px',
-                backgroundColor: '#f8fafc',
-                borderRadius: '7px',
-                padding: '6px 12px',
-                border: '1.5px solid #cbd5e1',
-              }}
-            >
-              <Building2 size={15} color="#0f766e" />
-              <span style={{ fontSize: '11px', fontWeight: 700, color: '#475569' }}>KHO:</span>
-              <select
-                value={selectedWarehouseCode}
-                onChange={(e) => setSelectedWarehouseCode(e.target.value)}
-                style={{
-                  backgroundColor: 'transparent',
-                  color: '#0f172a',
-                  border: 'none',
-                  fontWeight: 600,
-                  fontSize: '12px',
-                  outline: 'none',
-                  cursor: 'pointer',
-                }}
-              >
-                {warehouses.map(w => (
-                  <option key={w.code} value={w.code} style={{ color: '#0f172a' }}>
-                    {w.name} ({w.code})
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '7px',
-                backgroundColor: '#f8fafc',
-                borderRadius: '7px',
-                padding: '6px 12px',
-                border: '1px solid #e2e8f0',
-              }}
-            >
-              <Building2 size={15} color="#64748b" />
-              <span style={{ fontSize: '12px', fontWeight: 600, color: '#0f172a' }}>
-                {selectedWarehouse?.name || `Kho ${effectiveWhCode}`} ({effectiveWhCode})
-              </span>
-            </div>
-          )}
-
-          {/* Quick Outbound Link */}
-          <button
-            onClick={() => navigate('/orders')}
-            style={{
-              backgroundColor: '#0284c7',
-              backgroundImage: 'linear-gradient(180deg, #0284c7 0%, #0369a1 100%)',
-              color: '#ffffff',
-              border: 'none',
-              padding: '7px 14px',
-              borderRadius: '6px',
-              fontWeight: 600,
-              fontSize: '12px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              cursor: 'pointer',
-              boxShadow: '0 2px 6px rgba(2, 132, 199, 0.28)',
-            }}
-          >
-            <Compass size={15} />
-            <span>Xem Đơn Xuất Kho</span>
-          </button>
-
-          {/* Refresh Data */}
-          <button
-            onClick={() => fetchDashboardData()}
-            disabled={isRefreshing}
-            style={{
-              backgroundColor: '#ffffff',
-              color: '#334155',
-              border: '1.5px solid #cbd5e1',
-              padding: '6px 12px',
-              borderRadius: '6px',
-              fontWeight: 600,
-              fontSize: '12px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              cursor: 'pointer',
-              boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
-            }}
-          >
-            <RefreshCw size={14} className={isRefreshing ? 'spin' : ''} color="#475569" />
-            <span>Làm mới</span>
-          </button>
-        </div>
-      </div>
-
-      {/* 3. EXECUTIVE KPI STRIP (4 VIBRANT CARDS) */}
+      {/* 1. CLEAN FLAT KPI STRIP */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
-        
+
         {/* KPI 1: Đang Soạn Hàng */}
-        <div style={kpiCardStyle('#0284c7', 'linear-gradient(180deg, #f0f9ff 0%, #ffffff 55%)')}>
+        <div
+          onClick={() => navigate('/orders')}
+          style={{ ...kpiCardStyle(), cursor: 'pointer' }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '11px', fontWeight: 700, color: '#0369a1', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Đơn Đang Lấy Hàng
+            <span style={{ fontSize: '12px', fontWeight: 500, color: '#475569' }}>
+              Đơn đang lấy hàng
             </span>
-            <div style={kpiIconStyle('#e0f2fe', '#0284c7', 'rgba(2, 132, 199, 0.25)')}>
-              <Compass size={17} />
+            <div style={kpiIconStyle('#f0f9ff', '#0284c7')}>
+              <Compass size={16} />
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', marginTop: '8px' }}>
-            <span style={{ fontSize: '26px', fontWeight: 700, color: '#0369a1', fontVariantNumeric: 'tabular-nums' }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', marginTop: '6px' }}>
+            <span style={{ fontSize: '26px', fontWeight: 700, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
               {pickingOrders.length}
             </span>
-            <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#0284c7' }}>đơn đang lấy</span>
+            <span style={{ fontSize: '12px', color: '#64748b' }}>đơn</span>
           </div>
           <div style={{ marginTop: '10px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '4px', fontVariantNumeric: 'tabular-nums' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11.5px', color: '#64748b', marginBottom: '4px', fontVariantNumeric: 'tabular-nums' }}>
               <span>Tiến độ: {pickedUnits}/{totalPickingUnits} SP</span>
-              <span style={{ color: '#0369a1' }}>{pickingPercent}%</span>
+              <span style={{ fontWeight: 600, color: '#0284c7' }}>{pickingPercent}%</span>
             </div>
-            <div style={{ width: '100%', height: '5px', backgroundColor: '#e2e8f0', borderRadius: '3px', overflow: 'hidden' }}>
-              <div style={{ width: `${pickingPercent}%`, height: '100%', backgroundColor: '#0284c7', borderRadius: '3px', transition: 'width 0.4s ease' }} />
+            <div style={{ width: '100%', height: '4px', backgroundColor: '#f1f5f9', borderRadius: '9999px', overflow: 'hidden' }}>
+              <div style={{ width: `${pickingPercent}%`, height: '100%', backgroundColor: '#0284c7', borderRadius: '9999px', transition: 'width 0.3s ease' }} />
             </div>
           </div>
         </div>
 
-        {/* KPI 2: Đóng Gói & Xuất Hàng */}
-        <div style={kpiCardStyle('#0f766e', 'linear-gradient(180deg, #f0fdfa 0%, #ffffff 55%)')}>
+        {/* KPI 2: Chờ Bàn Giao & Xuất */}
+        <div
+          onClick={() => navigate('/outbound')}
+          style={{ ...kpiCardStyle(), cursor: 'pointer' }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '11px', fontWeight: 700, color: '#0f766e', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Chờ Bàn Giao & Xuất
+            <span style={{ fontSize: '12px', fontWeight: 500, color: '#475569' }}>
+              Chờ bàn giao & xuất
             </span>
-            <div style={kpiIconStyle('#ccfbf1', '#0f766e', 'rgba(15, 118, 110, 0.25)')}>
-              <Boxes size={17} />
+            <div style={kpiIconStyle('#f0fdfa', '#0f766e')}>
+              <Boxes size={16} />
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', marginTop: '8px' }}>
-            <span style={{ fontSize: '26px', fontWeight: 700, color: '#0f766e', fontVariantNumeric: 'tabular-nums' }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', marginTop: '6px' }}>
+            <span style={{ fontSize: '26px', fontWeight: 700, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
               {packingOrders.length}
             </span>
-            <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#0f766e' }}>đơn đã đóng gói</span>
+            <span style={{ fontSize: '12px', color: '#64748b' }}>đã đóng gói</span>
           </div>
-          <div style={{ fontSize: '11.5px', color: '#334155', marginTop: '12px', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
+          <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '12px', display: 'flex', alignItems: 'center', gap: '6px', fontVariantNumeric: 'tabular-nums' }}>
             <Truck size={14} color="#0f766e" />
-            <span>Đang trên xe giao: <b style={{ color: '#0f766e', fontWeight: 700 }}>{shippedOrders.length} đơn</b></span>
+            <span>Đang giao: <strong style={{ color: '#0f172a', fontWeight: 600 }}>{shippedOrders.length} đơn</strong></span>
           </div>
         </div>
 
         {/* KPI 3: Nhiệt Độ Kho Mát */}
-        <div style={kpiCardStyle(
-          isOverheatBreached ? '#dc2626' : '#16a34a',
-          isOverheatBreached ? 'linear-gradient(180deg, #fef2f2 0%, #ffffff 55%)' : 'linear-gradient(180deg, #f0fdf4 0%, #ffffff 55%)'
-        )}>
+        <div
+          onClick={() => navigate('/iot-controller')}
+          style={{ ...kpiCardStyle(isOverheatBreached ? '#fca5a5' : undefined), cursor: 'pointer' }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '11px', fontWeight: 700, color: isOverheatBreached ? '#991b1b' : '#15803d', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Nhiệt Độ Kho Mát (IoT)
+            <span style={{ fontSize: '12px', fontWeight: 500, color: '#475569' }}>
+              Nhiệt độ Kho Mát (IoT)
             </span>
-            <div style={kpiIconStyle(
-              isOverheatBreached ? '#fee2e2' : '#dcfce7',
-              isOverheatBreached ? '#dc2626' : '#16a34a',
-              isOverheatBreached ? 'rgba(220, 38, 38, 0.25)' : 'rgba(22, 163, 74, 0.25)'
-            )}>
-              <Thermometer size={17} />
+            <div style={kpiIconStyle(isOverheatBreached ? '#fef2f2' : '#f0fdf4', isOverheatBreached ? '#dc2626' : '#16a34a')}>
+              <Thermometer size={16} />
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', marginTop: '8px' }}>
-            <span style={{ fontSize: '26px', fontWeight: 700, color: isOverheatBreached ? '#991b1b' : '#15803d', fontVariantNumeric: 'tabular-nums' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginTop: '6px' }}>
+            <span style={{ fontSize: '26px', fontWeight: 700, color: isOverheatBreached ? '#dc2626' : '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
               {coolTemp.toFixed(1)}°C
             </span>
             <span
               style={{
                 fontSize: '11px',
-                fontWeight: 700,
-                padding: '2px 8px',
-                borderRadius: '5px',
-                backgroundColor: isOverheatBreached ? '#fee2e2' : '#dcfce7',
+                fontWeight: 500,
+                padding: '2px 7px',
+                borderRadius: '6px',
+                backgroundColor: isOverheatBreached ? '#fef2f2' : '#f0fdf4',
                 color: isOverheatBreached ? '#991b1b' : '#166534',
-                border: `1px solid ${isOverheatBreached ? '#fca5a5' : '#86efac'}`,
+                border: `1px solid ${isOverheatBreached ? '#fecaca' : '#bbf7d0'}`,
               }}
             >
-              {isOverheatBreached ? 'Cảnh Báo Nhiệt' : '0°C ~ 4°C Chuẩn'}
+              {isOverheatBreached ? 'Quá ngưỡng' : '0°C ~ 4°C'}
             </span>
           </div>
-          <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '12px', display: 'flex', justifyContent: 'space-between', fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
-            <span>Độ ẩm: <b style={{ color: '#0284c7' }}>{coolHum.toFixed(1)}%</b></span>
-            <span>Trạng thái: <b style={{ color: isOverheatBreached ? '#dc2626' : '#16a34a' }}>{isOverheatBreached ? (isSirenMuted ? 'Đã tắt âm' : 'Còi đang hú') : 'An toàn'}</b></span>
+          <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '12px', display: 'flex', justifyContent: 'space-between', fontVariantNumeric: 'tabular-nums' }}>
+            <span>Độ ẩm: <strong style={{ color: '#0f172a', fontWeight: 600 }}>{coolHum.toFixed(1)}%</strong></span>
+            <span style={{ color: isOverheatBreached ? '#dc2626' : '#166534', fontWeight: 500 }}>
+              {isOverheatBreached ? (isSirenMuted ? 'Đã tắt còi' : 'Còi đang hú') : 'An toàn'}
+            </span>
           </div>
         </div>
 
-        {/* KPI 4: Hàng Sắp Hết Hạn */}
-        <div style={kpiCardStyle(
-          alertCount > 0 ? '#d97706' : '#475569',
-          alertCount > 0 ? 'linear-gradient(180deg, #fffbeb 0%, #ffffff 55%)' : 'linear-gradient(180deg, #f8fafc 0%, #ffffff 55%)'
-        )}>
+        {/* KPI 4: Cảnh Báo Hạn Dùng (FEFO) */}
+        <div
+          onClick={() => navigate('/inventory')}
+          style={{ ...kpiCardStyle(), cursor: 'pointer' }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '11px', fontWeight: 700, color: alertCount > 0 ? '#92400e' : '#475569', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Cảnh Báo Hạn Dùng (FEFO)
+            <span style={{ fontSize: '12px', fontWeight: 500, color: '#475569' }}>
+              Cảnh báo hạn dùng (FEFO)
             </span>
-            <div style={kpiIconStyle(alertCount > 0 ? '#fef3c7' : '#f1f5f9', alertCount > 0 ? '#d97706' : '#475569', alertCount > 0 ? 'rgba(217, 119, 6, 0.25)' : undefined)}>
-              <CalendarCheck size={17} />
+            <div style={kpiIconStyle(alertCount > 0 ? '#fffbeb' : '#f8fafc', alertCount > 0 ? '#d97706' : '#475569')}>
+              <CalendarCheck size={16} />
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', marginTop: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', marginTop: '6px' }}>
             <span style={{ fontSize: '26px', fontWeight: 700, color: alertCount > 0 ? '#b45309' : '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
               {alertCount}
             </span>
-            <span style={{ fontSize: '12.5px', fontWeight: 600, color: alertCount > 0 ? '#d97706' : '#64748b' }}>lô cần xuất trước</span>
+            <span style={{ fontSize: '12px', color: '#64748b' }}>lô cần xuất trước</span>
           </div>
-          <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '12px', display: 'flex', justifyContent: 'space-between', fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
-            <span>Tổng tồn: <b>{totalLots} lô</b></span>
-            <span>Danh mục: <b>{totalProducts} SKU</b></span>
+          <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '12px', display: 'flex', justifyContent: 'space-between', fontVariantNumeric: 'tabular-nums' }}>
+            <span>Tổng tồn: <strong style={{ color: '#0f172a', fontWeight: 600 }}>{totalLots} lô</strong></span>
+            <span>Danh mục: <strong style={{ color: '#0f172a', fontWeight: 600 }}>{totalProducts} SKU</strong></span>
           </div>
         </div>
 
@@ -987,143 +715,89 @@ export const Dashboard: React.FC = () => {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           
           {/* Card A: Fulfillment Pipeline (Dòng Chảy Xuất Kho) */}
-          <div style={{ backgroundColor: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', padding: '16px 18px', boxShadow: '0 2px 6px rgba(15, 23, 42, 0.04)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-                <div style={{ width: '28px', height: '28px', borderRadius: '6px', backgroundColor: '#f0fdfa', color: '#0f766e', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Activity size={16} />
-                </div>
-                <span style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
-                  Tiến Độ Dòng Chảy Xuất Kho (Wave Fulfillment)
-                </span>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '8px', border: '2px solid #cbd5e1', padding: '16px 18px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Activity size={17} color="#0f766e" />
+                <h2 style={{ margin: 0, fontSize: '14px', fontWeight: 600, color: '#0f172a' }}>
+                  Tiến độ dòng chảy xuất kho
+                </h2>
               </div>
-              <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
-                Tổng {outboundOrders.length} đơn xuất trong wave
+              <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
+                {outboundOrders.length} đơn
               </span>
             </div>
 
-            {/* 4-Step Visual Process Pipeline */}
+            {/* 4-Step Clean Flat Pipeline */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '10px' }}>
-              
-              {/* Step 1: Chờ Lấy Hàng */}
-              <div style={{
-                backgroundColor: '#fffbeb',
-                backgroundImage: 'linear-gradient(180deg, #fffbeb 0%, #fef3c7 100%)',
-                border: '1.5px solid #fde68a',
-                borderRadius: '8px',
-                padding: '12px 10px',
-                textAlign: 'center',
-                boxShadow: '0 1px 3px rgba(217, 119, 6, 0.06)',
-              }}>
-                <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.03em' }}>1. Chờ Lấy Hàng</span>
-                <div style={{ fontSize: '20px', fontWeight: 700, color: '#b45309', marginTop: '4px', fontVariantNumeric: 'tabular-nums' }}>
-                  {pendingOrders.length}
+              {[
+                { label: 'Chờ lấy hàng', count: pendingOrders.length, sub: `${outboundOrders.length ? Math.round((pendingOrders.length / outboundOrders.length) * 100) : 0}%`, accent: '#d97706' },
+                { label: 'Đang soạn', count: pickingOrders.length, sub: `${outboundOrders.length ? Math.round((pickingOrders.length / outboundOrders.length) * 100) : 0}%`, accent: '#0284c7' },
+                { label: 'Đã đóng gói', count: packingOrders.length, sub: 'Chờ bàn giao', accent: '#7c3aed' },
+                { label: 'Đang giao', count: shippedOrders.length, sub: 'Trên đường đi', accent: '#16a34a' },
+              ].map((step, idx) => (
+                <div
+                  key={step.label}
+                  onClick={() => navigate('/orders')}
+                  style={{
+                    backgroundColor: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    borderTop: `2px solid ${step.accent}`,
+                    borderRadius: '6px',
+                    padding: '10px 8px',
+                    textAlign: 'center',
+                    cursor: 'pointer',
+                    transition: 'border-color 150ms ease, background-color 150ms ease',
+                  }}
+                >
+                  <div style={{ fontSize: '11px', fontWeight: 500, color: '#475569' }}>
+                    {idx + 1}. {step.label}
+                  </div>
+                  <div style={{ fontSize: '20px', fontWeight: 700, color: '#0f172a', marginTop: '4px', fontVariantNumeric: 'tabular-nums' }}>
+                    {step.count}
+                  </div>
+                  <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+                    {step.sub}
+                  </div>
                 </div>
-                <span style={{ fontSize: '11px', color: '#b45309', fontWeight: 600 }}>
-                  {outboundOrders.length ? Math.round((pendingOrders.length / outboundOrders.length) * 100) : 0}% wave
-                </span>
-              </div>
-
-              {/* Step 2: Đang Lấy */}
-              <div style={{
-                backgroundColor: '#f0f9ff',
-                backgroundImage: 'linear-gradient(180deg, #f0f9ff 0%, #e0f2fe 100%)',
-                border: '1.5px solid #7dd3fc',
-                borderRadius: '8px',
-                padding: '12px 10px',
-                textAlign: 'center',
-                boxShadow: '0 2px 6px rgba(2, 132, 199, 0.1)',
-              }}>
-                <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#0369a1', textTransform: 'uppercase', letterSpacing: '0.03em' }}>2. Đang Soạn</span>
-                <div style={{ fontSize: '20px', fontWeight: 700, color: '#0284c7', marginTop: '4px', fontVariantNumeric: 'tabular-nums' }}>
-                  {pickingOrders.length}
-                </div>
-                <span style={{ fontSize: '11px', color: '#0284c7', fontWeight: 600 }}>
-                  {outboundOrders.length ? Math.round((pickingOrders.length / outboundOrders.length) * 100) : 0}% wave
-                </span>
-              </div>
-
-              {/* Step 3: Đã Đóng Gói */}
-              <div style={{
-                backgroundColor: '#faf5ff',
-                backgroundImage: 'linear-gradient(180deg, #faf5ff 0%, #f3e8ff 100%)',
-                border: '1.5px solid #d8b4fe',
-                borderRadius: '8px',
-                padding: '12px 10px',
-                textAlign: 'center',
-                boxShadow: '0 1px 3px rgba(124, 58, 237, 0.08)',
-              }}>
-                <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#6b21a8', textTransform: 'uppercase', letterSpacing: '0.03em' }}>3. Đã Đóng Gói</span>
-                <div style={{ fontSize: '20px', fontWeight: 700, color: '#7c3aed', marginTop: '4px', fontVariantNumeric: 'tabular-nums' }}>
-                  {packingOrders.length}
-                </div>
-                <span style={{ fontSize: '11px', color: '#7c3aed', fontWeight: 600 }}>
-                  Chờ bàn giao
-                </span>
-              </div>
-
-              {/* Step 4: Đang Giao Vận */}
-              <div style={{
-                backgroundColor: '#ecfdf5',
-                backgroundImage: 'linear-gradient(180deg, #ecfdf5 0%, #d1fae5 100%)',
-                border: '1.5px solid #6ee7b7',
-                borderRadius: '8px',
-                padding: '12px 10px',
-                textAlign: 'center',
-                boxShadow: '0 1px 3px rgba(16, 185, 129, 0.08)',
-              }}>
-                <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#065f46', textTransform: 'uppercase', letterSpacing: '0.03em' }}>4. Đang Giao</span>
-                <div style={{ fontSize: '20px', fontWeight: 700, color: '#059669', marginTop: '4px', fontVariantNumeric: 'tabular-nums' }}>
-                  {shippedOrders.length}
-                </div>
-                <span style={{ fontSize: '11px', color: '#059669', fontWeight: 600 }}>
-                  Trên đường đi
-                </span>
-              </div>
-
+              ))}
             </div>
           </div>
 
           {/* Card B: Integrated IoT Cold Chain Command */}
-          <div style={{ backgroundColor: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', padding: '16px 18px', boxShadow: '0 2px 6px rgba(15, 23, 42, 0.04)' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '8px', border: '2px solid #cbd5e1', padding: '16px 18px' }}>
             
             {/* Header with Room Tabs and Alert Test */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-                <div style={{ width: '28px', height: '28px', borderRadius: '6px', backgroundColor: '#f0fdfa', color: '#0f766e', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Thermometer size={16} />
-                </div>
-                <span style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
-                  Giám Sát Chuỗi Lạnh & Cảm Biến IoT
-                </span>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Thermometer size={17} color="#0f766e" />
+                <h2 style={{ margin: 0, fontSize: '14px', fontWeight: 600, color: '#0f172a' }}>
+                  Giám sát chuỗi lạnh &amp; IoT
+                </h2>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                {/* Configuration Modal Trigger */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   onClick={() => setIsThresholdModalOpen(true)}
                   style={{
                     backgroundColor: '#ffffff',
-                    color: '#0f766e',
-                    border: '1.5px solid #0f766e',
-                    padding: '4px 10px',
+                    color: '#334155',
+                    border: '1px solid #cbd5e1',
+                    padding: '5px 10px',
                     borderRadius: '6px',
                     fontSize: '11.5px',
-                    fontWeight: 600,
+                    fontWeight: 500,
                     display: 'flex',
                     alignItems: 'center',
                     gap: '5px',
                     cursor: 'pointer',
-                    boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
                   }}
-                  title="Cấu hình ngưỡng nhiệt độ & độ ẩm an toàn cho từng kho hàng"
                 >
-                  <Sliders size={13} color="#0f766e" />
-                  <span>Cấu hình ngưỡng kho</span>
+                  <Sliders size={13} color="#475569" />
+                  <span>Ngưỡng kho</span>
                 </button>
 
-                {/* Direct link to Full IoT Controller Page */}
                 <button
                   type="button"
                   onClick={() => navigate('/iot-controller')}
@@ -1131,56 +805,53 @@ export const Dashboard: React.FC = () => {
                     backgroundColor: '#0284c7',
                     color: '#ffffff',
                     border: 'none',
-                    padding: '4px 10px',
+                    padding: '5px 10px',
                     borderRadius: '6px',
                     fontSize: '11.5px',
-                    fontWeight: 600,
+                    fontWeight: 500,
                     display: 'flex',
                     alignItems: 'center',
                     gap: '5px',
                     cursor: 'pointer',
-                    boxShadow: '0 1px 2px rgba(2, 132, 199, 0.2)',
                   }}
-                  title="Mở Bảng Điều Khiển IoT & Giám Sát Chi Tiết"
                 >
                   <Wifi size={13} />
                   <span>Điều khiển IoT</span>
                 </button>
 
-                {/* Subtle Test Simulation Button */}
                 {!isSimulatedOverheat ? (
                   <button
+                    type="button"
                     onClick={handleSimulateOverheat}
                     style={{
                       backgroundColor: '#ffffff',
                       color: '#64748b',
-                      border: '1.5px solid #cbd5e1',
-                      padding: '4px 10px',
+                      border: '1px solid #cbd5e1',
+                      padding: '5px 10px',
                       borderRadius: '6px',
                       fontSize: '11.5px',
-                      fontWeight: 600,
+                      fontWeight: 500,
                       display: 'flex',
                       alignItems: 'center',
                       gap: '5px',
                       cursor: 'pointer',
-                      boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
                     }}
-                    title="Kiểm tra phản hồi của còi báo và ngưỡng nhiệt"
                   >
-                    <Sliders size={13} color="#475569" />
-                    <span>Thử còi báo</span>
+                    <BellRing size={13} color="#64748b" />
+                    <span>Thử còi</span>
                   </button>
                 ) : (
                   <button
+                    type="button"
                     onClick={handleRestoreSafeTemp}
                     style={{
                       backgroundColor: '#f0fdf4',
                       color: '#166534',
-                      border: '1.5px solid #86efac',
-                      padding: '4px 10px',
+                      border: '1px solid #bbf7d0',
+                      padding: '5px 10px',
                       borderRadius: '6px',
                       fontSize: '11.5px',
-                      fontWeight: 700,
+                      fontWeight: 600,
                       display: 'flex',
                       alignItems: 'center',
                       gap: '5px',
@@ -1194,45 +865,46 @@ export const Dashboard: React.FC = () => {
               </div>
             </div>
 
-            {/* Room Tabs with Distinct Vibrant Colors */}
-            <div style={{ display: 'flex', gap: '8px', marginBottom: '16px', borderBottom: '1px solid #f1f5f9', paddingBottom: '10px', flexWrap: 'wrap' }}>
+            {/* Clean Segmented Room Tabs */}
+            <div style={{ display: 'inline-flex', backgroundColor: '#f1f5f9', padding: '3px', borderRadius: '6px', border: '1px solid #e2e8f0', marginBottom: '14px', gap: '4px', flexWrap: 'wrap' }}>
               {[
-                { key: 'COOL', label: 'Kho Mát (0°C ~ 4°C)', value: `${coolTemp.toFixed(1)}°C`, icon: Snowflake, activeBg: '#0f766e', activeBadgeBg: '#ccfbf1', activeBadgeText: '#0f766e' },
-                { key: 'FROZEN', label: 'Kho Đông (-18°C)', value: '-19.4°C', icon: Snowflake, activeBg: '#0284c7', activeBadgeBg: '#e0f2fe', activeBadgeText: '#0369a1' },
-                { key: 'DRY', label: 'Kho Khô (20°C ~ 25°C)', value: '24.2°C', icon: Wind, activeBg: '#d97706', activeBadgeBg: '#fef3c7', activeBadgeText: '#92400e' },
+                { key: 'COOL', label: 'Kho Mát', value: `${coolTemp.toFixed(1)}°C`, icon: Snowflake, dotColor: '#0f766e' },
+                { key: 'FROZEN', label: 'Kho Đông', value: '-19.4°C', icon: Snowflake, dotColor: '#0284c7' },
+                { key: 'DRY', label: 'Kho Khô', value: '24.2°C', icon: Wind, dotColor: '#d97706' },
               ].map(tab => {
                 const isSelected = activeColdRoom === tab.key;
                 const Icon = tab.icon;
                 return (
                   <button
                     key={tab.key}
+                    type="button"
                     onClick={() => setActiveColdRoom(tab.key as any)}
                     style={{
-                      padding: '7px 14px',
-                      borderRadius: '7px',
-                      border: isSelected ? `1.5px solid ${tab.activeBg}` : '1.5px solid #e2e8f0',
-                      backgroundColor: isSelected ? tab.activeBg : '#f8fafc',
-                      color: isSelected ? '#ffffff' : '#475569',
+                      padding: '5px 12px',
+                      borderRadius: '5px',
+                      border: 'none',
+                      backgroundColor: isSelected ? '#ffffff' : 'transparent',
+                      color: isSelected ? '#0f172a' : '#64748b',
                       fontSize: '12px',
-                      fontWeight: isSelected ? 700 : 500,
+                      fontWeight: isSelected ? 600 : 500,
                       cursor: 'pointer',
                       display: 'flex',
                       alignItems: 'center',
-                      gap: '7px',
-                      transition: 'all 0.15s ease',
-                      boxShadow: isSelected ? '0 2px 6px rgba(0,0,0,0.12)' : 'none',
+                      gap: '6px',
+                      boxShadow: isSelected ? '0 1px 2px rgba(15, 23, 42, 0.08)' : 'none',
+                      transition: 'all 150ms ease',
                     }}
                   >
-                    <Icon size={14} />
+                    <Icon size={13} color={isSelected ? tab.dotColor : '#64748b'} />
                     <span>{tab.label}</span>
                     <span style={{
                       fontSize: '11px',
-                      padding: '2px 7px',
-                      borderRadius: '5px',
-                      backgroundColor: isSelected ? tab.activeBadgeBg : '#e2e8f0',
-                      color: isSelected ? tab.activeBadgeText : '#334155',
+                      padding: '1px 6px',
+                      borderRadius: '4px',
+                      backgroundColor: isSelected ? '#f8fafc' : '#e2e8f0',
+                      color: '#334155',
                       fontVariantNumeric: 'tabular-nums',
-                      fontWeight: 700,
+                      fontWeight: 600,
                     }}>
                       {tab.value}
                     </span>
@@ -1264,58 +936,6 @@ export const Dashboard: React.FC = () => {
                   <div style={{ fontSize: '10.5px', color: '#0369a1', marginTop: '3px', fontWeight: 500 }}>
                     Chuẩn: <b>{activeRoomData.humStandard}</b>
                   </div>
-                </div>
-
-                {/* Shelf Pick-to-Light Quick Actions */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', marginTop: '2px' }}>
-                  <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
-                    Hỗ trợ tìm kệ:
-                  </div>
-                  {activeRoomData.shelves.slice(0, 2).map(shelf => {
-                    const isLocating = activeLocatingShelf === shelf.code;
-                    const isChirping = chirpingShelf === shelf.code;
-                    return (
-                      <div key={shelf.code} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#f8fafc', padding: '6px 8px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
-                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#0f172a' }}>{shelf.code}</span>
-                        <div style={{ display: 'flex', gap: '4px' }}>
-                          <button
-                            onClick={() => handleLocateShelf(shelf.code, shelf.name)}
-                            style={{
-                              backgroundColor: isLocating ? '#0284c7' : '#ffffff',
-                              color: isLocating ? '#ffffff' : '#0284c7',
-                              border: '1px solid #cbd5e1',
-                              padding: '3px 6px',
-                              borderRadius: '4px',
-                              fontSize: '10.5px',
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                            }}
-                            title="Bật đèn nhấp nháy kệ hàng"
-                          >
-                            <Radio size={11} />
-                          </button>
-                          <button
-                            onClick={() => handleChirpShelf(shelf.code)}
-                            style={{
-                              backgroundColor: isChirping ? '#fffbeb' : '#ffffff',
-                              color: isChirping ? '#92400e' : '#64748b',
-                              border: '1px solid #cbd5e1',
-                              padding: '3px 6px',
-                              borderRadius: '4px',
-                              fontSize: '10.5px',
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                            }}
-                            title="Phát tiếng chuông định vị kệ"
-                          >
-                            <Volume2 size={11} />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
                 </div>
               </div>
 
@@ -1387,24 +1007,22 @@ export const Dashboard: React.FC = () => {
 
         {/* ── RIGHT COLUMN: FEFO RISK RADAR & FLEET STATUS ── */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          
+
           {/* Card C: Radar Hàng Cận Hạn FEFO */}
-          <div style={{ backgroundColor: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', padding: '16px 18px', boxShadow: '0 2px 6px rgba(15, 23, 42, 0.04)' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '8px', border: '2px solid #cbd5e1', padding: '16px 18px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-                <div style={{ width: '28px', height: '28px', borderRadius: '6px', backgroundColor: '#fffbeb', color: '#d97706', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <h2 style={{ margin: 0, fontSize: '14px', fontWeight: 600, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ width: '28px', height: '28px', borderRadius: '6px', backgroundColor: '#fffbeb', color: '#d97706', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                   <CalendarCheck size={16} />
                 </div>
-                <span style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
-                  Hàng Cận Hạn Cần Bán Trước (FEFO)
-                </span>
-              </div>
+                <span>Hàng Cận Hạn Cần Bán Trước (FEFO)</span>
+              </h2>
               <Link
                 to="/inventory"
                 style={{
                   fontSize: '12px',
-                  fontWeight: 700,
-                  color: '#d97706',
+                  fontWeight: 600,
+                  color: '#0284c7',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '3px',
@@ -1418,76 +1036,76 @@ export const Dashboard: React.FC = () => {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {urgentFefo.length === 0 ? (
-                <div style={{ textAlign: 'center', color: '#166534', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px', fontSize: '12px', padding: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontWeight: 600 }}>
+                <div style={{ textAlign: 'center', color: '#166534', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '6px', fontSize: '12px', padding: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontWeight: 500 }}>
                   <CheckCircle2 size={16} color="#16a34a" />
                   <span>Toàn bộ hàng tồn kho đều đạt chuẩn an toàn hạn sử dụng.</span>
                 </div>
               ) : (
                 urgentFefo.slice(0, 4).map((item, i) => {
                   const isCritical = item.fefoScore >= 75 || item.daysLeft <= 3;
-                  const rankColors = [
-                    { bg: '#dc2626', color: '#ffffff' }, // #1
-                    { bg: '#ea580c', color: '#ffffff' }, // #2
-                    { bg: '#d97706', color: '#ffffff' }, // #3
-                    { bg: '#475569', color: '#ffffff' }, // #4
-                  ];
-                  const rankStyle = rankColors[i] || rankColors[3];
 
                   return (
                     <div
                       key={item.id || i}
+                      onClick={() => navigate('/inventory')}
                       style={{
-                        borderRadius: '8px',
-                        border: `1.5px solid ${isCritical ? '#fca5a5' : '#fde68a'}`,
-                        backgroundColor: isCritical ? '#fff1f2' : '#fffbeb',
+                        borderRadius: '6px',
+                        border: '1px solid #e2e8f0',
+                        borderLeft: `3px solid ${isCritical ? '#dc2626' : '#d97706'}`,
+                        backgroundColor: '#ffffff',
                         padding: '10px 12px',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         gap: '10px',
-                        boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+                        cursor: 'pointer',
+                        transition: 'background-color 0.15s ease',
                       }}
+                      onMouseEnter={e => (e.currentTarget.style.backgroundColor = '#f8fafc')}
+                      onMouseLeave={e => (e.currentTarget.style.backgroundColor = '#ffffff')}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                        <div
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                        <span
                           style={{
                             width: '24px',
                             height: '24px',
                             borderRadius: '5px',
-                            backgroundColor: rankStyle.bg,
-                            color: rankStyle.color,
+                            backgroundColor: isCritical ? '#fef2f2' : '#f1f5f9',
+                            color: isCritical ? '#b91c1c' : '#475569',
+                            border: `1px solid ${isCritical ? '#fecaca' : '#e2e8f0'}`,
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            fontWeight: 700,
+                            fontWeight: 600,
                             fontSize: '11px',
+                            fontVariantNumeric: 'tabular-nums',
                             flexShrink: 0,
                           }}
                         >
                           #{i + 1}
-                        </div>
+                        </span>
 
-                        <div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f172a' }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#0f172a' }}>
                               {item.lotCode}
                             </span>
                             <span
                               style={{
                                 fontSize: '10px',
-                                fontWeight: 700,
+                                fontWeight: 600,
                                 padding: '1px 6px',
                                 borderRadius: '4px',
-                                backgroundColor: item.zone === 'COLD' ? '#dcfce7' : item.zone === 'FROZEN' ? '#e0f2fe' : '#fef3c7',
+                                backgroundColor: item.zone === 'COLD' ? '#f0fdf4' : item.zone === 'FROZEN' ? '#f0f9ff' : '#fffbeb',
                                 color: item.zone === 'COLD' ? '#166534' : item.zone === 'FROZEN' ? '#0369a1' : '#92400e',
-                                border: `1px solid ${item.zone === 'COLD' ? '#86efac' : item.zone === 'FROZEN' ? '#7dd3fc' : '#fde68a'}`,
+                                border: `1px solid ${item.zone === 'COLD' ? '#bbf7d0' : item.zone === 'FROZEN' ? '#bae6fd' : '#fde68a'}`,
                               }}
                             >
                               {item.zone === 'COLD' ? 'Kho Mát' : item.zone === 'FROZEN' ? 'Kho Đông' : 'Kho Khô'}
                             </span>
                           </div>
                           <div style={{ fontSize: '11px', color: '#475569', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
-                            Kệ: <b style={{ color: '#0f172a' }}>{item.location}</b> • Tồn: <b style={{ color: '#0f172a' }}>{item.remainingQty} {item.unit || 'Kg'}</b>
+                            Kệ: <span style={{ fontWeight: 600, color: '#0f172a' }}>{item.location}</span> • Tồn: <span style={{ fontWeight: 600, color: '#0f172a' }}>{item.remainingQty} {item.unit || 'Kg'}</span>
                           </div>
                         </div>
                       </div>
@@ -1495,20 +1113,20 @@ export const Dashboard: React.FC = () => {
                       <div style={{ textAlign: 'right', flexShrink: 0 }}>
                         <div
                           style={{
-                            fontSize: '11.5px',
-                            fontWeight: 700,
-                            color: isCritical ? '#991b1b' : '#92400e',
-                            backgroundColor: isCritical ? '#fee2e2' : '#fef3c7',
+                            fontSize: '11px',
+                            fontWeight: 600,
+                            color: isCritical ? '#b91c1c' : '#b45309',
+                            backgroundColor: isCritical ? '#fef2f2' : '#fffbeb',
                             padding: '2px 8px',
                             borderRadius: '4px',
-                            border: `1px solid ${isCritical ? '#fca5a5' : '#fde68a'}`,
+                            border: `1px solid ${isCritical ? '#fecaca' : '#fde68a'}`,
                             fontVariantNumeric: 'tabular-nums',
                           }}
                         >
                           Còn {item.daysLeft} ngày
                         </div>
-                        <div style={{ fontSize: '10.5px', color: '#64748b', marginTop: '3px', fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
-                          Ưu tiên: <b style={{ color: isCritical ? '#991b1b' : '#92400e' }}>{item.fefoScore}đ</b>
+                        <div style={{ fontSize: '10.5px', color: '#64748b', marginTop: '3px', fontVariantNumeric: 'tabular-nums', fontWeight: 500 }}>
+                          Ưu tiên: <span style={{ fontWeight: 600, color: '#0f172a' }}>{item.fefoScore}đ</span>
                         </div>
                       </div>
                     </div>
@@ -1519,21 +1137,19 @@ export const Dashboard: React.FC = () => {
           </div>
 
           {/* Card D: Trạm Giám Sát Đội Xe & Giao Vận */}
-          <div style={{ backgroundColor: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', padding: '16px 18px', boxShadow: '0 2px 6px rgba(15, 23, 42, 0.04)' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '8px', border: '2px solid #cbd5e1', padding: '16px 18px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-                <div style={{ width: '28px', height: '28px', borderRadius: '6px', backgroundColor: '#f0f9ff', color: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <h2 style={{ margin: 0, fontSize: '14px', fontWeight: 600, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ width: '28px', height: '28px', borderRadius: '6px', backgroundColor: '#f0f9ff', color: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                   <Truck size={16} />
                 </div>
-                <span style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
-                  Đội Xe Giao Hàng Thời Gian Thực
-                </span>
-              </div>
+                <span>Đội Xe Giao Hàng Thời Gian Thực</span>
+              </h2>
               <Link
                 to="/transport"
                 style={{
                   fontSize: '12px',
-                  fontWeight: 700,
+                  fontWeight: 600,
                   color: '#0284c7',
                   display: 'flex',
                   alignItems: 'center',
@@ -1546,26 +1162,26 @@ export const Dashboard: React.FC = () => {
               </Link>
             </div>
 
-            {/* Fleet Mini Metrics with Vibrant Cards */}
+            {/* Fleet Mini Metrics */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', textAlign: 'center' }}>
-              <div style={{ backgroundColor: '#f0f9ff', border: '1.5px solid #7dd3fc', borderRadius: '8px', padding: '10px 4px', boxShadow: '0 1px 3px rgba(2, 132, 199, 0.08)' }}>
-                <div style={{ fontSize: '10px', color: '#0369a1', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em' }}>Đang Giao</div>
-                <div style={{ fontSize: '18px', fontWeight: 700, color: '#0284c7', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>8 xe</div>
+              <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderTop: '2px solid #0284c7', borderRadius: '6px', padding: '10px 6px' }}>
+                <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em' }}>Đang Giao</div>
+                <div style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', marginTop: '3px', fontVariantNumeric: 'tabular-nums' }}>8 xe</div>
               </div>
 
-              <div style={{ backgroundColor: '#ecfdf5', border: '1.5px solid #6ee7b7', borderRadius: '8px', padding: '10px 4px', boxShadow: '0 1px 3px rgba(16, 185, 129, 0.08)' }}>
-                <div style={{ fontSize: '10px', color: '#065f46', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em' }}>Thùng Lạnh</div>
-                <div style={{ fontSize: '18px', fontWeight: 700, color: '#059669', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>3.2°C</div>
+              <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderTop: '2px solid #059669', borderRadius: '6px', padding: '10px 6px' }}>
+                <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em' }}>Thùng Lạnh</div>
+                <div style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', marginTop: '3px', fontVariantNumeric: 'tabular-nums' }}>3.2°C</div>
               </div>
 
-              <div style={{ backgroundColor: '#faf5ff', border: '1.5px solid #d8b4fe', borderRadius: '8px', padding: '10px 4px', boxShadow: '0 1px 3px rgba(124, 58, 237, 0.08)' }}>
-                <div style={{ fontSize: '10px', color: '#6b21a8', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em' }}>Đúng Hẹn</div>
-                <div style={{ fontSize: '18px', fontWeight: 700, color: '#7c3aed', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>98.6%</div>
+              <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderTop: '2px solid #6366f1', borderRadius: '6px', padding: '10px 6px' }}>
+                <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em' }}>Đúng Hẹn</div>
+                <div style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', marginTop: '3px', fontVariantNumeric: 'tabular-nums' }}>98.6%</div>
               </div>
             </div>
 
-            <div style={{ marginTop: '12px', fontSize: '11.5px', color: '#166534', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '6px', padding: '6px 10px', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 500 }}>
-              <ShieldCheck size={15} color="#16a34a" />
+            <div style={{ marginTop: '12px', fontSize: '11.5px', color: '#166534', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '6px', padding: '7px 10px', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 500 }}>
+              <ShieldCheck size={15} color="#16a34a" style={{ flexShrink: 0 }} />
               <span>Đội xe đang vận hành ổn định, nhiệt độ thùng lạnh đạt chuẩn.</span>
             </div>
           </div>
@@ -1575,21 +1191,19 @@ export const Dashboard: React.FC = () => {
       </div>
 
       {/* 5. BOTTOM SECTION: RECENT OUTBOUND DISPATCH ORDERS */}
-      <div style={{ backgroundColor: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', padding: '16px 20px', boxShadow: '0 2px 6px rgba(15, 23, 42, 0.04)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: '14.5px', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '7px' }}>
-              <div style={{ width: '26px', height: '26px', borderRadius: '6px', backgroundColor: '#f0f9ff', color: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Compass size={15} />
-              </div>
-              <span>Đơn Hàng Xuất Kho Cần Xử Lý Trong Ngày</span>
-            </h2>
-          </div>
+      <div style={{ backgroundColor: '#ffffff', borderRadius: '8px', border: '2px solid #cbd5e1', padding: '16px 20px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+          <h2 style={{ margin: 0, fontSize: '14px', fontWeight: 600, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ width: '28px', height: '28px', borderRadius: '6px', backgroundColor: '#f0f9ff', color: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <Compass size={16} />
+            </div>
+            <span>Đơn Hàng Xuất Kho Cần Xử Lý Trong Ngày</span>
+          </h2>
           <Link
             to="/orders"
             style={{
               fontSize: '12px',
-              fontWeight: 700,
+              fontWeight: 600,
               color: '#0284c7',
               display: 'flex',
               alignItems: 'center',
@@ -1602,103 +1216,113 @@ export const Dashboard: React.FC = () => {
           </Link>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          {outboundOrders.length === 0 ? (
-            <div style={{ textAlign: 'center', color: '#94a3b8', fontSize: '12.5px', padding: '24px 0' }}>
-              Hiện không có đơn hàng nào đang chờ xử lý.
-            </div>
-          ) : (
-            outboundOrders.slice(0, 5).map(ord => {
-              const status = (ord.status || 'PENDING').toUpperCase();
-              const isPicking = status === 'PICKING';
-              const isPacked = status === 'PACKED' || status === 'CONFIRMED';
-              const isPicked = status === 'PICKED' || status === 'PACKING';
-              const isShipped = status === 'SHIPPED' || status === 'DELIVERING' || status === 'IN_TRANSIT';
+        {outboundOrders.length === 0 ? (
+          <div style={{ textAlign: 'center', color: '#64748b', fontSize: '12.5px', padding: '24px 0', backgroundColor: '#f8fafc', borderRadius: '6px', border: '1px dashed #cbd5e1' }}>
+            Hiện không có đơn hàng nào đang chờ xử lý.
+          </div>
+        ) : (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px', textAlign: 'left' }}>
+              <thead>
+                <tr style={{ borderBottom: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
+                  <th style={{ padding: '9px 12px', fontSize: '11px', fontWeight: 600, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Mã đơn</th>
+                  <th style={{ padding: '9px 12px', fontSize: '11px', fontWeight: 600, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Điểm giao / Khách hàng</th>
+                  <th style={{ padding: '9px 12px', fontSize: '11px', fontWeight: 600, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Quy mô</th>
+                  <th style={{ padding: '9px 12px', fontSize: '11px', fontWeight: 600, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Trạng thái</th>
+                  <th style={{ padding: '9px 12px', fontSize: '11px', fontWeight: 600, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.03em', textAlign: 'right' }}>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {outboundOrders.slice(0, 5).map(ord => {
+                  const status = (ord.status || 'PENDING').toUpperCase();
+                  const isPicking = status === 'PICKING';
+                  const isPacked = status === 'PACKED' || status === 'CONFIRMED';
+                  const isPicked = status === 'PICKED' || status === 'PACKING';
+                  const isShipped = status === 'SHIPPED' || status === 'DELIVERING' || status === 'IN_TRANSIT';
 
-              return (
-                <div
-                  key={ord.id}
-                  style={{
-                    borderRadius: '8px',
-                    border: '1px solid #e2e8f0',
-                    padding: '10px 14px',
-                    backgroundColor: isPicking ? '#f0fdf4' : '#ffffff',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '12px',
-                    transition: 'all 0.15s ease',
-                  }}
-                  onMouseEnter={e => e.currentTarget.style.backgroundColor = isPicking ? '#e6fced' : '#f8fafc'}
-                  onMouseLeave={e => e.currentTarget.style.backgroundColor = isPicking ? '#f0fdf4' : '#ffffff'}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <div
-                      style={{
-                        width: '32px',
-                        height: '32px',
-                        borderRadius: '6px',
-                        backgroundColor: isShipped ? '#dcfce7' : isPacked ? '#e0f2fe' : isPicked ? '#f3e8ff' : isPicking ? '#dcfce7' : '#fef3c7',
-                        color: isShipped ? '#059669' : isPacked ? '#0284c7' : isPicked ? '#7c3aed' : isPicking ? '#15803d' : '#b45309',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontWeight: 700,
-                        fontSize: '10.5px',
-                        border: `1px solid ${isShipped ? '#86efac' : isPacked ? '#7dd3fc' : isPicked ? '#d8b4fe' : isPicking ? '#86efac' : '#fde68a'}`,
-                        flexShrink: 0,
-                      }}
-                    >
-                      {isShipped ? 'XE' : isPacked ? 'XONG' : isPicked ? 'GÓI' : isPicking ? 'LẤY' : 'CHỜ'}
-                    </div>
+                  const badgeStyle = isShipped
+                    ? { bg: '#f0fdf4', color: '#15803d', border: '#bbf7d0', label: 'Đang giao' }
+                    : isPacked
+                    ? { bg: '#f0f9ff', color: '#0369a1', border: '#bae6fd', label: 'Đã đóng gói' }
+                    : isPicked
+                    ? { bg: '#faf5ff', color: '#6d28d9', border: '#ddd6fe', label: 'Chờ đóng gói' }
+                    : isPicking
+                    ? { bg: '#ecfdf5', color: '#047857', border: '#a7f3d0', label: 'Đang lấy hàng' }
+                    : { bg: '#fffbeb', color: '#b45309', border: '#fde68a', label: 'Chờ soạn' };
 
-                    <div>
-                      <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>
-                        {ord.orderCode}
-                      </div>
-                      <div style={{ fontSize: '11.5px', color: '#475569', fontVariantNumeric: 'tabular-nums', marginTop: '1px' }}>
-                        {ord.destination || ord.customerName || 'Giao tận nơi TP.HCM'} • <b style={{ color: '#0f172a' }}>{ord.totalItems || ord.items?.length || 1}</b> mặt hàng (<b style={{ color: '#0f172a' }}>{ord.totalQuantity || 1}</b> sản phẩm)
-                      </div>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <span
-                      style={{
-                        fontSize: '11px',
-                        fontWeight: 700,
-                        padding: '3px 9px',
-                        borderRadius: '5px',
-                        backgroundColor: isShipped ? '#ecfdf5' : isPacked ? '#eff6ff' : isPicked ? '#faf5ff' : isPicking ? '#f0fdf4' : '#fffbeb',
-                        color: isShipped ? '#059669' : isPacked ? '#1d4ed8' : isPicked ? '#7c3aed' : isPicking ? '#15803d' : '#b45309',
-                        border: `1.5px solid ${isShipped ? '#6ee7b7' : isPacked ? '#93c5fd' : isPicked ? '#d8b4fe' : isPicking ? '#86efac' : '#fde68a'}`,
-                      }}
-                    >
-                      {isShipped ? 'ĐANG GIAO' : isPacked ? 'ĐÃ ĐÓNG GÓI' : isPicked ? 'CHỜ ĐÓNG GÓI' : isPicking ? 'ĐANG LẤY HÀNG' : 'CHỜ SOẠN'}
-                    </span>
-
-                    <button
+                  return (
+                    <tr
+                      key={ord.id}
                       onClick={() => navigate(`/orders?orderId=${ord.id}`)}
                       style={{
-                        backgroundColor: '#ffffff',
-                        border: '1.5px solid #cbd5e1',
-                        padding: '4px 10px',
-                        borderRadius: '5px',
-                        fontSize: '11.5px',
-                        fontWeight: 600,
-                        color: '#334155',
+                        borderBottom: '1px solid #f1f5f9',
                         cursor: 'pointer',
-                        boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
+                        transition: 'background-color 0.15s ease',
                       }}
+                      onMouseEnter={e => (e.currentTarget.style.backgroundColor = '#f8fafc')}
+                      onMouseLeave={e => (e.currentTarget.style.backgroundColor = 'transparent')}
                     >
-                      Chi tiết
-                    </button>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
+                      <td style={{ padding: '10px 12px', fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                        {ord.orderCode}
+                      </td>
+                      <td style={{ padding: '10px 12px', color: '#334155' }}>
+                        {ord.destination || ord.customerName || 'Giao tận nơi TP.HCM'}
+                      </td>
+                      <td style={{ padding: '10px 12px', color: '#475569', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                        <span style={{ fontWeight: 600, color: '#0f172a' }}>{ord.totalItems || ord.items?.length || 1}</span> mặt hàng (<span style={{ fontWeight: 600, color: '#0f172a' }}>{ord.totalQuantity || 1}</span> SP)
+                      </td>
+                      <td style={{ padding: '10px 12px', whiteSpace: 'nowrap' }}>
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            fontSize: '11px',
+                            fontWeight: 600,
+                            padding: '2px 8px',
+                            borderRadius: '4px',
+                            backgroundColor: badgeStyle.bg,
+                            color: badgeStyle.color,
+                            border: `1px solid ${badgeStyle.border}`,
+                          }}
+                        >
+                          {badgeStyle.label}
+                        </span>
+                      </td>
+                      <td style={{ padding: '10px 12px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            navigate(`/orders?orderId=${ord.id}`);
+                          }}
+                          style={{
+                            backgroundColor: '#ffffff',
+                            border: '1px solid #cbd5e1',
+                            padding: '4px 10px',
+                            borderRadius: '5px',
+                            fontSize: '11.5px',
+                            fontWeight: 500,
+                            color: '#334155',
+                            cursor: 'pointer',
+                            transition: 'background-color 0.15s ease, border-color 0.15s ease',
+                          }}
+                          onMouseEnter={e => {
+                            e.currentTarget.style.backgroundColor = '#f1f5f9';
+                            e.currentTarget.style.borderColor = '#94a3b8';
+                          }}
+                          onMouseLeave={e => {
+                            e.currentTarget.style.backgroundColor = '#ffffff';
+                            e.currentTarget.style.borderColor = '#cbd5e1';
+                          }}
+                        >
+                          Chi tiết
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* Modal Cấu hình Ngưỡng An toàn Môi trường theo Từng Kho */}
@@ -1714,29 +1338,26 @@ export const Dashboard: React.FC = () => {
 };
 
 // Styling Helpers
-const kpiCardStyle = (accentColor: string, bgGradient?: string): React.CSSProperties => ({
+const kpiCardStyle = (borderColor?: string): React.CSSProperties => ({
   backgroundColor: '#ffffff',
-  backgroundImage: bgGradient || 'linear-gradient(180deg, #ffffff 0%, #f8fafc 100%)',
-  borderRadius: '10px',
+  borderRadius: '8px',
   padding: '14px 16px',
-  border: '1px solid #e2e8f0',
-  borderTop: `3px solid ${accentColor}`,
-  boxShadow: '0 2px 6px rgba(15, 23, 42, 0.04)',
+  border: `2px solid ${borderColor || '#cbd5e1'}`,
   display: 'flex',
   flexDirection: 'column',
+  transition: 'border-color 0.15s ease, background-color 0.15s ease',
 });
 
-const kpiIconStyle = (bgColor: string, color: string, shadowColor?: string): React.CSSProperties => ({
-  width: '34px',
-  height: '34px',
-  borderRadius: '8px',
+const kpiIconStyle = (bgColor: string, color: string): React.CSSProperties => ({
+  width: '32px',
+  height: '32px',
+  borderRadius: '6px',
   backgroundColor: bgColor,
   color,
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
   flexShrink: 0,
-  boxShadow: shadowColor ? `0 2px 6px ${shadowColor}` : 'none',
 });
 
 export default Dashboard;

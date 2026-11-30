@@ -1080,11 +1080,11 @@ const InboundOrders: React.FC = () => {
       </div>
 
       {/* Main Table Card */}
-      <div style={{ background: '#fff', borderRadius: '16px', border: '1px solid #e2e8f0', boxShadow: '0 2px 8px rgba(0,0,0,0.02)', overflow: 'hidden' }}>
+      <div style={{ background: '#ffffff', borderRadius: '8px', border: '2px solid #cbd5e1', overflow: 'hidden' }}>
         
         {/* Controls Row: Status Tabs & Search */}
-        <div style={{ padding: '16px 20px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px' }}>
-          <div style={{ display: 'flex', gap: '4px', overflowX: 'auto' }}>
+        <div style={{ padding: '14px 18px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+          <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', flexWrap: 'wrap' }}>
             {[
               { key: 'ALL', label: 'Tất cả trạng thái' },
               { key: 'PENDING', label: 'Chờ nhận' },
@@ -1099,14 +1099,14 @@ const InboundOrders: React.FC = () => {
                 onClick={() => setStatusTab(tab.key)}
                 style={{
                   padding: '6px 12px',
-                  borderRadius: '8px',
-                  border: 'none',
-                  fontSize: '0.8rem',
-                  fontWeight: 700,
+                  borderRadius: '6px',
+                  border: statusTab === tab.key ? '1px solid #0f766e' : '1px solid transparent',
+                  fontSize: '12.5px',
+                  fontWeight: 600,
                   cursor: 'pointer',
                   whiteSpace: 'nowrap',
                   background: statusTab === tab.key ? '#0f766e' : '#f1f5f9',
-                  color: statusTab === tab.key ? '#fff' : '#64748b',
+                  color: statusTab === tab.key ? '#ffffff' : '#475569',
                   transition: 'all 0.15s ease'
                 }}
               >
@@ -1115,17 +1115,17 @@ const InboundOrders: React.FC = () => {
             ))}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#f1f5f9', padding: '6px 12px', borderRadius: '10px', minWidth: '280px' }}>
-            <Search size={15} color="#64748b" />
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#ffffff', border: '1px solid #cbd5e1', padding: '0 12px', height: '36px', borderRadius: '6px', flex: '1 1 320px', maxWidth: '440px', boxSizing: 'border-box' }}>
+            <Search size={15} color="#64748b" style={{ flexShrink: 0 }} />
             <input 
               type="text" 
-              placeholder="Tìm mã phiếu, nhà cung cấp, số HĐ, người giao, mã sản phẩm..." 
+              placeholder="Tìm mã phiếu, nhà cung cấp, số HĐ, người giao..." 
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              style={{ border: 'none', background: 'transparent', outline: 'none', width: '100%', fontSize: '0.85rem' }}
+              style={{ border: 'none', background: 'transparent', outline: 'none', width: '100%', fontSize: '13px', color: '#0f172a' }}
             />
             {searchQuery && (
-              <button onClick={() => setSearchQuery('')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}>
+              <button onClick={() => setSearchQuery('')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', display: 'flex', alignItems: 'center' }}>
                 <X size={14} />
               </button>
             )}
@@ -1133,8 +1133,8 @@ const InboundOrders: React.FC = () => {
         </div>
 
         {/* Inbound Type Filter Bar */}
-        <div style={{ padding: '10px 20px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: '8px', overflowX: 'auto' }}>
-          <span style={{ fontSize: '11px', fontWeight: 600, color: '#475569', whiteSpace: 'nowrap' }}>
+        <div style={{ padding: '10px 18px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: '8px', overflowX: 'auto' }}>
+          <span style={{ fontSize: '11.5px', fontWeight: 600, color: '#475569', whiteSpace: 'nowrap' }}>
             Hình thức nhập kho:
           </span>
           {[
@@ -1151,12 +1151,13 @@ const InboundOrders: React.FC = () => {
                 padding: '4px 10px',
                 borderRadius: '6px',
                 border: inboundTypeFilter === typeTab.key ? '1px solid #0f766e' : '1px solid #cbd5e1',
-                fontSize: '11px',
+                fontSize: '11.5px',
                 fontWeight: 600,
                 cursor: 'pointer',
                 whiteSpace: 'nowrap',
-                background: inboundTypeFilter === typeTab.key ? '#0f766e' : '#fff',
-                color: inboundTypeFilter === typeTab.key ? '#fff' : '#334155',
+                background: inboundTypeFilter === typeTab.key ? '#0f766e' : '#ffffff',
+                color: inboundTypeFilter === typeTab.key ? '#ffffff' : '#334155',
+                transition: 'all 0.15s ease',
               }}
             >
               {typeTab.label}
@@ -1165,172 +1166,181 @@ const InboundOrders: React.FC = () => {
         </div>
 
         {/* Table Content */}
-        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
-          <thead style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-            <tr>
-              <th style={{ padding: '12px 18px', color: '#64748b', fontWeight: 700 }}>Số Phiếu Nhập</th>
-              <th style={{ padding: '12px 18px', color: '#64748b', fontWeight: 700 }}>Hình Thức Nhập</th>
-              <th style={{ padding: '12px 18px', color: '#64748b', fontWeight: 700 }}>Kho Nhận Hàng</th>
-              <th style={{ padding: '12px 18px', color: '#64748b', fontWeight: 700 }}>Nhà Cung Cấp / HĐ</th>
-              <th style={{ padding: '12px 18px', color: '#64748b', fontWeight: 700 }}>Tổng Hàng</th>
-              <th style={{ padding: '12px 18px', color: '#64748b', fontWeight: 700, textAlign: 'right' }}>Tổng Tiền Hàng</th>
-              <th style={{ padding: '12px 18px', color: '#64748b', fontWeight: 700 }}>Trạng Thái</th>
-              <th style={{ padding: '12px 18px', color: '#64748b', fontWeight: 700, textAlign: 'right' }}>Thao Tác</th>
-            </tr>
-          </thead>
-          <tbody>
-            {initialLoading ? (
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', minWidth: '1040px', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
+            <thead style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
               <tr>
-                <td colSpan={8} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
-                  <RefreshCw size={22} className="animate-spin" style={{ margin: '0 auto 8px' }} />
-                  Đang tải danh sách phiếu nhập kho...
-                </td>
+                <th style={{ padding: '11px 16px', color: '#475569', fontWeight: 600, fontSize: '11.5px', textTransform: 'uppercase', letterSpacing: '0.03em', whiteSpace: 'nowrap' }}>Số Phiếu Nhập</th>
+                <th style={{ padding: '11px 14px', color: '#475569', fontWeight: 600, fontSize: '11.5px', textTransform: 'uppercase', letterSpacing: '0.03em', whiteSpace: 'nowrap' }}>Hình Thức Nhập</th>
+                <th style={{ padding: '11px 14px', color: '#475569', fontWeight: 600, fontSize: '11.5px', textTransform: 'uppercase', letterSpacing: '0.03em', whiteSpace: 'nowrap' }}>Kho Nhận Hàng</th>
+                <th style={{ padding: '11px 14px', color: '#475569', fontWeight: 600, fontSize: '11.5px', textTransform: 'uppercase', letterSpacing: '0.03em', whiteSpace: 'nowrap' }}>Nhà Cung Cấp / HĐ</th>
+                <th style={{ padding: '11px 14px', color: '#475569', fontWeight: 600, fontSize: '11.5px', textTransform: 'uppercase', letterSpacing: '0.03em', whiteSpace: 'nowrap' }}>Tổng Hàng</th>
+                <th style={{ padding: '11px 14px', color: '#475569', fontWeight: 600, fontSize: '11.5px', textTransform: 'uppercase', letterSpacing: '0.03em', textAlign: 'right', whiteSpace: 'nowrap' }}>Tổng Tiền Hàng</th>
+                <th style={{ padding: '11px 14px', color: '#475569', fontWeight: 600, fontSize: '11.5px', textTransform: 'uppercase', letterSpacing: '0.03em', whiteSpace: 'nowrap' }}>Trạng Thái</th>
+                <th style={{ padding: '11px 16px', color: '#475569', fontWeight: 600, fontSize: '11.5px', textTransform: 'uppercase', letterSpacing: '0.03em', textAlign: 'right', whiteSpace: 'nowrap' }}>Thao Tác</th>
               </tr>
-            ) : paginatedOrders.length === 0 ? (
-              <tr>
-                <td colSpan={8} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
-                  <PackageCheck size={36} color="#cbd5e1" style={{ margin: '0 auto 10px' }} />
-                  <p style={{ margin: 0, fontWeight: 600 }}>Không tìm thấy phiếu nhập kho nào</p>
-                </td>
-              </tr>
-            ) : (
-              paginatedOrders.map((o) => {
-                const statusCfg = STATUS_CONFIG[o.status] || { label: o.status, bg: '#f8fafc', color: '#334155', border: '#e2e8f0' };
-                const isGoVap = o.warehouseCode === 'WH-006' || !o.warehouseCode;
-                const cls = detectInboundClassification(o);
-                const typeCfg = INBOUND_TYPE_CONFIG[cls] || INBOUND_TYPE_CONFIG.NHAP_MUA_NCC;
+            </thead>
+            <tbody>
+              {initialLoading ? (
+                <tr>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
+                    <RefreshCw size={22} className="animate-spin" style={{ margin: '0 auto 8px' }} />
+                    Đang tải danh sách phiếu nhập kho...
+                  </td>
+                </tr>
+              ) : paginatedOrders.length === 0 ? (
+                <tr>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
+                    <PackageCheck size={36} color="#cbd5e1" style={{ margin: '0 auto 10px' }} />
+                    <p style={{ margin: 0, fontWeight: 600 }}>Không tìm thấy phiếu nhập kho nào</p>
+                  </td>
+                </tr>
+              ) : (
+                paginatedOrders.map((o) => {
+                  const statusCfg = STATUS_CONFIG[o.status] || { label: o.status, bg: '#f8fafc', color: '#334155', border: '#e2e8f0' };
+                  const isGoVap = o.warehouseCode === 'WH-006' || !o.warehouseCode;
+                  const cls = detectInboundClassification(o);
+                  const typeCfg = INBOUND_TYPE_CONFIG[cls] || INBOUND_TYPE_CONFIG.NHAP_MUA_NCC;
 
-                const isTargetHighlight = Boolean(highlightCode && (
-                  o.orderCode.toLowerCase().includes(highlightCode.toLowerCase()) ||
-                  o.id === highlightCode
-                ));
+                  const isTargetHighlight = Boolean(highlightCode && (
+                    o.orderCode.toLowerCase().includes(highlightCode.toLowerCase()) ||
+                    o.id === highlightCode
+                  ));
 
-                return (
-                  <tr
-                    key={o.id}
-                    ref={isTargetHighlight ? (el) => { if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } : undefined}
-                    style={{
-                      borderBottom: '1px solid #f1f5f9',
-                      backgroundColor: isTargetHighlight ? '#f0fdf4' : undefined,
-                      boxShadow: isTargetHighlight ? 'inset 0 0 0 2px #0f766e' : undefined,
-                      transition: 'all 0.25s ease',
-                    }}
-                  >
-                    <td style={{ padding: '14px 18px' }}>
-                      <div style={{ fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <span>{o.orderCode}</span>
-                        {isTargetHighlight && (
-                          <span style={{ backgroundColor: '#0f766e', color: '#fff', fontSize: '10px', padding: '1px 5px', borderRadius: '4px', fontWeight: 700 }}>
-                            Đang tìm
-                          </span>
-                        )}
-                      </div>
-                    </td>
-
-                    <td style={{ padding: '14px 18px' }}>
-                      <span style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px', background: typeCfg.bg, color: typeCfg.color, fontWeight: 600, border: `1px solid ${typeCfg.border}`, whiteSpace: 'nowrap' }}>
-                        {typeCfg.label}
-                      </span>
-                    </td>
-
-                    <td style={{ padding: '14px 18px' }}>
-                      <span style={{ 
-                        fontSize: '0.8rem', padding: '3px 8px', borderRadius: '8px',
-                        background: isGoVap ? '#f0fdfa' : '#f1f5f9',
-                        color: isGoVap ? '#0f766e' : '#475569',
-                        fontWeight: 700, border: `1px solid ${isGoVap ? '#99f6e4' : '#e2e8f0'}`
-                      }}>
-                        {o.warehouseCode === 'WH-006' ? 'Kho Gò Vấp (WH-006)' : o.warehouseCode || 'Kho Hàng Gò Vấp'}
-                      </span>
-                    </td>
-
-                    <td style={{ padding: '14px 18px' }}>
-                      <div style={{ fontWeight: 600, color: '#1e293b' }}>{o.supplierName}</div>
-                      <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                        {o.invoiceNumber ? `HĐ: ${o.invoiceNumber}` : 'HĐ: 1C26TCM-0012'}
-                        {o.delivererName ? ` • Giao: ${o.delivererName}` : ''}
-                      </div>
-                    </td>
-
-                    <td style={{ padding: '14px 18px', fontWeight: 700 }}>
-                      {o.totalItems || o.items?.length || 1} mặt hàng
-                      <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 400 }}>
-                        SL: {o.totalQuantity || o.items?.reduce((s, i) => s + (i.expectedQuantity || 1), 0) || 1} sp
-                      </div>
-                    </td>
-
-                    <td style={{ padding: '14px 18px', textAlign: 'right', fontWeight: 700, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
-                      {Number(o.totalAmount || 0) > 0 ? (
-                        <div>
-                          <div>{Number(o.totalAmount).toLocaleString('vi-VN')} ₫</div>
-                          <div style={{ fontSize: '0.72rem', color: '#0f766e', fontWeight: 500 }}>Tiền hàng nhập</div>
-                        </div>
-                      ) : (
-                        <div>
-                          <div style={{ color: '#475569' }}>
-                            {((o.items || []).reduce((s, it) => s + ((it.receivedQuantity || it.expectedQuantity || 0) * (Number(it.unitPrice) || 0)), 0)).toLocaleString('vi-VN')} ₫
-                          </div>
-                          <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>Ước tính theo SP</div>
-                        </div>
-                      )}
-                    </td>
-
-                    <td style={{ padding: '14px 18px' }}>
-                      {cls === 'DIEU_CHUYEN' && (o.status === 'COMPLETED' || o.status === 'STORED') ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                          <span style={{ 
-                            fontSize: '0.75rem', padding: '3px 8px', borderRadius: '12px',
-                            background: '#f0fdf4', color: '#166534', fontWeight: 700,
-                            border: '1px solid #bbf7d0', whiteSpace: 'nowrap'
-                          }}>
-                            Đã chuyển Bàn Đóng Gói
-                          </span>
-                          {o.packageCondition && (
-                            <span style={{ fontSize: '0.7rem', color: o.packageCondition === 'PACKED_OK' ? '#15803d' : '#c2410c', fontWeight: 600 }}>
-                              {o.packageCondition === 'PACKED_OK' ? 'Đóng gói đạt chuẩn' : 'Cần gộp đơn đóng lại'}
+                  return (
+                    <tr
+                      key={o.id}
+                      ref={isTargetHighlight ? (el) => { if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } : undefined}
+                      style={{
+                        borderBottom: '1px solid #f1f5f9',
+                        backgroundColor: isTargetHighlight ? '#f0fdf4' : '#ffffff',
+                        boxShadow: isTargetHighlight ? 'inset 0 0 0 2px #0f766e' : undefined,
+                        transition: 'background-color 0.15s ease',
+                      }}
+                      onMouseEnter={e => { if (!isTargetHighlight) e.currentTarget.style.backgroundColor = '#f8fafc'; }}
+                      onMouseLeave={e => { if (!isTargetHighlight) e.currentTarget.style.backgroundColor = '#ffffff'; }}
+                    >
+                      <td style={{ padding: '12px 16px', whiteSpace: 'nowrap' }}>
+                        <div style={{ fontWeight: 600, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px', fontVariantNumeric: 'tabular-nums' }}>
+                          <span>{o.orderCode}</span>
+                          {isTargetHighlight && (
+                            <span style={{ backgroundColor: '#0f766e', color: '#fff', fontSize: '10px', padding: '1px 5px', borderRadius: '4px', fontWeight: 600 }}>
+                              Đang tìm
                             </span>
                           )}
                         </div>
-                      ) : (
-                        <span style={{ 
-                          fontSize: '0.75rem', padding: '4px 10px', borderRadius: '12px',
-                          background: statusCfg.bg, color: statusCfg.color, fontWeight: 700,
-                          border: `1px solid ${statusCfg.border}`
-                        }}>
-                          {statusCfg.label}
-                        </span>
-                      )}
-                    </td>
+                      </td>
 
-                    <td style={{ padding: '14px 18px', textAlign: 'right' }}>
-                      <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
-                        <button 
-                          className="btn btn-outline" 
-                          style={{ padding: '5px 12px', fontSize: '0.8rem', fontWeight: 600 }} 
-                          onClick={() => setSelectedOrderId(o.id)}
-                        >
-                          Chi tiết
-                        </button>
-                        <button 
-                          style={{ 
-                            padding: '5px 12px', fontSize: '0.8rem', fontWeight: 700, 
-                            background: '#f0fdfa', color: '#0f766e', 
-                            border: '1px solid #99f6e4', borderRadius: '8px', 
-                            display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' 
-                          }} 
-                          onClick={() => setReceiptOrder(o)}
-                          title="In Phiếu Nhập Kho Mẫu số 01 - VT (Thông tư Bộ Tài Chính)"
-                        >
-                          <Printer size={14} /> In Phiếu 01-VT
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+                      <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
+                        <span style={{ fontSize: '11.5px', padding: '3px 8px', borderRadius: '4px', background: typeCfg.bg, color: typeCfg.color, fontWeight: 600, border: `1px solid ${typeCfg.border}`, whiteSpace: 'nowrap' }}>
+                          {typeCfg.label}
+                        </span>
+                      </td>
+
+                      <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
+                        <span style={{ 
+                          fontSize: '11.5px', padding: '3px 8px', borderRadius: '6px',
+                          background: isGoVap ? '#f0fdfa' : '#f1f5f9',
+                          color: isGoVap ? '#0f766e' : '#475569',
+                          fontWeight: 600, border: `1px solid ${isGoVap ? '#99f6e4' : '#e2e8f0'}`,
+                          whiteSpace: 'nowrap'
+                        }}>
+                          {o.warehouseCode === 'WH-006' ? 'Kho Gò Vấp (WH-006)' : o.warehouseCode || 'Kho Hàng Gò Vấp'}
+                        </span>
+                      </td>
+
+                      <td style={{ padding: '12px 14px' }}>
+                        <div style={{ fontWeight: 600, color: '#0f172a', whiteSpace: 'nowrap' }}>{o.supplierName}</div>
+                        <div style={{ fontSize: '11.5px', color: '#64748b', whiteSpace: 'nowrap' }}>
+                          {o.invoiceNumber ? `HĐ: ${o.invoiceNumber}` : 'HĐ: 1C26TCM-0012'}
+                          {o.delivererName ? ` • Giao: ${o.delivererName}` : ''}
+                        </div>
+                      </td>
+
+                      <td style={{ padding: '12px 14px', fontWeight: 600, color: '#0f172a', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                        {o.totalItems || o.items?.length || 1} mặt hàng
+                        <div style={{ fontSize: '11.5px', color: '#64748b', fontWeight: 400 }}>
+                          SL: {o.totalQuantity || o.items?.reduce((s, i) => s + (i.expectedQuantity || 1), 0) || 1} sp
+                        </div>
+                      </td>
+
+                      <td style={{ padding: '12px 14px', textAlign: 'right', fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                        {Number(o.totalAmount || 0) > 0 ? (
+                          <div>
+                            <div>{Number(o.totalAmount).toLocaleString('vi-VN')} ₫</div>
+                            <div style={{ fontSize: '11px', color: '#0f766e', fontWeight: 500 }}>Tiền hàng nhập</div>
+                          </div>
+                        ) : (
+                          <div>
+                            <div style={{ color: '#334155' }}>
+                              {((o.items || []).reduce((s, it) => s + ((it.receivedQuantity || it.expectedQuantity || 0) * (Number(it.unitPrice) || 0)), 0)).toLocaleString('vi-VN')} ₫
+                            </div>
+                            <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 400 }}>Ước tính theo SP</div>
+                          </div>
+                        )}
+                      </td>
+
+                      <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
+                        {cls === 'DIEU_CHUYEN' && (o.status === 'COMPLETED' || o.status === 'STORED') ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                            <span style={{ 
+                              fontSize: '11.5px', padding: '3px 9px', borderRadius: '12px',
+                              background: '#f0fdf4', color: '#166534', fontWeight: 600,
+                              border: '1px solid #bbf7d0', whiteSpace: 'nowrap'
+                            }}>
+                              Đã chuyển Bàn Đóng Gói
+                            </span>
+                            {o.packageCondition && (
+                              <span style={{ fontSize: '11px', color: o.packageCondition === 'PACKED_OK' ? '#15803d' : '#c2410c', fontWeight: 500 }}>
+                                {o.packageCondition === 'PACKED_OK' ? 'Đóng gói đạt chuẩn' : 'Cần gộp đơn đóng lại'}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span style={{ 
+                            display: 'inline-block',
+                            fontSize: '11.5px', padding: '3px 10px', borderRadius: '12px',
+                            background: statusCfg.bg, color: statusCfg.color, fontWeight: 600,
+                            border: `1px solid ${statusCfg.border}`, whiteSpace: 'nowrap'
+                          }}>
+                            {statusCfg.label}
+                          </span>
+                        )}
+                      </td>
+
+                      <td style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-flex', gap: '6px', justifyContent: 'flex-end', alignItems: 'center' }}>
+                          <button 
+                            className="btn btn-outline" 
+                            style={{ height: '30px', padding: '0 12px', fontSize: '12px', fontWeight: 500, whiteSpace: 'nowrap', borderRadius: '6px' }} 
+                            onClick={() => setSelectedOrderId(o.id)}
+                          >
+                            Chi tiết
+                          </button>
+                          <button 
+                            style={{ 
+                              height: '30px',
+                              padding: '0 12px', fontSize: '12px', fontWeight: 600, 
+                              background: '#f0fdfa', color: '#0f766e', 
+                              border: '1px solid #99f6e4', borderRadius: '6px', 
+                              display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer',
+                              whiteSpace: 'nowrap'
+                            }} 
+                            onClick={() => setReceiptOrder(o)}
+                            title="In Phiếu Nhập Kho Mẫu số 01 - VT (Thông tư Bộ Tài Chính)"
+                          >
+                            <Printer size={13} />
+                            <span>In Phiếu 01-VT</span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
 
         {/* Pagination Controls */}
         {filteredOrders.length > 0 && (

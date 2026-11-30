@@ -77,11 +77,11 @@ const Settings = () => {
     `[${new Date().toISOString()}] [AI SERVICE] PyTorch backend loaded. LSTM inference engines warmed up.`,
   ]);
 
-  const logEndRef = useRef<HTMLDivElement>(null);
+  const logContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (logEndRef.current) {
-      logEndRef.current.scrollIntoView({ behavior: 'smooth' });
+    if (logContainerRef.current) {
+      logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
     }
   }, [logs]);
 
@@ -201,37 +201,114 @@ const Settings = () => {
       .catch(console.error);
   }, [token]);
 
+  const cardStyle: React.CSSProperties = {
+    backgroundColor: '#ffffff',
+    borderRadius: '14px',
+    border: '2px solid #cbd5e1',
+    padding: '20px',
+  };
+
+  const cardHeaderStyle: React.CSSProperties = {
+    borderBottom: '1px solid #e2e8f0',
+    paddingBottom: '12px',
+    marginBottom: '16px',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '10px',
+  };
+
+  const iconBoxStyle: React.CSSProperties = {
+    width: '34px',
+    height: '34px',
+    borderRadius: '10px',
+    backgroundColor: '#f0fdfa',
+    border: '1px solid #99f6e4',
+    color: '#0f766e',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  };
+
+  const fieldStyle: React.CSSProperties = {
+    width: '100%',
+    height: '40px',
+    padding: '0 12px',
+    borderRadius: '10px',
+    border: '1px solid #cbd5e1',
+    backgroundColor: '#ffffff',
+    color: '#0f172a',
+    fontSize: '13px',
+    fontWeight: 500,
+    boxSizing: 'border-box',
+    outline: 'none',
+  };
+
+  const primaryBtnStyle: React.CSSProperties = {
+    height: '38px',
+    padding: '0 16px',
+    borderRadius: '10px',
+    border: 'none',
+    backgroundColor: '#0f766e',
+    color: '#ffffff',
+    fontSize: '13px',
+    fontWeight: 600,
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '8px',
+    cursor: 'pointer',
+    transition: 'background-color 150ms ease',
+  };
+
+  const secondaryBtnStyle: React.CSSProperties = {
+    height: '38px',
+    padding: '0 16px',
+    borderRadius: '10px',
+    border: '1px solid #cbd5e1',
+    backgroundColor: '#ffffff',
+    color: '#334155',
+    fontSize: '13px',
+    fontWeight: 500,
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '8px',
+    cursor: 'pointer',
+    transition: 'background-color 150ms ease',
+  };
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-6)' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', paddingBottom: '32px' }}>
       {/* Title */}
-      <div>
-        <h2 style={{ fontSize: '1.25rem', fontWeight: 600, marginBottom: '0.25rem' }}>Cấu hình & Theo dõi hệ thống</h2>
-        <p className="text-muted" style={{ fontSize: '0.875rem' }}>
+      <div style={{ ...cardStyle, padding: '16px 20px' }}>
+        <h2 style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', margin: 0 }}>Cấu hình & Theo dõi hệ thống</h2>
+        <p style={{ fontSize: '13px', color: '#64748b', margin: '4px 0 0 0' }}>
           Quản lý chu kỳ hoạt động của AI, theo dõi trạng thái các microservices, hàng đợi và kiểm tra log trực tuyến.
         </p>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--spacing-6)' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: '20px', alignItems: 'start' }}>
         
         {/* Left Column: AI Settings */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-6)' }}>
-          <div className="card">
-            <div className="card-header" style={{ borderBottom: '1px solid var(--color-primary-50)', paddingBottom: '1rem', marginBottom: '1.25rem' }}>
-              <div className="flex items-center" style={{ gap: '0.5rem' }}>
-                <Cpu size={20} className="text-primary-600" />
-                <h3 className="font-semibold" style={{ fontSize: '1rem' }}>Quản lý hệ thống AI & Machine Learning</h3>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          <div style={cardStyle}>
+            <div style={cardHeaderStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={iconBoxStyle}>
+                  <Cpu size={18} />
+                </div>
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: '#0f172a' }}>Quản lý hệ thống AI & Machine Learning</h3>
               </div>
             </div>
 
-            <form onSubmit={handleSaveAISettings} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            <form onSubmit={handleSaveAISettings} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
               
               <div>
-                <label className="font-medium" style={{ display: 'block', fontSize: '0.875rem', marginBottom: '0.5rem' }}>Chu kỳ dự báo nhu cầu</label>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Chu kỳ dự báo nhu cầu</label>
                 <select 
-                  className="form-control"
                   value={forecastCycle}
                   onChange={(e) => setForecastCycle(e.target.value)}
-                  style={{ width: '100%' }}
+                  style={{ ...fieldStyle, cursor: 'pointer' }}
                 >
                   <option value="hourly">Hàng giờ (Hourly)</option>
                   <option value="daily">Hàng ngày (Daily - Khuyến nghị)</option>
@@ -241,12 +318,11 @@ const Settings = () => {
               </div>
 
               <div>
-                <label className="font-medium" style={{ display: 'block', fontSize: '0.875rem', marginBottom: '0.5rem' }}>Mô hình dự báo sử dụng</label>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Mô hình dự báo sử dụng</label>
                 <select 
-                  className="form-control"
                   value={aiModel}
                   onChange={(e) => setAiModel(e.target.value)}
-                  style={{ width: '100%' }}
+                  style={{ ...fieldStyle, cursor: 'pointer' }}
                 >
                   <option value="lstm">Mạng nơ-ron tuần hoàn (LSTM - Deep Learning)</option>
                   <option value="prophet">Meta Prophet (Dự báo chuỗi thời gian)</option>
@@ -254,33 +330,31 @@ const Settings = () => {
                 </select>
               </div>
 
-              <div>
-                <div className="flex justify-between" style={{ marginBottom: '0.5rem' }}>
-                  <label className="font-medium" style={{ fontSize: '0.875rem' }}>Ngưỡng cảnh báo rủi ro hư hỏng (riskScore)</label>
-                  <span className="font-semibold text-primary-600" style={{ fontSize: '0.875rem' }}>{riskThreshold}%</span>
+              <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '12px 14px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                  <label style={{ fontSize: '12.5px', fontWeight: 600, color: '#334155' }}>Ngưỡng cảnh báo rủi ro hư hỏng (riskScore)</label>
+                  <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f766e', backgroundColor: '#f0fdfa', border: '1px solid #99f6e4', padding: '2px 8px', borderRadius: '999px', fontVariantNumeric: 'tabular-nums' }}>{riskThreshold}%</span>
                 </div>
                 <input 
                   type="range" 
                   min="30" 
                   max="90" 
                   step="5" 
-                  className="form-range"
                   value={riskThreshold}
                   onChange={(e) => setRiskThreshold(Number(e.target.value))}
-                  style={{ width: '100%', cursor: 'pointer' }}
+                  style={{ width: '100%', cursor: 'pointer', accentColor: '#0f766e' }}
                 />
-                <p className="text-muted" style={{ fontSize: '0.75rem', marginTop: '0.25rem' }}>
+                <p style={{ fontSize: '11.5px', color: '#64748b', margin: '6px 0 0 0', lineHeight: 1.4 }}>
                   Khi điểm đánh giá từ chất lượng và cảm biến vượt quá ngưỡng này, Notification Service sẽ tự động phát cảnh báo.
                 </p>
               </div>
 
               <div>
-                <label className="font-medium" style={{ display: 'block', fontSize: '0.875rem', marginBottom: '0.5rem' }}>Chu kỳ tự động huấn luyện lại (Auto-retraining)</label>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Chu kỳ tự động huấn luyện lại (Auto-retraining)</label>
                 <select 
-                  className="form-control"
                   value={trainCycle}
                   onChange={(e) => setTrainCycle(e.target.value)}
-                  style={{ width: '100%' }}
+                  style={{ ...fieldStyle, cursor: 'pointer' }}
                 >
                   <option value="12h">Mỗi 12 giờ</option>
                   <option value="24h">Mỗi 24 giờ (Khuyến nghị)</option>
@@ -290,33 +364,32 @@ const Settings = () => {
               </div>
 
               {saveSuccess && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.75rem', borderRadius: 'var(--radius-md)', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', color: '#16a34a', fontSize: '0.875rem' }}>
-                  <CheckCircle size={18} />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 12px', borderRadius: '10px', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', color: '#15803d', fontSize: '12.5px', fontWeight: 500 }}>
+                  <CheckCircle size={16} />
                   <span>Đã lưu các thiết lập AI thành công!</span>
                 </div>
               )}
 
-              <div className="flex gap-3" style={{ marginTop: '0.5rem' }}>
-                <button type="submit" className="btn btn-primary flex items-center" style={{ gap: '0.5rem' }}>
-                  <Save size={16} />
-                  Lưu cấu hình
+              <div style={{ display: 'flex', gap: '10px', marginTop: '4px', flexWrap: 'wrap' }}>
+                <button type="submit" style={primaryBtnStyle}>
+                  <Save size={15} />
+                  <span>Lưu cấu hình</span>
                 </button>
 
                 <button 
                   type="button" 
                   onClick={handleRetrainModel}
                   disabled={isTraining}
-                  className="btn btn-outline flex items-center" 
-                  style={{ gap: '0.5rem' }}
+                  style={{ ...secondaryBtnStyle, cursor: isTraining ? 'wait' : 'pointer' }}
                 >
-                  <RefreshCw size={16} className={isTraining ? 'animate-spin' : ''} />
-                  {isTraining ? 'Đang huấn luyện...' : 'Huấn luyện lại ngay'}
+                  <RefreshCw size={15} className={isTraining ? 'animate-spin' : ''} />
+                  <span>{isTraining ? 'Đang huấn luyện...' : 'Huấn luyện lại ngay'}</span>
                 </button>
               </div>
 
               {trainSuccess && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.75rem', borderRadius: 'var(--radius-md)', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', color: '#2563eb', fontSize: '0.875rem' }}>
-                  <CheckCircle size={18} />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 12px', borderRadius: '10px', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', fontSize: '12.5px', fontWeight: 500 }}>
+                  <CheckCircle size={16} />
                   <span>Mô hình đã được tái huấn luyện thành công! Trọng số mới đã được áp dụng.</span>
                 </div>
               )}
@@ -325,22 +398,23 @@ const Settings = () => {
           </div>
 
           {/* Backup Config */}
-          <div className="card">
-            <div className="card-header" style={{ borderBottom: '1px solid var(--color-primary-50)', paddingBottom: '1rem', marginBottom: '1.25rem' }}>
-              <div className="flex items-center" style={{ gap: '0.5rem' }}>
-                <HardDrive size={20} className="text-primary-600" />
-                <h3 className="font-semibold" style={{ fontSize: '1rem' }}>Cấu hình Sao lưu & Phục hồi dữ liệu (PostgreSQL)</h3>
+          <div style={cardStyle}>
+            <div style={cardHeaderStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={iconBoxStyle}>
+                  <HardDrive size={18} />
+                </div>
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: '#0f172a' }}>Cấu hình Sao lưu & Phục hồi dữ liệu (PostgreSQL)</h3>
               </div>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <div>
-                <label className="font-medium" style={{ display: 'block', fontSize: '0.875rem', marginBottom: '0.5rem' }}>Lịch sao lưu tự động (Cronjob)</label>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Lịch sao lưu tự động (Cronjob)</label>
                 <select
-                  className="form-control"
                   value={backupSchedule}
                   onChange={(e) => setBackupSchedule(e.target.value)}
-                  style={{ width: '100%' }}
+                  style={{ ...fieldStyle, cursor: 'pointer' }}
                 >
                   <option value="daily">Hàng ngày lúc 02:00 AM (Khuyến nghị)</option>
                   <option value="weekly">Hàng tuần vào Chủ nhật</option>
@@ -349,12 +423,11 @@ const Settings = () => {
               </div>
 
               <div>
-                <label className="font-medium" style={{ display: 'block', fontSize: '0.875rem', marginBottom: '0.5rem' }}>Thời gian lưu trữ (Backup Retention)</label>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Thời gian lưu trữ (Backup Retention)</label>
                 <select
-                  className="form-control"
                   value={backupRetention}
                   onChange={(e) => setBackupRetention(Number(e.target.value))}
-                  style={{ width: '100%' }}
+                  style={{ ...fieldStyle, cursor: 'pointer' }}
                 >
                   <option value={7}>7 ngày</option>
                   <option value={30}>30 ngày (Khuyến nghị)</option>
@@ -364,86 +437,84 @@ const Settings = () => {
               </div>
 
               {backupSuccess && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.75rem', borderRadius: 'var(--radius-md)', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', color: '#16a34a', fontSize: '0.875rem' }}>
-                  <CheckCircle size={18} />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 12px', borderRadius: '10px', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', color: '#15803d', fontSize: '12.5px', fontWeight: 500 }}>
+                  <CheckCircle size={16} />
                   <span>Sao lưu thành công! Dữ liệu đã được đẩy lên MinIO bucket.</span>
                 </div>
               )}
 
-              <div className="flex gap-3" style={{ marginTop: '0.5rem' }}>
+              <div style={{ display: 'flex', gap: '10px', marginTop: '4px' }}>
                 <button
                   type="button"
                   onClick={handleSaveBackup}
                   disabled={isBackingUp}
-                  className="btn btn-primary flex items-center"
-                  style={{ gap: '0.5rem' }}
+                  style={{ ...primaryBtnStyle, cursor: isBackingUp ? 'wait' : 'pointer' }}
                 >
-                  <Download size={16} className={isBackingUp ? 'animate-spin' : ''} />
-                  {isBackingUp ? 'Đang sao lưu...' : 'Sao lưu ngay & Lưu cấu hình'}
+                  <Download size={15} className={isBackingUp ? 'animate-spin' : ''} />
+                  <span>{isBackingUp ? 'Đang sao lưu...' : 'Sao lưu ngay & Lưu cấu hình'}</span>
                 </button>
               </div>
             </div>
           </div>
 
           {/* Email Notification Config */}
-          <div className="card">
-            <div className="card-header" style={{ borderBottom: '1px solid var(--color-primary-50)', paddingBottom: '1rem', marginBottom: '1.25rem' }}>
-              <div className="flex items-center" style={{ gap: '0.5rem' }}>
-                <Mail size={20} className="text-primary-600" />
-                <h3 className="font-semibold" style={{ fontSize: '1rem' }}>Cấu hình Email thông báo (SMTP)</h3>
+          <div style={cardStyle}>
+            <div style={cardHeaderStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={iconBoxStyle}>
+                  <Mail size={18} />
+                </div>
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: '#0f172a' }}>Cấu hình Email thông báo (SMTP)</h3>
               </div>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <div>
-                <label className="font-medium" style={{ display: 'block', fontSize: '0.875rem', marginBottom: '0.5rem' }}>SMTP Host</label>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>SMTP Host</label>
                 <input
                   type="text"
-                  className="form-control"
                   value={emailHost}
                   onChange={(e) => setEmailHost(e.target.value)}
-                  style={{ width: '100%' }}
+                  style={fieldStyle}
                 />
               </div>
 
-              <div style={{ display: 'flex', gap: '1rem' }}>
-                <div style={{ flex: 1 }}>
-                  <label className="font-medium" style={{ display: 'block', fontSize: '0.875rem', marginBottom: '0.5rem' }}>SMTP Port</label>
+              <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>SMTP Port</label>
                   <input
                     type="number"
-                    className="form-control"
                     value={emailPort}
                     onChange={(e) => setEmailPort(Number(e.target.value))}
-                    style={{ width: '100%' }}
+                    style={{ ...fieldStyle, fontVariantNumeric: 'tabular-nums' }}
                   />
                 </div>
-                <div style={{ flex: 2 }}>
-                  <label className="font-medium" style={{ display: 'block', fontSize: '0.875rem', marginBottom: '0.5rem' }}>Email gửi (From)</label>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Email gửi (From)</label>
                   <input
                     type="email"
-                    className="form-control"
                     value={emailUser}
                     onChange={(e) => setEmailUser(e.target.value)}
-                    style={{ width: '100%' }}
+                    style={fieldStyle}
                   />
                 </div>
               </div>
 
               {emailSaveSuccess && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.75rem', borderRadius: 'var(--radius-md)', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', color: '#16a34a', fontSize: '0.875rem' }}>
-                  <CheckCircle size={18} />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 12px', borderRadius: '10px', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', color: '#15803d', fontSize: '12.5px', fontWeight: 500 }}>
+                  <CheckCircle size={16} />
                   <span>Đã lưu cấu hình email thành công!</span>
                 </div>
               )}
 
-              <div className="flex gap-3" style={{ marginTop: '0.5rem' }}>
+              <div style={{ display: 'flex', gap: '10px', marginTop: '4px' }}>
                 <button
                   type="button"
                   onClick={handleSaveEmail}
-                  className="btn btn-primary flex items-center"
-                  style={{ gap: '0.5rem' }}
+                  style={primaryBtnStyle}
                 >
-                  <Save size={16} /> Lưu cấu hình Email
+                  <Save size={15} />
+                  <span>Lưu cấu hình Email</span>
                 </button>
               </div>
             </div>
@@ -451,44 +522,46 @@ const Settings = () => {
         </div>
 
         {/* Right Column: Microservices Monitor */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-6)' }}>
-          <div className="card">
-            <div className="card-header" style={{ borderBottom: '1px solid var(--color-primary-50)', paddingBottom: '1rem', marginBottom: '1.25rem' }}>
-              <div className="flex items-center" style={{ gap: '0.5rem' }}>
-                <Server size={20} className="text-primary-600" />
-                <h3 className="font-semibold" style={{ fontSize: '1rem' }}>Trạng thái Microservices & Hạ tầng</h3>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          <div style={cardStyle}>
+            <div style={cardHeaderStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={iconBoxStyle}>
+                  <Server size={18} />
+                </div>
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: '#0f172a' }}>Trạng thái Microservices & Hạ tầng</h3>
               </div>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
               <div>
-                <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                <h4 style={{ fontSize: '11.5px', fontWeight: 700, color: '#64748b', margin: '0 0 10px 0', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                   NestJS Microservices ({services.length})
                 </h4>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '8px' }}>
                   {services.map((svc) => (
-                    <div key={svc.name} style={{ display: 'flex', alignItems: 'center', padding: '0.65rem 0.75rem', border: '1px solid var(--color-primary-50)', borderRadius: 'var(--radius-sm)', backgroundColor: 'var(--color-primary-25)' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', width: '100%' }}>
-                        <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', backgroundColor: '#10b981' }}></span>
-                        <span className="font-medium" style={{ fontSize: '0.8rem' }}>{svc.name}</span>
-                        <span className="text-muted" style={{ fontSize: '0.7rem', marginLeft: 'auto' }}>Port {svc.port}</span>
+                    <div key={svc.name} style={{ display: 'flex', alignItems: 'center', padding: '10px 12px', border: '1px solid #e2e8f0', borderRadius: '10px', backgroundColor: '#f8fafc' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%' }}>
+                        <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', backgroundColor: '#10b981', flexShrink: 0 }} />
+                        <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#0f172a' }}>{svc.name}</span>
+                        <span style={{ fontSize: '11px', color: '#64748b', marginLeft: 'auto', backgroundColor: '#ffffff', border: '1px solid #e2e8f0', padding: '2px 7px', borderRadius: '999px', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>Port {svc.port}</span>
                       </div>
                     </div>
                   ))}
                 </div>
               </div>
 
-              <div style={{ borderTop: '1px dashed var(--color-primary-100)', paddingTop: '1.25rem' }}>
-                <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '16px' }}>
+                <h4 style={{ fontSize: '11.5px', fontWeight: 700, color: '#64748b', margin: '0 0 10px 0', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                   Hạ tầng & Cơ sở dữ liệu ({infra.length})
                 </h4>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   {infra.map((inf) => (
-                    <div key={inf.name} style={{ display: 'flex', alignItems: 'center', padding: '0.65rem 0.75rem', border: '1px solid var(--color-primary-50)', borderRadius: 'var(--radius-sm)' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', width: '100%' }}>
-                        <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', backgroundColor: '#10b981' }}></span>
-                        <span className="font-semibold" style={{ fontSize: '0.8rem' }}>{inf.name}</span>
-                        <span className="text-muted" style={{ fontSize: '0.75rem', marginLeft: 'auto' }}>{inf.type}</span>
+                    <div key={inf.name} style={{ display: 'flex', alignItems: 'center', padding: '10px 12px', border: '1px solid #e2e8f0', borderRadius: '10px', backgroundColor: '#f8fafc' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%' }}>
+                        <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', backgroundColor: '#10b981', flexShrink: 0 }} />
+                        <span style={{ fontSize: '13px', fontWeight: 600, color: '#0f172a' }}>{inf.name}</span>
+                        <span style={{ fontSize: '11.5px', color: '#475569', marginLeft: 'auto', backgroundColor: '#ffffff', border: '1px solid #e2e8f0', padding: '2px 9px', borderRadius: '999px', whiteSpace: 'nowrap' }}>{inf.type}</span>
                       </div>
                     </div>
                   ))}
@@ -502,32 +575,34 @@ const Settings = () => {
       </div>
 
       {/* Terminal logs */}
-      <div className="card" style={{ padding: 'var(--spacing-5)' }}>
-        <div className="card-header" style={{ borderBottom: '1px solid var(--color-primary-50)', paddingBottom: '1rem', marginBottom: '1.25rem' }}>
-          <div className="flex items-center justify-between" style={{ width: '100%' }}>
-            <div className="flex items-center" style={{ gap: '0.5rem' }}>
-              <Terminal size={20} className="text-primary-600" />
-              <h3 className="font-semibold" style={{ fontSize: '1rem' }}>Bảng theo dõi Log hệ thống (Kafka / Streaming Logs)</h3>
+      <div style={cardStyle}>
+        <div style={cardHeaderStyle}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div style={iconBoxStyle}>
+              <Terminal size={18} />
             </div>
-            <span className="badge badge-success" style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.7rem' }}>
-              <span className="animate-pulse" style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', backgroundColor: '#fff' }}></span>
-              Live telemetry online
-            </span>
+            <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: '#0f172a' }}>Bảng theo dõi Log hệ thống (Kafka / Streaming Logs)</h3>
           </div>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 600, color: '#15803d', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', padding: '4px 10px', borderRadius: '999px', whiteSpace: 'nowrap' }}>
+            <span className="animate-pulse" style={{ display: 'inline-block', width: 7, height: 7, borderRadius: '50%', backgroundColor: '#16a34a' }} />
+            <span>Live telemetry online</span>
+          </span>
         </div>
 
-        <div style={{ 
-          fontFamily: 'monospace', 
-          fontSize: '0.75rem', 
-          backgroundColor: '#0f172a', 
-          color: '#38bdf8', 
-          padding: '1.25rem', 
-          borderRadius: 'var(--radius-md)', 
-          maxHeight: '300px', 
-          overflowY: 'auto',
-          boxShadow: 'inset 0 2px 8px rgba(0,0,0,0.8)',
-          border: '1px solid #1e293b'
-        }}>
+        <div
+          ref={logContainerRef}
+          style={{ 
+            fontFamily: 'monospace', 
+            fontSize: '12px', 
+            backgroundColor: '#0f172a', 
+            color: '#38bdf8', 
+            padding: '16px', 
+            borderRadius: '12px', 
+            maxHeight: '300px', 
+            overflowY: 'auto',
+            border: '1px solid #1e293b'
+          }}
+        >
           {logs.map((log, index) => {
             let color = '#38bdf8';
             if (log.includes('[SYSTEM]') || log.includes('[ADMIN]')) color = '#e2e8f0';
@@ -540,7 +615,6 @@ const Settings = () => {
               </div>
             );
           })}
-          <div ref={logEndRef} />
         </div>
       </div>
     </div>

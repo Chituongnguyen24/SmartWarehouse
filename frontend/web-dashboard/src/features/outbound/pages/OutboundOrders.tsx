@@ -1380,253 +1380,268 @@ const OutboundOrders: React.FC = () => {
         </div>
 
         {/* Table Content */}
-        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
-          <thead style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-            <tr>
-              <th style={{ padding: '12px 18px', color: '#64748b', fontWeight: 700 }}>Số Phiếu Xuất</th>
-              <th style={{ padding: '12px 18px', color: '#64748b', fontWeight: 700 }}>Hình Thức Xuất</th>
-              <th style={{ padding: '12px 18px', color: '#64748b', fontWeight: 700 }}>Kho Xuất Hàng</th>
-              <th style={{ padding: '12px 18px', color: '#64748b', fontWeight: 700 }}>Điểm Đến & Khách Hàng</th>
-              <th style={{ padding: '12px 18px', color: '#64748b', fontWeight: 700 }}>Tổng Món</th>
-              <th style={{ padding: '12px 18px', color: '#64748b', fontWeight: 700 }}>Trạng Thái</th>
-              <th style={{ padding: '12px 18px', color: '#64748b', fontWeight: 700, textAlign: 'right' }}>Thao Tác</th>
-            </tr>
-          </thead>
-          <tbody>
-            {initialLoading ? (
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', minWidth: '1060px', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
+            <thead style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
               <tr>
-                <td colSpan={7} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
-                  <RefreshCw size={22} className="animate-spin" style={{ margin: '0 auto 8px' }} />
-                  Đang tải danh sách phiếu xuất kho...
-                </td>
+                <th style={{ padding: '11px 14px', color: '#475569', fontWeight: 600, fontSize: '11.5px', textTransform: 'uppercase', letterSpacing: '0.03em', whiteSpace: 'nowrap' }}>Số Phiếu Xuất</th>
+                <th style={{ padding: '11px 12px', color: '#475569', fontWeight: 600, fontSize: '11.5px', textTransform: 'uppercase', letterSpacing: '0.03em', whiteSpace: 'nowrap' }}>Hình Thức Xuất</th>
+                <th style={{ padding: '11px 12px', color: '#475569', fontWeight: 600, fontSize: '11.5px', textTransform: 'uppercase', letterSpacing: '0.03em', whiteSpace: 'nowrap' }}>Kho Xuất Hàng</th>
+                <th style={{ padding: '11px 12px', color: '#475569', fontWeight: 600, fontSize: '11.5px', textTransform: 'uppercase', letterSpacing: '0.03em', whiteSpace: 'nowrap' }}>Điểm Đến & Khách Hàng</th>
+                <th style={{ padding: '11px 12px', color: '#475569', fontWeight: 600, fontSize: '11.5px', textTransform: 'uppercase', letterSpacing: '0.03em', whiteSpace: 'nowrap' }}>Tổng Món</th>
+                <th style={{ padding: '11px 12px', color: '#475569', fontWeight: 600, fontSize: '11.5px', textTransform: 'uppercase', letterSpacing: '0.03em', whiteSpace: 'nowrap' }}>Trạng Thái</th>
+                <th style={{ padding: '11px 14px', color: '#475569', fontWeight: 600, fontSize: '11.5px', textTransform: 'uppercase', letterSpacing: '0.03em', textAlign: 'right', whiteSpace: 'nowrap' }}>Thao Tác</th>
               </tr>
-            ) : paginatedOrders.length === 0 ? (
-              <tr>
-                <td colSpan={7} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
-                  <PackageMinus size={36} color="#cbd5e1" style={{ margin: '0 auto 10px' }} />
-                  <p style={{ margin: 0, fontWeight: 600 }}>Không tìm thấy phiếu xuất kho nào</p>
-                </td>
-              </tr>
-            ) : (
-              paginatedOrders.map((o) => {
-                const statusCfg = STATUS_CONFIG[o.status] || { label: o.status, bg: '#f8fafc', color: '#334155', border: '#e2e8f0' };
-                const isGoVap = o.warehouseCode === 'WH-006' || !o.warehouseCode;
-                const cls = detectSlipClassification(o as any);
-                const typeCfg = cls === 'DISPOSAL' ? OUTBOUND_TYPE_CONFIG.XUAT_HUY
-                  : cls === 'RETURN' ? OUTBOUND_TYPE_CONFIG.TRA_HANG_NCC
-                  : cls === 'TRANSFER' ? OUTBOUND_TYPE_CONFIG.DIEU_CHUYEN
-                  : OUTBOUND_TYPE_CONFIG.XUAT_BAN_FEFO;
+            </thead>
+            <tbody>
+              {initialLoading ? (
+                <tr>
+                  <td colSpan={7} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
+                    <RefreshCw size={22} className="animate-spin" style={{ margin: '0 auto 8px' }} />
+                    Đang tải danh sách phiếu xuất kho...
+                  </td>
+                </tr>
+              ) : paginatedOrders.length === 0 ? (
+                <tr>
+                  <td colSpan={7} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
+                    <PackageMinus size={36} color="#cbd5e1" style={{ margin: '0 auto 10px' }} />
+                    <p style={{ margin: 0, fontWeight: 600 }}>Không tìm thấy phiếu xuất kho nào</p>
+                  </td>
+                </tr>
+              ) : (
+                paginatedOrders.map((o) => {
+                  const statusCfg = STATUS_CONFIG[o.status] || { label: o.status, bg: '#f8fafc', color: '#334155', border: '#e2e8f0' };
+                  const isGoVap = o.warehouseCode === 'WH-006' || !o.warehouseCode;
+                  const cls = detectSlipClassification(o as any);
+                  const typeCfg = cls === 'DISPOSAL' ? OUTBOUND_TYPE_CONFIG.XUAT_HUY
+                    : cls === 'RETURN' ? OUTBOUND_TYPE_CONFIG.TRA_HANG_NCC
+                    : cls === 'TRANSFER' ? OUTBOUND_TYPE_CONFIG.DIEU_CHUYEN
+                    : OUTBOUND_TYPE_CONFIG.XUAT_BAN_FEFO;
 
-                const isTargetHighlight = Boolean(highlightCode && (
-                  o.orderCode.toLowerCase().includes(highlightCode.toLowerCase()) ||
-                  o.id === highlightCode
-                ));
+                  const isTargetHighlight = Boolean(highlightCode && (
+                    o.orderCode.toLowerCase().includes(highlightCode.toLowerCase()) ||
+                    o.id === highlightCode
+                  ));
 
-                return (
-                  <tr
-                    key={o.id}
-                    onClick={() => {
-                      setSelectedOrderId(o.id);
-                      setIsEditingOrder(false);
-                    }}
-                    ref={isTargetHighlight ? (el) => { if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } : undefined}
-                    style={{
-                      borderBottom: '1px solid #f1f5f9',
-                      backgroundColor: isTargetHighlight ? '#f0fdf4' : undefined,
-                      boxShadow: isTargetHighlight ? 'inset 0 0 0 2px #0f766e' : undefined,
-                      transition: 'all 0.25s ease',
-                      cursor: 'pointer',
-                    }}
-                    title="Bấm vào đơn hàng để mở danh sách sản phẩm và chạy Pick-to-Light (Kệ A1–A3)"
-                  >
-                    <td style={{ padding: '14px 18px' }}>
-                      <div style={{ fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <span>{o.orderCode}</span>
-                        {isTargetHighlight && (
-                          <span style={{ backgroundColor: '#0f766e', color: '#fff', fontSize: '10px', padding: '1px 5px', borderRadius: '4px', fontWeight: 700 }}>
-                            Đang tìm
-                          </span>
-                        )}
-                      </div>
-                      <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
-                        {new Date(o.createdAt).toLocaleDateString('vi-VN')}
-                      </div>
-                    </td>
+                  return (
+                    <tr
+                      key={o.id}
+                      onClick={() => {
+                        setSelectedOrderId(o.id);
+                        setIsEditingOrder(false);
+                      }}
+                      ref={isTargetHighlight ? (el) => { if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } : undefined}
+                      style={{
+                        borderBottom: '1px solid #f1f5f9',
+                        backgroundColor: isTargetHighlight ? '#f0fdf4' : '#ffffff',
+                        boxShadow: isTargetHighlight ? 'inset 0 0 0 2px #0f766e' : undefined,
+                        transition: 'background-color 0.15s ease',
+                        cursor: 'pointer',
+                      }}
+                      onMouseEnter={e => { if (!isTargetHighlight) e.currentTarget.style.backgroundColor = '#f8fafc'; }}
+                      onMouseLeave={e => { if (!isTargetHighlight) e.currentTarget.style.backgroundColor = '#ffffff'; }}
+                      title="Bấm vào đơn hàng để mở danh sách sản phẩm và chạy Pick-to-Light (Kệ A1–A3)"
+                    >
+                      <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
+                        <div style={{ fontWeight: 600, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px', fontVariantNumeric: 'tabular-nums' }}>
+                          <span>{o.orderCode}</span>
+                          {isTargetHighlight && (
+                            <span style={{ backgroundColor: '#0f766e', color: '#fff', fontSize: '10px', padding: '1px 5px', borderRadius: '4px', fontWeight: 600 }}>
+                              Đang tìm
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+                          {new Date(o.createdAt).toLocaleDateString('vi-VN')}
+                        </div>
+                      </td>
 
-                    <td style={{ padding: '14px 18px' }}>
-                      <span style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '6px', background: typeCfg.bg, color: typeCfg.color, fontWeight: 700, border: `1px solid ${typeCfg.border}`, display: 'inline-block' }}>
-                        {typeCfg.label}
-                      </span>
-                    </td>
-
-                    <td style={{ padding: '14px 18px' }}>
-                      {(() => {
-                        const whObj = warehouses.find(w => w.code === o.warehouseCode);
-                        return (
-                          <span style={{ 
-                            fontSize: '0.8rem', padding: '3px 8px', borderRadius: '6px',
-                            background: '#f0fdfa',
-                            color: '#0f766e',
-                            fontWeight: 600, border: '1px solid #99f6e4',
-                            display: 'inline-flex', alignItems: 'center', gap: 4
-                          }}>
-                            <Building2 size={12} /> {whObj ? `${whObj.name} (${whObj.code})` : `Kho ${o.warehouseCode || 'Chưa gán'}`}
-                          </span>
-                        );
-                      })()}
-                    </td>
-
-                    <td style={{ padding: '14px 18px' }}>
-                      <div style={{ fontWeight: 600, color: '#1e293b' }}>{o.requesterName || 'Khách hàng CityMart'}</div>
-                      <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{o.destination}</div>
-                    </td>
-
-                    <td style={{ padding: '14px 18px', fontWeight: 600 }}>
-                      <div>
-                        {o.totalItems || o.items?.length || 1} món ({o.totalQuantity || o.items?.reduce((s, i) => s + (i.requestedQuantity || 1), 0) || 1} sp)
-                      </div>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '4px' }}>
-                        {Array.from(
-                          new Map(
-                            (o.items || []).map((it, i) => {
-                              const loc = resolveOutboundShelfTier(it, i);
-                              return [loc.shortCode, loc];
-                            })
-                          ).values()
-                        ).map(loc => (
-                          <span
-                            key={loc.shortCode}
-                            style={{
-                              fontSize: '10.5px',
-                              fontWeight: 600,
-                              padding: '1px 6px',
-                              borderRadius: '4px',
-                              backgroundColor: '#f0fdfa',
-                              color: '#0f766e',
-                              border: '1px solid #99f6e4',
-                            }}
-                          >
-                            {loc.fullLabel}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-
-                    <td style={{ padding: '14px 18px' }}>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
-                        <span style={{ 
-                          fontSize: '0.75rem', padding: '3px 8px', borderRadius: '6px',
-                          background: statusCfg.bg, color: statusCfg.color, fontWeight: 600,
-                          border: `1px solid ${statusCfg.border}`
-                        }}>
-                          {statusCfg.label}
+                      <td style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>
+                        <span style={{ fontSize: '11.5px', padding: '3px 8px', borderRadius: '6px', background: typeCfg.bg, color: typeCfg.color, fontWeight: 600, border: `1px solid ${typeCfg.border}`, display: 'inline-block', whiteSpace: 'nowrap' }}>
+                          {typeCfg.label}
                         </span>
-                        {activeLocks[o.id] && (
-                          <span style={{
-                            fontSize: '0.7rem',
-                            padding: '2px 8px',
-                            borderRadius: '6px',
-                            background: '#fffbeb',
-                            color: '#b45309',
-                            border: '1px solid #fde68a',
-                            fontWeight: 600,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                          }}>
-                            <Lock size={10} color="#d97706" /> {activeLocks[o.id].userName} đang thao tác
-                          </span>
-                        )}
-                      </div>
-                    </td>
+                      </td>
 
-                    <td style={{ padding: '14px 18px', textAlign: 'right' }}>
-                      <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', alignItems: 'center' }}>
-                        {canOperateWarehouse && (
-                          <>
-                            {o.status === 'PENDING' && (
-                              <button
-                                style={{
-                                  padding: '5px 12px',
-                                  fontSize: '0.8rem',
-                                  fontWeight: 600,
-                                  background: '#10b981',
-                                  color: '#ffffff',
-                                  border: 'none',
-                                  borderRadius: '6px',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '5px',
-                                  cursor: 'pointer',
-                                }}
-                                onClick={() => handleApproveOrder(o.id)}
-                                title="Quản lý duyệt tiếp nhận đơn và giao việc lấy hàng cho kho"
-                              >
-                                <CheckCircle2 size={14} /> Tiếp Nhận & Giao Kho
-                              </button>
-                            )}
-                            {(o.status === 'READY_FOR_DELIVERY' || o.status === 'CONFIRMED' || o.status === 'SHIPPED') && (
-                              <button
-                                style={{
-                                  padding: '5px 12px',
-                                  fontSize: '0.78rem',
-                                  fontWeight: 600,
-                                  background: '#f0fdf4',
-                                  color: '#15803d',
-                                  border: '1px solid #bbf7d0',
-                                  borderRadius: '6px',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '4px',
-                                  cursor: 'pointer',
-                                }}
-                                onClick={() => setConfirmDeliveryOrder(o)}
-                                title="Xác nhận giao hàng thành công"
-                              >
-                                <CheckCircle2 size={13} /> Giao hàng
-                              </button>
-                            )}
-                          </>
-                        )}
-                        <button 
-                          className="btn btn-outline" 
-                          style={{ padding: '5px 12px', fontSize: '0.8rem', fontWeight: 600 }} 
-                          onClick={() => setSelectedOrderId(o.id)}
-                        >
-                          Chi tiết
-                        </button>
-                        <button 
-                          style={{ 
-                            padding: '5px 10px', fontSize: '0.78rem', fontWeight: 700, 
-                            background: '#f0fdfa', color: '#0f766e', 
-                            border: '1px solid #99f6e4', borderRadius: '8px', 
-                            display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' 
-                          }} 
-                          onClick={() => setReceiptOrder(o)}
-                          title="In Phiếu Xuất Kho Kế Toán (Mẫu 02 - VT)"
-                        >
-                          <FileText size={13} color="#0f766e" /> Phiếu 02-VT
-                        </button>
-                        <button 
-                          style={{ 
-                            padding: '5px 10px', fontSize: '0.78rem', fontWeight: 700, 
-                            background: '#f8fafc', color: '#1d4ed8', 
-                            border: '1px solid #cbd5e1', borderRadius: '8px', 
-                            display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' 
-                          }} 
-                          onClick={() => setPrintSlipOrder(o)}
-                          title="In Phiếu Giao Hàng / Vận Chuyển"
-                        >
-                          <Printer size={13} color="#2563eb" /> Phiếu Giao
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+                      <td style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>
+                        {(() => {
+                          const whObj = warehouses.find(w => w.code === o.warehouseCode);
+                          return (
+                            <span style={{ 
+                              fontSize: '11.5px', padding: '3px 8px', borderRadius: '6px',
+                              background: '#f0fdfa',
+                              color: '#0f766e',
+                              fontWeight: 600, border: '1px solid #99f6e4',
+                              display: 'inline-flex', alignItems: 'center', gap: '4px',
+                              whiteSpace: 'nowrap'
+                            }} title={whObj ? `${whObj.name} (${whObj.code})` : o.warehouseCode}>
+                              <Building2 size={12} /> {o.warehouseCode === 'WH-006' ? 'Kho Gò Vấp (WH-006)' : (whObj?.code || `Kho ${o.warehouseCode || 'Chưa gán'}`)}
+                            </span>
+                          );
+                        })()}
+                      </td>
+
+                      <td style={{ padding: '12px 12px', minWidth: '180px' }}>
+                        <div style={{ fontWeight: 600, color: '#0f172a', whiteSpace: 'nowrap' }}>{o.requesterName || 'Khách hàng CityMart'}</div>
+                        <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px', maxWidth: '220px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={o.destination}>{o.destination}</div>
+                      </td>
+
+                      <td style={{ padding: '12px 12px', fontWeight: 600, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                        <div style={{ color: '#0f172a' }}>
+                          {o.totalItems || o.items?.length || 1} món ({o.totalQuantity || o.items?.reduce((s, i) => s + (i.requestedQuantity || 1), 0) || 1} sp)
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '4px' }}>
+                          {Array.from(
+                            new Map(
+                              (o.items || []).map((it, i) => {
+                                const loc = resolveOutboundShelfTier(it, i);
+                                return [loc.shortCode, loc];
+                              })
+                            ).values()
+                          ).map(loc => (
+                            <span
+                              key={loc.shortCode}
+                              style={{
+                                fontSize: '10.5px',
+                                fontWeight: 600,
+                                padding: '1px 6px',
+                                borderRadius: '4px',
+                                backgroundColor: '#f0fdfa',
+                                color: '#0f766e',
+                                border: '1px solid #99f6e4',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {loc.fullLabel}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+
+                      <td style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
+                          <span style={{ 
+                            fontSize: '11.5px', padding: '3px 9px', borderRadius: '12px',
+                            background: statusCfg.bg, color: statusCfg.color, fontWeight: 600,
+                            border: `1px solid ${statusCfg.border}`, whiteSpace: 'nowrap'
+                          }}>
+                            {statusCfg.label}
+                          </span>
+                          {activeLocks[o.id] && (
+                            <span style={{
+                              fontSize: '11px',
+                              padding: '2px 8px',
+                              borderRadius: '6px',
+                              background: '#fffbeb',
+                              color: '#b45309',
+                              border: '1px solid #fde68a',
+                              fontWeight: 600,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              whiteSpace: 'nowrap',
+                            }}>
+                              <Lock size={10} color="#d97706" /> {activeLocks[o.id].userName} đang thao tác
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      <td style={{ padding: '12px 14px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-flex', gap: '6px', justifyContent: 'flex-end', alignItems: 'center' }}>
+                          {canOperateWarehouse && (
+                            <>
+                              {o.status === 'PENDING' && (
+                                <button
+                                  style={{
+                                    height: '30px',
+                                    padding: '0 10px',
+                                    fontSize: '12px',
+                                    fontWeight: 600,
+                                    background: '#10b981',
+                                    color: '#ffffff',
+                                    border: 'none',
+                                    borderRadius: '6px',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '5px',
+                                    cursor: 'pointer',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                  onClick={(e) => { e.stopPropagation(); handleApproveOrder(o.id); }}
+                                  title="Quản lý duyệt tiếp nhận đơn và giao việc lấy hàng cho kho"
+                                >
+                                  <CheckCircle2 size={13} /> Tiếp Nhận & Giao Kho
+                                </button>
+                              )}
+                              {(o.status === 'READY_FOR_DELIVERY' || o.status === 'CONFIRMED' || o.status === 'SHIPPED') && (
+                                <button
+                                  style={{
+                                    height: '30px',
+                                    padding: '0 10px',
+                                    fontSize: '12px',
+                                    fontWeight: 600,
+                                    background: '#f0fdf4',
+                                    color: '#15803d',
+                                    border: '1px solid #bbf7d0',
+                                    borderRadius: '6px',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                    cursor: 'pointer',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                  onClick={(e) => { e.stopPropagation(); setConfirmDeliveryOrder(o); }}
+                                  title="Xác nhận giao hàng thành công"
+                                >
+                                  <CheckCircle2 size={13} /> Giao hàng
+                                </button>
+                              )}
+                            </>
+                          )}
+                          <button 
+                            className="btn btn-outline" 
+                            style={{ height: '30px', padding: '0 10px', fontSize: '12px', fontWeight: 500, whiteSpace: 'nowrap', borderRadius: '6px' }} 
+                            onClick={(e) => { e.stopPropagation(); setSelectedOrderId(o.id); }}
+                          >
+                            Chi tiết
+                          </button>
+                          <button 
+                            style={{ 
+                              height: '30px',
+                              padding: '0 10px', fontSize: '12px', fontWeight: 600, 
+                              background: '#f0fdfa', color: '#0f766e', 
+                              border: '1px solid #99f6e4', borderRadius: '6px', 
+                              display: 'inline-flex', alignItems: 'center', gap: '4px', cursor: 'pointer',
+                              whiteSpace: 'nowrap'
+                            }} 
+                            onClick={(e) => { e.stopPropagation(); setReceiptOrder(o); }}
+                            title="In Phiếu Xuất Kho Kế Toán (Mẫu 02 - VT)"
+                          >
+                            <FileText size={13} color="#0f766e" /> Phiếu 02-VT
+                          </button>
+                          <button 
+                            style={{ 
+                              height: '30px',
+                              padding: '0 10px', fontSize: '12px', fontWeight: 600, 
+                              background: '#f8fafc', color: '#1d4ed8', 
+                              border: '1px solid #cbd5e1', borderRadius: '6px', 
+                              display: 'inline-flex', alignItems: 'center', gap: '4px', cursor: 'pointer',
+                              whiteSpace: 'nowrap'
+                            }} 
+                            onClick={(e) => { e.stopPropagation(); setPrintSlipOrder(o); }}
+                            title="In Phiếu Giao Hàng / Vận Chuyển"
+                          >
+                            <Printer size={13} color="#2563eb" /> Phiếu Giao
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
 
         {/* Pagination Controls */}
         {filteredOrders.length > 0 && (
