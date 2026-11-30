@@ -66,9 +66,8 @@ const menuHubs: MenuHub[] = [
     icon: <Package size={17} />,
     allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'],
     items: [
-      { path: '/orders', label: 'Tiếp nhận & Điều phối Đơn', icon: <Send size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'] },
-      { path: '/sales', label: 'Đơn hàng Online & Tư vấn', icon: <Package size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'] },
-      { path: '/sales?tab=chat', label: 'Hỗ trợ & Chat Khách hàng', icon: <MessageSquare size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'] },
+      { path: '/orders', label: 'Quản Lý & Điều Phối Đơn', icon: <Send size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'] },
+      { path: '/sales?tab=chat', label: 'Chat Hỗ Trợ Khách Hàng', icon: <MessageSquare size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'] },
       { path: '/products', label: 'Danh mục Sản phẩm', icon: <Boxes size={16} />, allowedRoles: ['ADMIN', 'SALES_STAFF'] },
       { path: '/categories', label: 'Quản lý Ngành hàng', icon: <FolderTree size={16} />, allowedRoles: ['ADMIN', 'SALES_STAFF'] },
       { path: '/flash-sale', label: 'Chương trình Flash Sale', icon: <Zap size={16} />, allowedRoles: ['ADMIN', 'SALES_STAFF'] },
@@ -150,12 +149,8 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => {
       const url = new URL(itemPath, window.location.origin);
       const itemTab = url.searchParams.get('tab');
       const currentParams = new URLSearchParams(location.search);
-      const currentTab = currentParams.get('tab') || 'tasks';
+      const currentTab = currentParams.get('tab') || 'chat';
       return location.pathname === url.pathname && currentTab === itemTab;
-    }
-    if (itemPath === '/sales' && location.pathname === '/sales') {
-      const currentTab = new URLSearchParams(location.search).get('tab');
-      return currentTab !== 'chat';
     }
     return location.pathname === itemPath;
   };
