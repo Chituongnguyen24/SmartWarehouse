@@ -134,9 +134,7 @@ export const SalesManagement = () => {
 
   useEffect(() => {
     const tabParam = searchParams.get('tab');
-    if (tabParam === 'chat' || tabParam === 'live-chat') {
-      setActiveTab('LIVE_CHAT');
-    } else if (tabParam === 'orders') {
+    if (tabParam === 'orders') {
       setActiveTab('ORDER_LIST');
     } else if (tabParam === 'create') {
       setActiveTab('CREATE_ORDER');
@@ -144,6 +142,8 @@ export const SalesManagement = () => {
       setActiveTab('FEFO_INSIGHTS');
     } else if (tabParam === 'customers') {
       setActiveTab('CUSTOMERS');
+    } else {
+      setActiveTab('LIVE_CHAT');
     }
   }, [searchParams]);
   const [salesOrders, setSalesOrders] = useState<SalesOrder[]>([]);
@@ -1200,7 +1200,7 @@ export const SalesManagement = () => {
 
   const renderChatMessageBubble = (msg: ChatMessage) => {
     const isStaff = msg.sender === 'STAFF' || msg.sender === 'SALES_STAFF';
-    const isBot = msg.sender === 'AI_BOT' || msg.sender === 'BOT';
+    const isBot = msg.sender === 'AI_BOT' || msg.sender === 'BOT' || msg.sender === 'AI';
     const isSystem = msg.sender === 'SYSTEM';
 
     if (isSystem) {
@@ -1348,23 +1348,33 @@ export const SalesManagement = () => {
       )}
 
       {/* Header Section */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
         <div>
-          <h1 style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--color-text)', display: 'flex', alignItems: 'center', gap: 10 }}>
-            <TrendingUp size={28} color="#008848" /> Trung Tâm Quản Lý Kinh Doanh & Chat Hỗ Trợ Khách Hàng
+          <h1 style={{ fontSize: '1.35rem', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 10, margin: 0 }}>
+            {activeTab === 'LIVE_CHAT' ? (
+              <>
+                <MessageSquare size={24} color="#0f766e" /> Hỗ Trợ & Chat Khách Hàng
+              </>
+            ) : activeTab === 'CREATE_ORDER' ? (
+              <>
+                <Plus size={24} color="#0f766e" /> Tạo Đơn Hàng B2B
+              </>
+            ) : activeTab === 'ORDER_LIST' ? (
+              <>
+                <FileText size={24} color="#0f766e" /> Đơn Hàng Khách Đặt ({salesOrders.length})
+              </>
+            ) : (
+              <>
+                <TrendingUp size={24} color="#0f766e" /> Đẩy Bán Hàng Cận Hạn FEFO ({fefoLotsCount})
+              </>
+            )}
           </h1>
-          <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem', marginTop: 4 }}>
-            Giao tiếp trực tiếp với khách hàng mua sắm, theo dõi tiến độ đơn hàng và tư vấn bán hàng
+          <p style={{ color: '#64748b', fontSize: '0.85rem', margin: '4px 0 0 0' }}>
+            {activeTab === 'LIVE_CHAT'
+              ? 'Giao tiếp trực tiếp và hỗ trợ tư vấn khách hàng mua sắm thời gian thực'
+              : 'Quản lý đơn hàng trực tuyến và phân phối hàng cận hạn'}
           </p>
         </div>
-
-        <button
-          onClick={() => setActiveTab('CREATE_ORDER')}
-          className="btn btn-primary"
-          style={{ backgroundColor: '#008848', color: '#fff', fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6, padding: '10px 18px' }}
-        >
-          <Plus size={18} /> Tạo Đơn Hàng B2B Nhanh
-        </button>
       </div>
 
       {/* Realtime Sales KPI Cards - Hide on Live Chat for cleaner UI */}
@@ -1410,38 +1420,18 @@ export const SalesManagement = () => {
         </div>
       )}
 
-      {/* Main Navigation Tabs */}
-      <div style={{ display: 'flex', borderBottom: '2px solid #e2e8f0', marginBottom: '1.25rem', gap: 8, overflowX: 'auto' }}>
-        <button onClick={() => setActiveTab('LIVE_CHAT')} style={tabButtonStyle(activeTab === 'LIVE_CHAT')}>
-          <MessageSquare size={18} /> 1. Chat Hỗ Trợ {totalUnreadCount > 0 && `(${totalUnreadCount})`}
-        </button>
-        <button onClick={() => setActiveTab('CREATE_ORDER')} style={tabButtonStyle(activeTab === 'CREATE_ORDER')}>
-          <Plus size={18} /> 2. Tạo Đơn B2B
-        </button>
-        <button onClick={() => setActiveTab('ORDER_LIST')} style={tabButtonStyle(activeTab === 'ORDER_LIST')}>
-          <FileText size={18} /> 3. Đơn Hàng ({salesOrders.length})
-        </button>
-        <button onClick={() => setActiveTab('FEFO_INSIGHTS')} style={tabButtonStyle(activeTab === 'FEFO_INSIGHTS')}>
-          <TrendingUp size={18} /> 4. Đẩy Bán Cận Hạn ({fefoLotsCount})
-        </button>
-        <button onClick={() => setActiveTab('CUSTOMERS')} style={tabButtonStyle(activeTab === 'CUSTOMERS')}>
-          <Building2 size={18} /> 5. Khách Hàng B2B
-        </button>
-      </div>
-
       {/* TAB: LIVE CHAT SUPPORT */}
       {activeTab === 'LIVE_CHAT' && (
         <div style={{
           display: 'grid',
           gridTemplateColumns: '320px 1fr',
-          gap: '1rem',
-          height: 'calc(100vh - 210px)',
-          minHeight: '600px',
+          gap: 0,
+          height: 'calc(100vh - 235px)',
+          minHeight: '520px',
           backgroundColor: '#ffffff',
-          borderRadius: '10px',
-          border: '1px solid #e2e8f0',
+          borderRadius: '14px',
+          border: '2px solid #cbd5e1',
           overflow: 'hidden',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
         }}>
           {/* CỘT TRÁI: DANH SÁCH KHÁCH HÀNG (CỐ ĐỊNH, KHÔNG BỊ MẤT KHI CHỌN) */}
           <div style={{
@@ -1772,12 +1762,12 @@ export const SalesManagement = () => {
 
               {/* Quick Reply Pills */}
               <div style={{
-                padding: '6px 12px',
-                backgroundColor: '#ffffff',
-                borderTop: '1px solid #f1f5f9',
+                padding: '8px 14px',
+                backgroundColor: '#f8fafc',
+                borderTop: '1px solid #e2e8f0',
                 display: 'flex',
+                flexWrap: 'wrap',
                 gap: '6px',
-                overflowX: 'auto',
               }}>
                 <button
                   onClick={() => handleSendReply('Dạ C.T Mart xin chào! Em có thể hỗ trợ gì cho anh/chị ạ?')}
@@ -1825,16 +1815,17 @@ export const SalesManagement = () => {
                   onClick={() => fileInputRef.current?.click()}
                   title="Gửi hình ảnh hoặc video"
                   style={{
-                    backgroundColor: '#f1f5f9',
+                    backgroundColor: '#f8fafc',
                     border: '1px solid #cbd5e1',
-                    borderRadius: '6px',
-                    width: '36px',
-                    height: '36px',
+                    borderRadius: '10px',
+                    width: '38px',
+                    height: '38px',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     cursor: 'pointer',
                     color: '#475569',
+                    flexShrink: 0,
                   }}
                 >
                   <Paperclip size={16} />
@@ -1848,10 +1839,13 @@ export const SalesManagement = () => {
                   onKeyDown={e => { if (e.key === 'Enter') handleSendReply(); }}
                   style={{
                     flex: 1,
-                    padding: '8px 14px',
-                    borderRadius: '6px',
+                    height: '38px',
+                    padding: '0 14px',
+                    borderRadius: '10px',
                     border: '1px solid #cbd5e1',
-                    fontSize: '0.88rem',
+                    fontSize: '13px',
+                    color: '#0f172a',
+                    boxSizing: 'border-box',
                     outline: 'none',
                   }}
                 />
@@ -1860,17 +1854,20 @@ export const SalesManagement = () => {
                   onClick={() => handleSendReply()}
                   disabled={isUploadingMedia}
                   style={{
-                    backgroundColor: '#008848',
+                    backgroundColor: '#0f766e',
                     color: '#ffffff',
                     border: 'none',
-                    padding: '8px 16px',
-                    borderRadius: '6px',
-                    fontSize: '0.85rem',
+                    height: '38px',
+                    padding: '0 16px',
+                    borderRadius: '10px',
+                    fontSize: '13px',
                     fontWeight: 600,
                     display: 'flex',
                     alignItems: 'center',
-                    gap: 6,
+                    gap: '6px',
                     cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
                   }}
                 >
                   <Send size={15} /> {isUploadingMedia ? 'Đang gửi...' : 'Gửi'}
@@ -2246,14 +2243,14 @@ const tabButtonStyle = (isActive: boolean): React.CSSProperties => ({
   alignItems: 'center',
   gap: 8,
   padding: '8px 16px',
-  fontWeight: isActive ? 800 : 600,
-  fontSize: '0.85rem',
-  color: isActive ? '#ffffff' : '#64748b',
-  backgroundColor: isActive ? '#008848' : '#f1f5f9',
-  border: 'none',
-  borderRadius: '20px',
+  fontWeight: isActive ? 600 : 500,
+  fontSize: '13px',
+  color: isActive ? '#ffffff' : '#475569',
+  backgroundColor: isActive ? '#0f766e' : '#ffffff',
+  border: `1px solid ${isActive ? '#0f766e' : '#cbd5e1'}`,
+  borderRadius: '999px',
   cursor: 'pointer',
-  transition: 'all 0.2s',
+  transition: 'all 0.15s ease',
   whiteSpace: 'nowrap',
 });
 

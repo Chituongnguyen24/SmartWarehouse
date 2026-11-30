@@ -639,55 +639,94 @@ export const AIDemandForecastPanel: React.FC = () => {
         </div>
 
         {/* Chart View */}
-        <div style={{ height: 300, width: '100%' }}>
+        <div style={{ height: 320, width: '100%' }}>
           <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={chartData} margin={{ top: 15, right: 20, left: 0, bottom: 5 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-              <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={{ stroke: '#cbd5e1' }} />
-              <YAxis tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={{ stroke: '#cbd5e1' }} />
-              <Tooltip 
-                contentStyle={{ backgroundColor: '#ffffff', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 12, boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)' }} 
+            <ComposedChart data={chartData} margin={{ top: 12, right: 16, left: -8, bottom: 4 }}>
+              <defs>
+                <linearGradient id="actualAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#1e293b" stopOpacity={0.14} />
+                  <stop offset="95%" stopColor="#1e293b" stopOpacity={0.0} />
+                </linearGradient>
+                <linearGradient id="forecastAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#0f766e" stopOpacity={0.22} />
+                  <stop offset="95%" stopColor="#0f766e" stopOpacity={0.02} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+              <XAxis
+                dataKey="date"
+                tick={{ fontSize: 11, fill: '#64748b' }}
+                tickLine={false}
+                axisLine={{ stroke: '#cbd5e1' }}
+                tickFormatter={(v: string) => (v && v.length >= 10 ? `${v.slice(8, 10)}/${v.slice(5, 7)}` : v)}
+                minTickGap={18}
               />
-              <Legend wrapperStyle={{ fontSize: 12, paddingTop: 6 }} />
-              
-              {/* 95% Confidence Band Area */}
-              <Area 
-                type="monotone" 
-                dataKey="upperBound95" 
-                stroke="transparent" 
-                fill="#0f766e" 
-                fillOpacity={0.08} 
-                name="Ngưỡng dự báo trần" 
+              <YAxis
+                tick={{ fontSize: 11, fill: '#64748b' }}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={(v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k` : String(v))}
               />
-              <Area 
-                type="monotone" 
-                dataKey="lowerBound95" 
-                stroke="transparent" 
-                fill="#ffffff" 
-                fillOpacity={1} 
-                name="Ngưỡng dự báo sàn" 
+              <Tooltip
+                contentStyle={{
+                  backgroundColor: '#ffffff',
+                  borderRadius: '10px',
+                  border: '1px solid #cbd5e1',
+                  fontSize: '12px',
+                  boxShadow: '0 6px 16px rgba(15, 23, 42, 0.08)',
+                }}
+                labelFormatter={(label: any) => {
+                  const s = String(label || '');
+                  return s.length >= 10 ? `Ngày ${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : s;
+                }}
+                formatter={(val: any, name: any) => [
+                  `${Number(val).toLocaleString('vi-VN')} đơn vị`,
+                  name,
+                ]}
+              />
+              <Legend
+                verticalAlign="top"
+                align="right"
+                iconType="circle"
+                iconSize={8}
+                wrapperStyle={{ fontSize: '12px', paddingBottom: '12px', fontWeight: 500 }}
               />
 
-              {/* Observed Actual Sales Line */}
-              <Line 
-                type="monotone" 
-                dataKey="actual" 
-                stroke="#0f172a" 
-                strokeWidth={2.5} 
-                dot={{ r: 3, fill: '#0f172a' }} 
-                activeDot={{ r: 5 }} 
-                name="Thực tế xuất kho" 
+              {/* Subtle 95% Upper Confidence Guide */}
+              <Line
+                type="monotone"
+                dataKey="upperBound95"
+                stroke="#94a3b8"
+                strokeWidth={1}
+                strokeDasharray="2 4"
+                dot={false}
+                activeDot={false}
+                name="Biên trên (95%)"
               />
 
-              {/* Forecast Line */}
-              <Line 
-                type="monotone" 
-                dataKey="forecast" 
-                stroke="#0f766e" 
-                strokeWidth={2} 
-                strokeDasharray="4 4" 
-                dot={{ r: 3, fill: '#0f766e' }} 
-                name="Dự kiến tiêu thụ" 
+              {/* Forecast Area + Smooth Dashed Curve */}
+              <Area
+                type="monotone"
+                dataKey="forecast"
+                stroke="#0f766e"
+                strokeWidth={2.5}
+                strokeDasharray="5 4"
+                fill="url(#forecastAreaGrad)"
+                dot={false}
+                activeDot={{ r: 5, fill: '#0f766e', stroke: '#ffffff', strokeWidth: 2 }}
+                name="Dự kiến tiêu thụ"
+              />
+
+              {/* Observed Actual Sales Area + Solid Curve */}
+              <Area
+                type="monotone"
+                dataKey="actual"
+                stroke="#0f172a"
+                strokeWidth={2.5}
+                fill="url(#actualAreaGrad)"
+                dot={false}
+                activeDot={{ r: 5, fill: '#0f172a', stroke: '#ffffff', strokeWidth: 2 }}
+                name="Thực tế xuất kho"
               />
             </ComposedChart>
           </ResponsiveContainer>
