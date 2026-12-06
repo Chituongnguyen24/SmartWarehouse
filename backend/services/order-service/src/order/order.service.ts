@@ -91,7 +91,11 @@ export class OrderService {
     // Kiểm tra khả năng cung ứng toàn hệ thống & phân bổ kho
     for (const itemDto of items) {
       const sku = itemDto.sku || itemDto.productId;
-      const requestedQty = Number(itemDto.quantity || 1);
+      const rawQty = Number(itemDto.quantity);
+      if (!Number.isFinite(rawQty) || rawQty < 1) {
+        throw new BadRequestException('Số lượng đặt hàng phải lớn hơn hoặc bằng 1');
+      }
+      const requestedQty = rawQty;
 
       let totalAvailable = 0;
       for (const whCode of Object.keys(warehouseStockMap)) {
@@ -1102,7 +1106,17 @@ export class OrderService {
     paymentMethod?: string;
     notes?: string;
   }) {
+    const settleAmount = Number(dto.amount);
+    if (!Number.isFinite(settleAmount) || settleAmount <= 0) {
+      throw new BadRequestException('Số tiền nộp COD phải lớn hơn 0');
+    }
     const shiftDate = dto.shiftDate || new Date().toISOString().slice(0, 10);
+    const summary = await this.getDriverCodSummary(dto.driverId, shiftDate);
+    if (summary.remainingCod > 0 && settleAmount > summary.remainingCod) {
+      throw new BadRequestException(
+        `Số tiền nộp (${settleAmount.toLocaleString('vi-VN')}đ) vượt quá công nợ COD còn lại (${summary.remainingCod.toLocaleString('vi-VN')}đ)`,
+      );
+    }
     const settlementCode = `SETTLE-${shiftDate.replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
 
     const settlement = this.codSettlementRepository.create({

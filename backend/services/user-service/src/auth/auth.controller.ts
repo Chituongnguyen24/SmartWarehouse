@@ -28,6 +28,9 @@ export class AuthController {
   async login(@Body() body: any) {
     const identifier = (body.email || body.phone || body.account || body.code || body.username || body.identifier || '').toString().trim();
     const password = (body.password || body.pass || '').toString();
+    if (password.length > 0 && password.length < 6) {
+      throw new BadRequestException('Mật khẩu phải có ít nhất 6 ký tự');
+    }
     const clientApp = body.clientApp ? String(body.clientApp).trim().toUpperCase() : undefined;
     const user = await this.authService.validateUser(identifier, password, clientApp);
     if (!user) {

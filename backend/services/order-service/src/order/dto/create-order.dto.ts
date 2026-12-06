@@ -1,4 +1,4 @@
-import { IsString, IsNumber, IsArray, ValidateNested, IsOptional } from 'class-validator';
+import { IsString, IsNumber, IsArray, ValidateNested, IsOptional, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 
@@ -17,6 +17,7 @@ class CreateOrderItemDto {
 
   @ApiProperty()
   @IsNumber()
+  @Min(1, { message: 'Số lượng đặt hàng tối thiểu là 1' })
   quantity: number;
 
   @ApiProperty()

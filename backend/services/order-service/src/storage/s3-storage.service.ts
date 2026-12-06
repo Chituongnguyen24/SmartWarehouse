@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -61,6 +61,9 @@ export class S3StorageService {
     orderId: string,
     type: 'POD' | 'RETURN' = 'POD',
   ): Promise<{ url: string; bucket: string; key: string; isSimulated: boolean }> {
+    if (!base64Data || !base64Data.trim()) {
+      throw new BadRequestException('Vui lòng cung cấp ảnh chứng từ e-POD');
+    }
     const timestamp = Date.now();
     const cleanOrderId = (orderId || 'ORD').replace(/[^a-zA-Z0-9_-]/g, '');
     const folder = type === 'POD' ? 'proof-of-delivery' : 'return-exceptions';
@@ -79,6 +82,12 @@ export class S3StorageService {
     // 2. Decode base64 buffer và lưu dự phòng vào thư mục uploads cục bộ
     const cleanBase64 = base64Data.replace(/^data:image\/\w+;base64,/, '');
     const buffer = Buffer.from(cleanBase64, 'base64');
+    if (buffer.length === 0) {
+      throw new BadRequestException('Dữ liệu ảnh chứng từ không hợp lệ');
+    }
+    if (buffer.length > 5 * 1024 * 1024) {
+      throw new BadRequestException('Dung lượng ảnh chứng từ vượt quá giới hạn 5 MB');
+    }
 
     try {
       const uploadDir = path.join(process.cwd(), 'uploads', folder);

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { InboundOrder } from './inbound-order.entity';
@@ -35,6 +35,29 @@ export class InboundOrderService {
         if (createDto.status) existing.status = createDto.status;
         await this.orderRepo.save(existing);
         return this.findOne(existing.id);
+      }
+    }
+
+    if (createDto.items && Array.isArray(createDto.items)) {
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+      for (const item of createDto.items) {
+        if (!item.sku && !item.productId) {
+          throw new BadRequestException('Vui lòng chọn mã sản phẩm (SKU)');
+        }
+        const rawQty = item.expectedQuantity !== undefined ? Number(item.expectedQuantity) : Number(item.quantity);
+        if (!Number.isFinite(rawQty) || rawQty <= 0) {
+          throw new BadRequestException('Số lượng nhập kho phải lớn hơn 0');
+        }
+        if (item.expiryDate) {
+          const exp = new Date(item.expiryDate);
+          if (item.manufacturedDate && exp <= new Date(item.manufacturedDate)) {
+            throw new BadRequestException('Hạn sử dụng phải lớn hơn ngày sản xuất');
+          }
+          if (exp < todayStart) {
+            throw new BadRequestException('Hạn sử dụng không được nằm trong quá khứ');
+          }
+        }
       }
     }
 

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { ProductService, StorageType } from '../product/product.service';
 
 interface Stop {
@@ -135,6 +135,29 @@ export class TransportService {
 
   // 4. VRP Solver (Clark-Wright Savings Heuristic / Nearest Neighbor)
   solveVrp(stops: Stop[], vehicleCapacity: number = 200, drivers: any[] = []): any {
+    for (const s of stops) {
+      const dem = Number(s.demand);
+      if (!Number.isFinite(dem) || dem <= 0) {
+        throw new BadRequestException(`Khối lượng điểm giao "${s.name || s.id}" phải lớn hơn 0 kg`);
+      }
+      if (dem > vehicleCapacity) {
+        throw new BadRequestException(`Điểm giao "${s.name || s.id}" (${dem} kg) vượt quá tải trọng tối đa của xe (${vehicleCapacity} kg)`);
+      }
+    }
+
+    const needsColdChain = stops.some(
+      (s) => s.requiredVehicleType === 'REFRIGERATED' || s.requiredVehicleType === 'FROZEN',
+    );
+    if (needsColdChain && drivers && drivers.length > 0) {
+      const hasColdDriver = drivers.some((d) => {
+        const vt = String(d.vehicleType || '').toUpperCase();
+        return vt === 'REFRIGERATED' || vt === 'FROZEN' || vt.includes('LẠNH');
+      });
+      if (!hasColdDriver) {
+        throw new BadRequestException('Đơn hàng lạnh/đông bắt buộc phải điều phối phương tiện REFRIGERATED');
+      }
+    }
+
     const depot = { lat: 10.8231, lng: 106.6297, name: 'Tổng Kho CityMart TP.HCM' };
 
     const distance = (p1: { lat: number; lng: number }, p2: { lat: number; lng: number }) => {
