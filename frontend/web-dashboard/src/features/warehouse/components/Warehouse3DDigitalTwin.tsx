@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { resolveRackCode } from '@/shared/utils/shelfLocation';
 import {
   Boxes,
   Layers,
@@ -800,29 +801,24 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
 
               const zoneRacks = prevRacks.filter(r => r.zone === rack.zone);
               const rackSubIdx = zoneRacks.findIndex(r => r.id === rack.id);
+              const targetCode = resolveRackCode(rack.name, rack.zone);
 
-              // Smart Shelf Distribution: Directly matches DB lot.location tag (e.g. 'cold-shelf-A1', 'shelf-C3', 'B2', 'shelf-1') or sequential zone distribution
-              const assignedLots = zoneLots.filter((l: any, idx: number) => {
-                const loc = (l.location || '').toLowerCase();
-                const rackNameLower = rack.name.toLowerCase();
-                const rackIdLower = rack.id.toLowerCase();
-
-                // 1. Direct letter-number match (e.g. "a1", "b3", "c10")
-                const rackLetterMatch = rackNameLower.match(/kệ\s+([a-c]\d+)/i) || rackIdLower.match(/rack-[a-z]+-(\d+)/i);
-                if (rackLetterMatch) {
-                  const targetCode = rackLetterMatch[1].toLowerCase();
-                  if (loc.includes(targetCode)) return true;
+              // Smart Shelf Distribution: Lô có location rõ ràng chỉ vào đúng kệ đó; chỉ fallback chia đều nếu DB chưa có location
+              const assignedLots = filteredLots.filter((l: any) => {
+                const lotRackCode = resolveRackCode(l.location, l.zone);
+                if (lotRackCode && targetCode) {
+                  return lotRackCode === targetCode;
                 }
-
-                // 2. Numeric shelf match (e.g. "shelf-1", "shelf-01")
-                const matchShelfNum = loc.match(/shelf-?(\d+)/i);
-                if (matchShelfNum && matchShelfNum[1]) {
-                  const shelfNum = parseInt(matchShelfNum[1], 10);
-                  return (shelfNum - 1) % Math.max(1, zoneRacks.length) === rackSubIdx;
-                }
-
-                // 3. Fallback: Uniform distribution across the zone's active racks
-                return idx % Math.max(1, zoneRacks.length) === rackSubIdx;
+                const lZone = (l.zone || '').toUpperCase();
+                const inThisZone =
+                  rack.zone === 'COOL'
+                    ? lZone === 'COLD' || lZone === 'COOL'
+                    : rack.zone === 'FROZEN'
+                    ? lZone === 'FROZEN'
+                    : lZone === 'DRY' || !lZone;
+                if (!inThisZone) return false;
+                const unplacedIdx = zoneLots.filter((z: any) => !resolveRackCode(z.location, z.zone)).indexOf(l);
+                return unplacedIdx >= 0 && unplacedIdx % Math.max(1, zoneRacks.length) === rackSubIdx;
               });
 
               if (assignedLots.length > 0) {
@@ -1475,16 +1471,12 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
   const currentWhObj = warehouses.find(w => w.code === effectiveWhCode);
   const currentWhName = currentWhObj ? currentWhObj.name : `Kho ${effectiveWhCode}`;
 
-  const formatShortShelfLoc = (rawLoc?: string, fallbackRackName?: string, idx = 0): string => {
-    const raw = `${rawLoc || ''} ${fallbackRackName || ''}`.toUpperCase();
-    const direct = raw.match(/(?:^|[^A-Z0-9])([ABC][12])(?=$|[^0-9])/);
-    if (direct) return direct[1];
-    if (raw.includes('A1')) return idx % 2 === 0 ? 'A1' : 'A2';
-    if (raw.includes('A2') || raw.includes('B1')) return idx % 2 === 0 ? 'B1' : 'B2';
-    if (raw.includes('A3') || raw.includes('C1')) return idx % 2 === 0 ? 'C1' : 'C2';
-    const r = (['A', 'B', 'C'] as const)[idx % 3];
-    const t = (idx % 2) + 1;
-    return `${r}${t}`;
+  const formatShortShelfLoc = (rawLoc?: string, fallbackRackName?: string): string => {
+    const resolved = resolveRackCode(rawLoc);
+    if (resolved) return resolved;
+    const fromRack = resolveRackCode(fallbackRackName);
+    if (fromRack) return fromRack;
+    return rawLoc?.trim() || '—';
   };
 
   return (
@@ -1953,7 +1945,7 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
                   paginatedRackItems.map((it, idx) => {
                     const isDanger = it.riskLevel === 'DANGER';
                     const isWarning = it.riskLevel === 'WARNING';
-                    const shortLoc = formatShortShelfLoc(it.location, selectedRack.name, idx);
+                    const shortLoc = formatShortShelfLoc(it.location, selectedRack.name);
                     const daysLeftText =
                       it.daysRemaining <= 0
                         ? `Quá hạn ${Math.abs(it.daysRemaining)} ngày`

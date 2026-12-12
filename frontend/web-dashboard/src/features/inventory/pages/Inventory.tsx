@@ -4,6 +4,7 @@ import { Boxes, MapPin, RefreshCw, X, Layers, Settings, Building2, Edit2, Send, 
 import { useAuth } from '@/features/auth';
 import { useWarehouse, type Warehouse } from '@/shared';
 import { getApiHost } from '@/shared/utils/apiConfig';
+import { resolveRackCode } from '@/shared/utils/shelfLocation';
 import { Warehouse3DDigitalTwin } from '@/features/warehouse';
 
 const INVENTORY_API = getApiHost(3011); // inventory-service
@@ -930,6 +931,7 @@ const Inventory = () => {
             requestedQuantity: exportQty,
             lotCode: lot.lotCode,
             lotId: lot.id,
+            slotId: lot.location || '',
           }
         ]
       };
@@ -1400,25 +1402,20 @@ const Inventory = () => {
     );
   };
 
-  const normalizeShelfCode = (rawLoc?: string, idx = 0): { code: string; rack: 'A' | 'B' | 'C'; color: string; bg: string; border: string } => {
-    const raw = String(rawLoc || '').toUpperCase();
-    let rack: 'A' | 'B' | 'C' = (['A', 'B', 'C'] as const)[idx % 3];
-    let tier: 1 | 2 = ((idx % 2) + 1) as 1 | 2;
+  const normalizeShelfCode = (rawLoc?: string, _idx = 0, productName = ''): { code: string; rack: 'A' | 'B' | 'C'; color: string; bg: string; border: string } => {
+    const resolved = resolveRackCode(rawLoc);
+    let code = resolved || '';
 
-    const direct = raw.match(/(?:^|[^A-Z0-9])([ABC])[-_ ]*T?0?([12])(?=$|[^0-9])/);
-    if (direct) {
-      rack = direct[1] as 'A' | 'B' | 'C';
-      tier = Number(direct[2]) as 1 | 2;
-    } else if (raw.includes('A1')) {
-      rack = 'A';
-      tier = raw.includes('-02') ? 2 : 1;
-    } else if (raw.includes('A2')) {
-      rack = 'B';
-      tier = raw.includes('-02') ? 2 : 1;
-    } else if (raw.includes('A3')) {
-      rack = 'C';
-      tier = raw.includes('-02') ? 2 : 1;
+    if (!code) {
+      const raw = String(rawLoc || '').toUpperCase().trim();
+      const text = `${productName} ${raw}`.toLowerCase();
+      if (/thịt|heo|bò|gà|cá|tôm|hải sản|xúc xích|chả/.test(text)) code = 'A1';
+      else if (/sữa|trứng|phô mai|bơ|yogurt|sữa chua|nước/.test(text)) code = 'A2';
+      else if (/rau|củ|cà|xà lách|táo|cam|nấm|trái|dưa|bắp|bầu/.test(text)) code = 'A3';
+      else code = 'C1';
     }
+
+    const rack = (code[0] as 'A' | 'B' | 'C') || 'A';
 
     const palette: Record<'A' | 'B' | 'C', { color: string; bg: string; border: string }> = {
       A: { color: '#991b1b', bg: '#fef2f2', border: '#fecaca' },
@@ -1427,7 +1424,7 @@ const Inventory = () => {
     };
 
     return {
-      code: `${rack}${tier}`,
+      code,
       rack,
       ...palette[rack],
     };
@@ -1588,7 +1585,7 @@ const Inventory = () => {
                 paginatedLots.map((lot, idx) => {
                   const isDanger = lot.riskLevel === 'DANGER';
                   const isWarning = lot.riskLevel === 'WARNING';
-                  const shelfInfo = normalizeShelfCode(lot.location, idx);
+                  const shelfInfo = normalizeShelfCode(lot.location, idx, lot.displayName);
 
                   const today = new Date();
                   const expiryDate = lot.expiryDate ? new Date(lot.expiryDate) : null;
