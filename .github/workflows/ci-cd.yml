@@ -1,0 +1,128 @@
+name: SmartWarehouse CI/CD
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: smartwarehouse-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: CI — Build & Verify Monorepo
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install monorepo dependencies
+        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+
+      - name: Build Frontend (web-dashboard & staff-app)
+        run: |
+          npm run build -w frontend/web-dashboard
+          npm run build -w frontend/staff-app
+
+      - name: Build Frontend (customer-web)
+        run: npm run build -w frontend/customer-web
+
+      - name: Build Backend NestJS Microservices
+        run: |
+          for svc in backend/services/*; do
+            if [ -f "$svc/package.json" ] && grep -q '"build"' "$svc/package.json"; then
+              echo ">> Building $svc..."
+              npm run build -w "$svc"
+            fi
+          done
+
+  deploy:
+    name: CD — Deploy to AWS EC2
+    needs: ci
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Deploy changed services to EC2 via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script_stop: true
+          script: |
+            set -e
+            export PATH="$HOME/.nvm/versions/node/$(ls -1 $HOME/.nvm/versions/node 2>/dev/null | tail -n 1)/bin:$PATH"
+            cd ~/SmartWarehouse
+
+            OLD_REV=$(git rev-parse HEAD)
+            git fetch origin main
+            git reset --hard origin/main
+            NEW_REV=$(git rev-parse HEAD)
+
+            echo ">> Deploying $OLD_REV -> $NEW_REV"
+            CHANGED=$(git diff --name-only "$OLD_REV" "$NEW_REV" || true)
+
+            if [ -z "$CHANGED" ]; then
+              echo ">> No file changes detected (manual dispatch): rebuilding web-dashboard..."
+              cd frontend/web-dashboard && npm run build && cd ../..
+              exit 0
+            fi
+
+            if echo "$CHANGED" | grep -qE '^package(-lock)?\.json$'; then
+              echo ">> Root dependencies changed -> npm install..."
+              npm install --legacy-peer-deps
+            fi
+
+            if echo "$CHANGED" | grep -q '^frontend/web-dashboard/'; then
+              echo ">> Rebuilding frontend/web-dashboard..."
+              cd frontend/web-dashboard && npm run build && cd ../..
+            fi
+
+            if echo "$CHANGED" | grep -q '^frontend/staff-app/'; then
+              echo ">> Rebuilding frontend/staff-app..."
+              cd frontend/staff-app && npm run build && cd ../..
+            fi
+
+            if echo "$CHANGED" | grep -q '^frontend/customer-web/'; then
+              echo ">> Rebuilding frontend/customer-web..."
+              cd frontend/customer-web && npm run build && cd ../..
+              pm2 reload sfwms-customer-web --update-env || pm2 restart sfwms-customer-web --update-env
+            fi
+
+            for svc_dir in backend/services/*; do
+              svc=$(basename "$svc_dir")
+              if echo "$CHANGED" | grep -q "^backend/services/$svc/"; then
+                if [ -f "$svc_dir/package.json" ] && grep -q '"build"' "$svc_dir/package.json"; then
+                  echo ">> Rebuilding $svc..."
+                  (cd "$svc_dir" && npm run build)
+                  pm2_name="sfwms-${svc%-service}"
+                  if pm2 describe "$pm2_name" >/dev/null 2>&1; then
+                    echo ">> Reloading PM2 process: $pm2_name"
+                    pm2 reload "$pm2_name" --update-env || pm2 restart "$pm2_name" --update-env
+                  fi
+                fi
+              fi
+            done
+
+            if echo "$CHANGED" | grep -q '^nginx\.ec2\.conf$'; then
+              sudo cp nginx.ec2.conf /etc/nginx/sites-available/sfwms.conf
+              sudo nginx -t && sudo systemctl reload nginx
+            fi
+
+            pm2 save
+            pm2 status
