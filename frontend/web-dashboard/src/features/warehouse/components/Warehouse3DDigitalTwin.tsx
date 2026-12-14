@@ -688,11 +688,22 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
         ? `${getApiHost(3011)}/inventory/lots?limit=10000&warehouseCode=${whToQuery}`
         : `${getApiHost(3011)}/inventory/lots?limit=10000`;
 
-      const [resLots, resProducts, resOutbounds] = await Promise.all([
+      const [resLots, resProducts, resOutbounds, resShelves] = await Promise.all([
         fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} }).catch(() => null),
         fetch(`${getApiHost(3010)}/products?limit=6000`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }).catch(() => null),
         fetch(`${getApiHost(3007)}/outbound-orders?limit=1000`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }).catch(() => null),
+        fetch(`${getApiHost(3005)}/shelves/warehouse/${encodeURIComponent(whToQuery && whToQuery !== 'ALL' ? whToQuery : 'WH-006')}`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        }).catch(() => null),
       ]);
+
+      let dbShelves: any[] = [];
+      if (resShelves && resShelves.ok) {
+        try {
+          const sData = await resShelves.json();
+          if (Array.isArray(sData)) dbShelves = sData;
+        } catch {}
+      }
 
       // Parse existing active outbound orders map
       const outMap: Record<string, { orderCode: string; status: string; isDisposal: boolean; id: string }> = {};
@@ -790,16 +801,65 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
           });
           setTotalNearExpiryAll(alertLots.length);
 
-          // Group live lots into Racks
+          // Group live lots into Racks (áp dụng thêm/sửa/xóa kệ từ DB trước khi ghép lô)
           setRacks(prevRacks => {
-            return prevRacks.map((rack) => {
+            const whPrefix = `${whToQuery && whToQuery !== 'ALL' ? whToQuery : 'WH-006'}:`;
+            const dbMap = new Map<string, any>();
+            for (const s of dbShelves) {
+              const rawCode = String(s.code || '');
+              const rackId = rawCode.startsWith(whPrefix) ? rawCode.slice(whPrefix.length) : rawCode;
+              dbMap.set(rackId, s);
+            }
+
+            const zoneLabels: Record<'COOL' | 'FROZEN' | 'DRY', string> = {
+              COOL: 'Kho Mát (0°C ~ +4°C)',
+              FROZEN: 'Hầm Đông Lạnh (-18°C ~ -22°C)',
+              DRY: 'Kho Khô Thường (+25°C)',
+            };
+            const defaultTemps: Record<'COOL' | 'FROZEN' | 'DRY', string> = {
+              COOL: '+2.5°C',
+              FROZEN: '-20.0°C',
+              DRY: '+25.5°C',
+            };
+
+            let mergedRacks = prevRacks
+              .filter(r => !dbMap.get(r.id)?.isDeleted)
+              .map(r => {
+                const dbRec = dbMap.get(r.id);
+                if (!dbRec) return r;
+                return {
+                  ...r,
+                  name: dbRec.name || r.name,
+                  maxCapacity: Number(dbRec.maxCapacity) || r.maxCapacity,
+                };
+              });
+
+            const existingIds = new Set(prevRacks.map(r => r.id));
+            for (const [rackId, dbRec] of dbMap.entries()) {
+              if (!existingIds.has(rackId) && !dbRec.isDeleted) {
+                const z = ((dbRec.zoneType || 'COOL').toUpperCase() as 'COOL' | 'FROZEN' | 'DRY');
+                mergedRacks.push({
+                  id: rackId,
+                  name: dbRec.name || rackId,
+                  zone: z,
+                  zoneLabel: zoneLabels[z] || zoneLabels.COOL,
+                  temperature: defaultTemps[z] || '+2.5°C',
+                  humidity: z === 'COOL' ? '78%' : z === 'FROZEN' ? '58%' : '65%',
+                  maxCapacity: Number(dbRec.maxCapacity) || 500,
+                  currentCapacity: 0,
+                  items: [],
+                });
+              }
+            }
+
+            return mergedRacks.map((rack) => {
               const zoneLots = rack.zone === 'COOL'
                 ? coldLots
                 : rack.zone === 'FROZEN'
                 ? frozenLots
                 : dryLots;
 
-              const zoneRacks = prevRacks.filter(r => r.zone === rack.zone);
+              const zoneRacks = mergedRacks.filter(r => r.zone === rack.zone);
               const rackSubIdx = zoneRacks.findIndex(r => r.id === rack.id);
               const targetCode = resolveRackCode(rack.name, rack.zone);
 
@@ -1297,9 +1357,11 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
   }, [rackOccupancyList, inboundSearchProduct, inboundSelectedZone]);
 
   // Add New Rack Handler
-  const handleAddRack = () => {
+  const handleAddRack = async () => {
     if (!newRackName.trim()) return;
     const newId = `RACK-${newRackZone}-${Date.now().toString().slice(-4)}`;
+    const maxCap = parseInt(newRackCapacity) || 500;
+    const wh = effectiveWhCode && effectiveWhCode !== 'ALL' ? effectiveWhCode : 'WH-006';
     const zoneLabels = {
       COOL: 'Kho Mát (0°C ~ +4°C)',
       FROZEN: 'Hầm Đông Lạnh (-18°C ~ -22°C)',
@@ -1318,7 +1380,7 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
       zoneLabel: zoneLabels[newRackZone],
       temperature: defaultTemps[newRackZone],
       humidity: newRackZone === 'COOL' ? '78%' : newRackZone === 'FROZEN' ? '58%' : '65%',
-      maxCapacity: parseInt(newRackCapacity) || 500,
+      maxCapacity: maxCap,
       currentCapacity: 0,
       items: [],
     };
@@ -1327,14 +1389,74 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
     setSelectedRackId(newId);
     setShowAddModal(false);
     setNewRackName('');
+
+    fetch(`${getApiHost(3005)}/shelves/upsert`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({
+        code: `${wh}:${newId}`,
+        name: newRack.name,
+        warehouseCode: wh,
+        zoneType: newRackZone,
+        maxCapacity: maxCap,
+        isDeleted: false,
+      }),
+    }).catch(err => console.warn('Could not persist new shelf:', err));
   };
 
-  // Save Capacity Handler
-  const handleSaveCapacity = () => {
+  // Save Capacity Handler (lưu bền vững xuống DB)
+  const handleSaveCapacity = async () => {
     const val = parseInt(editCapacityVal);
     if (isNaN(val) || val <= 0) return;
+    const target = racks.find(r => r.id === selectedRackId);
     setRacks(racks.map(r => (r.id === selectedRackId ? { ...r, maxCapacity: val } : r)));
     setShowEditCapacityModal(false);
+
+    if (target) {
+      const wh = effectiveWhCode && effectiveWhCode !== 'ALL' ? effectiveWhCode : 'WH-006';
+      fetch(`${getApiHost(3005)}/shelves/upsert`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({
+          code: `${wh}:${target.id}`,
+          name: target.name,
+          warehouseCode: wh,
+          zoneType: target.zone,
+          maxCapacity: val,
+          isDeleted: false,
+        }),
+      }).catch(err => console.warn('Could not persist capacity:', err));
+    }
+  };
+
+  // Delete Rack Handler (chặn nếu kệ còn hàng, lưu trạng thái xóa vào DB)
+  const handleDeleteRack = async (rack: ShelfRack) => {
+    if (rack.items && rack.items.length > 0) {
+      alert(`Không thể xóa "${rack.name}" vì trên kệ vẫn đang còn ${rack.items.length} lô hàng (${rack.currentCapacity} SP).\n\nVui lòng xuất kho hoặc chuyển hết hàng trước khi xóa kệ.`);
+      return;
+    }
+    if (!window.confirm(`Bạn có chắc chắn muốn xóa kệ "${rack.name}" (${rack.id}) khỏi sơ đồ kho không?`)) {
+      return;
+    }
+    const wh = effectiveWhCode && effectiveWhCode !== 'ALL' ? effectiveWhCode : 'WH-006';
+    const remaining = racks.filter(r => r.id !== rack.id);
+    setRacks(remaining);
+    if (remaining.length > 0) {
+      setSelectedRackId(remaining[0].id);
+    }
+
+    fetch(`${getApiHost(3005)}/shelves/upsert`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({
+        code: `${wh}:${rack.id}`,
+        name: rack.name,
+        warehouseCode: wh,
+        zoneType: rack.zone,
+        maxCapacity: rack.maxCapacity,
+        isDeleted: true,
+      }),
+    }).catch(err => console.warn('Could not persist shelf deletion:', err));
   };
 
   // Capacity Color Helper
@@ -1907,6 +2029,28 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
               >
                 <Send size={13} />
                 <span>Xuất hạn gần</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleDeleteRack(selectedRack)}
+                title={selectedRack.items.length > 0 ? 'Kệ đang có hàng, không thể xóa' : 'Xóa kệ trống này khỏi sơ đồ kho'}
+                style={{
+                  padding: '6px 10px',
+                  backgroundColor: '#fff1f2',
+                  color: '#be123c',
+                  border: '1px solid #fecdd3',
+                  borderRadius: '6px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                }}
+              >
+                <Trash2 size={13} />
+                <span>Xóa kệ</span>
               </button>
             </div>
           </div>

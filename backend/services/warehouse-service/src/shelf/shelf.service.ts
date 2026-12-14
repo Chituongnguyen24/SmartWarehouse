@@ -73,11 +73,61 @@ export class ShelfService implements OnModuleInit {
   }
 
   async create(dto: Partial<Shelf>): Promise<Shelf> {
+    if (dto.code) {
+      const existing = await this.shelfRepository.findOneBy({ code: dto.code });
+      if (existing) {
+        await this.shelfRepository.update(existing.id, { ...dto, isDeleted: false });
+        return this.findOne(existing.id);
+      }
+    }
     return this.shelfRepository.save(this.shelfRepository.create(dto));
+  }
+
+  async findByWarehouse(warehouseCode: string): Promise<Shelf[]> {
+    return this.shelfRepository.find({ where: { warehouseCode } });
+  }
+
+  async upsertRackState(dto: {
+    code: string;
+    name: string;
+    warehouseCode: string;
+    zoneType: string;
+    maxCapacity: number;
+    isDeleted?: boolean;
+  }): Promise<Shelf> {
+    const existing = await this.shelfRepository.findOneBy({ code: dto.code });
+    if (existing) {
+      await this.shelfRepository.update(existing.id, {
+        name: dto.name,
+        warehouseCode: dto.warehouseCode,
+        zoneType: dto.zoneType,
+        maxCapacity: dto.maxCapacity,
+        isDeleted: dto.isDeleted ?? false,
+      });
+      return this.findOne(existing.id);
+    }
+    return this.shelfRepository.save(
+      this.shelfRepository.create({
+        code: dto.code,
+        name: dto.name,
+        warehouseCode: dto.warehouseCode,
+        zoneType: dto.zoneType,
+        maxCapacity: dto.maxCapacity,
+        isDeleted: dto.isDeleted ?? false,
+      }),
+    );
   }
 
   async update(id: string, dto: Partial<Shelf>): Promise<Shelf> {
     await this.shelfRepository.update(id, dto);
     return this.findOne(id);
+  }
+
+  async remove(id: string): Promise<{ deleted: boolean }> {
+    const shelf = await this.shelfRepository.findOne({ where: { id } });
+    if (shelf) {
+      await this.shelfRepository.remove(shelf);
+    }
+    return { deleted: true };
   }
 }

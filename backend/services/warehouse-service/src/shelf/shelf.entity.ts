@@ -16,13 +16,25 @@ export class Shelf {
   @Column({ name: 'max_slots', type: 'int', default: 20 })
   maxSlots: number;
 
+  @Column({ name: 'max_capacity', type: 'int', default: 600 })
+  maxCapacity: number;
+
+  @Column({ name: 'warehouse_code', nullable: true })
+  warehouseCode: string;
+
+  @Column({ name: 'zone_type', nullable: true })
+  zoneType: string;
+
+  @Column({ name: 'is_deleted', default: false })
+  isDeleted: boolean;
+
   @Column({ type: 'int', default: 1 })
   floor: number;
 
   @Column({ name: 'current_slots_used', type: 'int', default: 0 })
   currentSlotsUsed: number;
 
-  @Column({ name: 'zone_id' })
+  @Column({ name: 'zone_id', nullable: true })
   zoneId: string;
 
   @ManyToOne(() => Zone, { onDelete: 'CASCADE' })

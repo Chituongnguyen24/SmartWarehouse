@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Body, Param, Query } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Body, Param, Query } from '@nestjs/common';
 import { ShelfService } from './shelf.service';
 import { ApiTags, ApiOperation, ApiQuery } from '@nestjs/swagger';
 
@@ -17,6 +17,24 @@ export class ShelfController {
   @ApiOperation({ summary: 'Lấy danh sách kệ hàng theo zone' })
   findByZone(@Param('zoneId') zoneId: string) {
     return this.shelfService.findByZone(zoneId);
+  }
+
+  @Get('warehouse/:warehouseCode')
+  @ApiOperation({ summary: 'Lấy danh sách kệ tùy chỉnh theo mã kho' })
+  getByWarehouse(@Param('warehouseCode') warehouseCode: string) {
+    return this.shelfService.findByWarehouse(warehouseCode);
+  }
+
+  @Post('upsert')
+  @ApiOperation({ summary: 'Thêm hoặc cập nhật trạng thái kệ 3D vào DB' })
+  upsertRackState(@Body() body: any) {
+    return this.shelfService.upsertRackState(body);
+  }
+
+  @Delete(':id')
+  @ApiOperation({ summary: 'Xóa kệ khỏi database' })
+  remove(@Param('id') id: string) {
+    return this.shelfService.remove(id);
   }
 
   @Get(':id')
