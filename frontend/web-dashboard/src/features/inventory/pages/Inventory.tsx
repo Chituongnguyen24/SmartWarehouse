@@ -322,10 +322,10 @@ const Inventory = () => {
         let frozenCount = 0;
         const grouped: Record<string, {sku: string, productName: string, qty: number}> = {};
         
-        const isUuid = (val?: string) => !val || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val) || val.length > 30;
+        const isUuid = (val?: string) => !val || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val.trim());
 
         const getFriendlyName = (productId: string, lotCode: string, p?: any, zone?: string, location?: string) => {
-          if (p?.name && !isUuid(p.name) && !p.name.includes('Emart') && !p.name.startsWith('Thực phẩm tươi sống') && !p.name.startsWith('Thực phẩm đông lạnh')) return p.name;
+          if (p?.name && !isUuid(p.name)) return p.name;
           const str = `${productId || ''} ${lotCode || ''} ${location || ''} ${p?.sku || ''}`.toUpperCase();
           
           // 1. Specific SKU / Lot patterns
