@@ -121,6 +121,7 @@ jobs:
 
             if echo "$CHANGED" | grep -q '^nginx\.ec2\.conf$'; then
               sudo cp nginx.ec2.conf /etc/nginx/sites-available/sfwms.conf
+              sudo certbot --nginx -d smartwarehouse-kltn.duckdns.org --non-interactive --agree-tos --redirect 2>/dev/null || true
               sudo nginx -t && sudo systemctl reload nginx
             fi
 
