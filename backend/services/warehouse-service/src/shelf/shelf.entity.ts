@@ -28,6 +28,12 @@ export class Shelf {
   @Column({ name: 'is_deleted', default: false })
   isDeleted: boolean;
 
+  @Column({ name: 'pos_x', type: 'float', nullable: true })
+  posX: number | null;
+
+  @Column({ name: 'pos_z', type: 'float', nullable: true })
+  posZ: number | null;
+
   @Column({ type: 'int', default: 1 })
   floor: number;
 

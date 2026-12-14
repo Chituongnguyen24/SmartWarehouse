@@ -94,16 +94,21 @@ export class ShelfService implements OnModuleInit {
     zoneType: string;
     maxCapacity: number;
     isDeleted?: boolean;
+    posX?: number | null;
+    posZ?: number | null;
   }): Promise<Shelf> {
     const existing = await this.shelfRepository.findOneBy({ code: dto.code });
     if (existing) {
-      await this.shelfRepository.update(existing.id, {
+      const updatePayload: Partial<Shelf> = {
         name: dto.name,
         warehouseCode: dto.warehouseCode,
         zoneType: dto.zoneType,
         maxCapacity: dto.maxCapacity,
         isDeleted: dto.isDeleted ?? false,
-      });
+      };
+      if (dto.posX !== undefined) updatePayload.posX = dto.posX;
+      if (dto.posZ !== undefined) updatePayload.posZ = dto.posZ;
+      await this.shelfRepository.update(existing.id, updatePayload);
       return this.findOne(existing.id);
     }
     return this.shelfRepository.save(
@@ -114,8 +119,15 @@ export class ShelfService implements OnModuleInit {
         zoneType: dto.zoneType,
         maxCapacity: dto.maxCapacity,
         isDeleted: dto.isDeleted ?? false,
+        posX: dto.posX ?? null,
+        posZ: dto.posZ ?? null,
       }),
     );
+  }
+
+  async resetPositions(warehouseCode: string): Promise<{ reset: boolean }> {
+    await this.shelfRepository.update({ warehouseCode }, { posX: null, posZ: null });
+    return { reset: true };
   }
 
   async update(id: string, dto: Partial<Shelf>): Promise<Shelf> {

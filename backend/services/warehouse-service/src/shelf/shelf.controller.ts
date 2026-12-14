@@ -31,6 +31,12 @@ export class ShelfController {
     return this.shelfService.upsertRackState(body);
   }
 
+  @Post('reset-positions')
+  @ApiOperation({ summary: 'Đặt lại vị trí mặc định cho toàn bộ kệ 3D của một kho' })
+  resetPositions(@Body() body: { warehouseCode?: string }) {
+    return this.shelfService.resetPositions(body?.warehouseCode || 'WH-006');
+  }
+
   @Delete(':id')
   @ApiOperation({ summary: 'Xóa kệ khỏi database' })
   remove(@Param('id') id: string) {

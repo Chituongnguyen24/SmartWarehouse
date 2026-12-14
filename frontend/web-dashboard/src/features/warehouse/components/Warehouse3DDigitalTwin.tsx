@@ -630,15 +630,39 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
     description: string;
   } | null>(null);
 
-  // Handle Drag and Drop Rack position updates in 3D scene
+  // Handle Drag and Drop Rack position updates in 3D scene (lưu bền vững xuống DB)
   const handleUpdateRackPosition = (rackId: string, newPos: [number, number, number]) => {
+    const target = racks.find(r => r.id === rackId);
     setRacks(prev =>
       prev.map(r => (r.id === rackId ? { ...r, customPos: newPos } : r))
     );
+    if (target) {
+      const wh = effectiveWhCode && effectiveWhCode !== 'ALL' ? effectiveWhCode : 'WH-006';
+      fetch(`${getApiHost(3005)}/shelves/upsert`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({
+          code: `${wh}:${target.id}`,
+          name: target.name,
+          warehouseCode: wh,
+          zoneType: target.zone,
+          maxCapacity: target.maxCapacity,
+          isDeleted: false,
+          posX: Number(newPos[0].toFixed(2)),
+          posZ: Number(newPos[2].toFixed(2)),
+        }),
+      }).catch(err => console.warn('Could not persist rack position:', err));
+    }
   };
 
   const handleResetRackPositions = () => {
     setRacks(prev => prev.map(r => ({ ...r, customPos: undefined })));
+    const wh = effectiveWhCode && effectiveWhCode !== 'ALL' ? effectiveWhCode : 'WH-006';
+    fetch(`${getApiHost(3005)}/shelves/reset-positions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ warehouseCode: wh }),
+    }).catch(err => console.warn('Could not reset rack positions:', err));
   };
 
   // Convert racks to 3D coordinates in a spacious 2-aisle multi-row warehouse layout
@@ -827,10 +851,12 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
               .map(r => {
                 const dbRec = dbMap.get(r.id);
                 if (!dbRec) return r;
+                const hasCustomPos = dbRec.posX !== null && dbRec.posX !== undefined && dbRec.posZ !== null && dbRec.posZ !== undefined;
                 return {
                   ...r,
                   name: dbRec.name || r.name,
                   maxCapacity: Number(dbRec.maxCapacity) || r.maxCapacity,
+                  customPos: hasCustomPos ? ([Number(dbRec.posX), 0, Number(dbRec.posZ)] as [number, number, number]) : r.customPos,
                 };
               });
 
@@ -838,6 +864,7 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
             for (const [rackId, dbRec] of dbMap.entries()) {
               if (!existingIds.has(rackId) && !dbRec.isDeleted) {
                 const z = ((dbRec.zoneType || 'COOL').toUpperCase() as 'COOL' | 'FROZEN' | 'DRY');
+                const hasCustomPos = dbRec.posX !== null && dbRec.posX !== undefined && dbRec.posZ !== null && dbRec.posZ !== undefined;
                 mergedRacks.push({
                   id: rackId,
                   name: dbRec.name || rackId,
@@ -847,6 +874,7 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
                   humidity: z === 'COOL' ? '78%' : z === 'FROZEN' ? '58%' : '65%',
                   maxCapacity: Number(dbRec.maxCapacity) || 500,
                   currentCapacity: 0,
+                  customPos: hasCustomPos ? ([Number(dbRec.posX), 0, Number(dbRec.posZ)] as [number, number, number]) : undefined,
                   items: [],
                 });
               }
