@@ -1758,6 +1758,27 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
 
           <button
             type="button"
+            onClick={() => setShowAddModal(true)}
+            style={{
+              padding: '7px 12px',
+              borderRadius: '6px',
+              border: '1px solid #0284c7',
+              backgroundColor: '#f0f9ff',
+              color: '#0369a1',
+              fontSize: '12.5px',
+              fontWeight: 600,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '5px',
+            }}
+          >
+            <Plus size={14} />
+            <span>Thêm kệ</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleResetRackPositions}
             style={{
               padding: '7px 12px',
