@@ -78,6 +78,15 @@ export const WarehouseConfigModal: React.FC = () => {
     }
   }, [targetWarehouseForConfig, isConfigModalOpen]);
 
+  // Keyboard shortcut: Escape to close (đặt trước early return để không vi phạm React Rules of Hooks)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeConfigModal();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
   if (!isConfigModalOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -108,15 +117,6 @@ export const WarehouseConfigModal: React.FC = () => {
       setIsSubmitting(false);
     }
   };
-
-  // Keyboard shortcut: Escape to close
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeConfigModal();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
 
   return (
     <div 
