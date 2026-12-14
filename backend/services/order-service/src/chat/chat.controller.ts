@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Res } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Res, Headers } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { Response } from 'express';
 import { ChatService } from './chat.service';
@@ -16,11 +16,13 @@ export class ChatController {
   @ApiOperation({ summary: 'Hỏi đáp AI Co-Pilot điều phối kho (pgvector RAG + Live Tools)' })
   async askOpsCopilot(
     @Body() body: { query: string; warehouseCode?: string; history?: Array<{ sender: string; text: string }> },
+    @Headers('authorization') authHeader?: string,
   ) {
     return this.geminiChatService.generateOpsReply(
       body.query || '',
       body.warehouseCode || 'WH-006',
       body.history || [],
+      authHeader,
     );
   }
 

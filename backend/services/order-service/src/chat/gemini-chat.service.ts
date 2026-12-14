@@ -40,7 +40,7 @@ export interface OpsReplyResult {
 export class GeminiChatService {
   private readonly logger = new Logger(GeminiChatService.name);
   private readonly apiKey: string;
-  private readonly models = ['gemini-flash-latest', 'gemini-3-flash-preview'];
+  private readonly models = ['gemini-flash-lite-latest', 'gemini-3.1-flash-lite-preview'];
   private productCache: ProductCatalogItem[] = [];
   private lastCacheTime = 0;
 
@@ -153,7 +153,7 @@ export class GeminiChatService {
         contents: workingContents,
         generationConfig: {
           temperature,
-          maxOutputTokens: 900,
+          maxOutputTokens: 1800,
         },
       };
       if (functionDeclarations.length > 0) {
@@ -164,30 +164,32 @@ export class GeminiChatService {
       const candidate = data?.candidates?.[0];
       const parts = candidate?.content?.parts || [];
 
-      const fnCallPart = parts.find((p: any) => p.functionCall);
-      if (fnCallPart) {
-        const fnName = fnCallPart.functionCall.name;
-        const fnArgs = fnCallPart.functionCall.args || {};
-        usedTools.push(fnName);
-
-        let toolResult: any;
-        try {
-          toolResult = await toolExecutor(fnName, fnArgs);
-        } catch (err: any) {
-          toolResult = { error: err.message };
-        }
-
-        workingContents.push({ role: 'model', parts });
-        workingContents.push({
-          role: 'user',
-          parts: [
-            {
+      const fnCallParts = parts.filter((p: any) => p.functionCall);
+      if (fnCallParts.length > 0) {
+        const fnResponses = await Promise.all(
+          fnCallParts.map(async (p: any) => {
+            const fnName = p.functionCall.name;
+            const fnArgs = p.functionCall.args || {};
+            usedTools.push(fnName);
+            let toolResult: any;
+            try {
+              toolResult = await toolExecutor(fnName, fnArgs);
+            } catch (err: any) {
+              toolResult = { error: err.message };
+            }
+            return {
               functionResponse: {
                 name: fnName,
                 response: { result: toolResult },
               },
-            },
-          ],
+            };
+          }),
+        );
+
+        workingContents.push({ role: 'model', parts });
+        workingContents.push({
+          role: 'user',
+          parts: fnResponses,
         });
         continue;
       }
@@ -415,8 +417,11 @@ ${ordersSummary}`;
     query: string,
     warehouseCode = 'WH-006',
     recentHistory: Array<{ sender: string; text: string }> = [],
+    authHeader?: string,
   ): Promise<OpsReplyResult> {
-    await this.getFreshProducts(); // Đảm bảo sản phẩm đã được index vào pgvector
+    if (this.productCache.length === 0) {
+      this.getFreshProducts().catch(() => {});
+    }
 
     let vectorContext = '';
     try {
@@ -475,8 +480,33 @@ ${vectorContext}`;
       },
       {
         name: 'get_available_drivers',
-        description: 'Lấy danh sách tài xế giao hàng và chuyến vận chuyển hiện có.',
-        parameters: { type: 'object', properties: {} },
+        description: 'Lấy danh sách đội tài xế giao hàng thật, biển số xe, loại xe và kiểm tra tài xế nào đang rảnh vs đang đi giao đơn.',
+        parameters: {
+          type: 'object',
+          properties: {
+            warehouseCode: { type: 'string', description: 'Mã kho, mặc định WH-006' },
+          },
+        },
+      },
+      {
+        name: 'get_staff_list',
+        description: 'Lấy danh sách nhân viên kho, quản lý kho, nhân viên bán hàng đang làm việc.',
+        parameters: {
+          type: 'object',
+          properties: {
+            warehouseCode: { type: 'string', description: 'Mã kho, mặc định WH-006' },
+          },
+        },
+      },
+      {
+        name: 'get_inbound_outbound_orders',
+        description: 'Lấy danh sách phiếu nhập kho hoặc phiếu xuất kho gần nhất và trạng thái xử lý.',
+        parameters: {
+          type: 'object',
+          properties: {
+            type: { type: 'string', description: 'INBOUND hoặc OUTBOUND hoặc ALL' },
+          },
+        },
       },
       {
         name: 'get_orders_and_cod_summary',
@@ -562,21 +592,100 @@ ${vectorContext}`;
           }
 
           if (name === 'get_available_drivers') {
-            const [resUsers, resTrips] = await Promise.all([
-              fetch('http://127.0.0.1:3012/users?role=DRIVER', { signal: AbortSignal.timeout(3500) }).catch(() => null),
-              fetch('http://127.0.0.1:3013/transport/trips?limit=20', { signal: AbortSignal.timeout(3500) }).catch(() => null),
+            const headers: Record<string, string> = authHeader ? { Authorization: authHeader } : {};
+            const [resDrivers, activeDeliveries] = await Promise.all([
+              fetch(`http://127.0.0.1:3012/users/drivers?warehouseCode=${encodeURIComponent(wh)}`, {
+                headers,
+                signal: AbortSignal.timeout(3500),
+              }).catch(() => null),
+              this.dataSource
+                .query(
+                  `SELECT driver_id, driver_name, COUNT(*)::int AS active_orders
+                   FROM orders
+                   WHERE status IN ('DELIVERING', 'SHIPPED', 'OUT_FOR_DELIVERY')
+                     AND (driver_id IS NOT NULL OR driver_name IS NOT NULL)
+                   GROUP BY driver_id, driver_name`,
+                )
+                .catch(() => []),
             ]);
-            const usersData = resUsers && resUsers.ok ? await resUsers.json() : [];
-            const tripsData = resTrips && resTrips.ok ? await resTrips.json() : [];
-            const drivers = (Array.isArray(usersData) ? usersData : usersData.items || []).map((u: any) => ({
-              id: u.id,
-              name: u.fullName || u.name,
-              phone: u.phone,
-              vehicle: u.vehiclePlate || 'Xe giao hàng C.T Mart',
-              isActive: u.isActive,
-            }));
-            const trips = Array.isArray(tripsData) ? tripsData : tripsData.items || [];
-            return { totalDrivers: drivers.length, drivers: drivers.slice(0, 10), activeTripsCount: trips.length };
+
+            if (resDrivers && !resDrivers.ok) {
+              return { error: `user-service trả về HTTP ${resDrivers.status}` };
+            }
+            const driversData = resDrivers && resDrivers.ok ? await resDrivers.json() : [];
+            const rawDrivers = Array.isArray(driversData) ? driversData : driversData.items || driversData.data || [];
+            const busyById = new Map<string, number>();
+            const busyByName = new Map<string, number>();
+            for (const row of activeDeliveries) {
+              if (row.driver_id) busyById.set(String(row.driver_id), Number(row.active_orders));
+              if (row.driver_name) busyByName.set(String(row.driver_name).toLowerCase(), Number(row.active_orders));
+            }
+
+            const drivers = rawDrivers.map((d: any) => {
+              const nameStr = d.fullName || d.name || 'Tài xế';
+              const activeOrders = busyById.get(String(d.id)) || busyByName.get(nameStr.toLowerCase()) || 0;
+              const isBusy = activeOrders > 0 || String(d.status || '').toUpperCase() === 'BUSY';
+              return {
+                name: nameStr,
+                phone: d.phone,
+                warehouseCode: d.warehouseCode || wh,
+                vehiclePlate: d.vehiclePlate || 'Chưa cập nhật',
+                vehicleType: d.vehicleType || 'Xe tải lạnh/thường',
+                availability: isBusy ? `Đang giao (${activeOrders} đơn)` : 'Đang rảnh (Sẵn sàng nhận đơn)',
+              };
+            });
+
+            const availableCount = drivers.filter((d: any) => d.availability.startsWith('Đang rảnh')).length;
+            return { totalDrivers: drivers.length, availableCount, drivers };
+          }
+
+          if (name === 'get_staff_list') {
+            const headers: Record<string, string> = authHeader ? { Authorization: authHeader } : {};
+            const res = await fetch(`http://127.0.0.1:3012/users/staff?warehouseCode=${encodeURIComponent(wh)}`, {
+              headers,
+              signal: AbortSignal.timeout(3500),
+            }).catch(() => null);
+            if (!res || !res.ok) return { error: `Không lấy được danh sách nhân viên (HTTP ${res?.status || 0})` };
+            const data = await res.json();
+            const list = Array.isArray(data) ? data : data.items || data.data || [];
+            return {
+              totalStaff: list.length,
+              staff: list.slice(0, 15).map((s: any) => ({
+                name: s.fullName || s.name,
+                role: s.role,
+                phone: s.phone,
+                warehouseCode: s.warehouseCode,
+                status: s.status || 'ACTIVE',
+              })),
+            };
+          }
+
+          if (name === 'get_inbound_outbound_orders') {
+            const type = String(args.type || 'ALL').toUpperCase();
+            const [inRes, outRes] = await Promise.all([
+              type !== 'OUTBOUND'
+                ? fetch('http://127.0.0.1:3006/inbound-orders?limit=10', { signal: AbortSignal.timeout(3500) }).catch(() => null)
+                : null,
+              type !== 'INBOUND'
+                ? fetch('http://127.0.0.1:3007/outbound-orders?limit=10', { signal: AbortSignal.timeout(3500) }).catch(() => null)
+                : null,
+            ]);
+            const inData = inRes && inRes.ok ? await inRes.json() : [];
+            const outData = outRes && outRes.ok ? await outRes.json() : [];
+            return {
+              inboundOrders: (Array.isArray(inData) ? inData : inData.data || []).slice(0, 8).map((o: any) => ({
+                code: o.code || o.orderCode,
+                status: o.status,
+                warehouseCode: o.warehouseCode,
+                createdAt: o.createdAt,
+              })),
+              outboundOrders: (Array.isArray(outData) ? outData : outData.data || []).slice(0, 8).map((o: any) => ({
+                orderCode: o.orderCode,
+                status: o.status,
+                warehouseCode: o.warehouseCode,
+                destination: o.destination,
+              })),
+            };
           }
 
           if (name === 'get_orders_and_cod_summary') {
@@ -597,8 +706,13 @@ ${vectorContext}`;
           }
 
           if (name === 'get_iot_telemetry') {
-            const res = await fetch('http://127.0.0.1:3002/iot/latest', { signal: AbortSignal.timeout(3500) }).catch(() => null);
-            if (res && res.ok) return await res.json();
+            const [climateRes, shelfRes] = await Promise.all([
+              fetch('http://127.0.0.1:3002/climate/status', { signal: AbortSignal.timeout(3500) }).catch(() => null),
+              fetch('http://127.0.0.1:3002/shelf/status', { signal: AbortSignal.timeout(3500) }).catch(() => null),
+            ]);
+            const climate = climateRes && climateRes.ok ? await climateRes.json() : null;
+            const shelves = shelfRes && shelfRes.ok ? await shelfRes.json() : null;
+            if (climate || shelves) return { climate, shelves };
             return { note: 'Không lấy được dữ liệu cảm biến trực tiếp từ iot-service.' };
           }
 

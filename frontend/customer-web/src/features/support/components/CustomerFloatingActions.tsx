@@ -750,10 +750,7 @@ export default function CustomerFloatingActions() {
                   <span>Đang chờ Saler nhận phiên...</span>
                 </>
               ) : (
-                <>
-                  <Sparkles size={13} className="text-teal-600" />
-                  <span>Trí tuệ nhân tạo Gemini & RAG Kho Hàng</span>
-                </>
+                <span className="text-slate-500">Hỗ trợ trực tuyến</span>
               )}
             </div>
 

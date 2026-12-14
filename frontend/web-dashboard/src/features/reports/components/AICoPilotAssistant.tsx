@@ -16,6 +16,7 @@ import {
   MapPin,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '@/features/auth';
 import { useWarehouse } from '@/shared';
 import { getApiHost } from '@/shared/utils/apiConfig';
 
@@ -52,6 +53,7 @@ export const AICoPilotAssistant: React.FC = () => {
   const [inputMessage, setInputMessage] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const navigate = useNavigate();
+  const { token } = useAuth();
   const { selectedWarehouse } = useWarehouse();
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -94,7 +96,10 @@ export const AICoPilotAssistant: React.FC = () => {
       const whCode = selectedWarehouse?.code && selectedWarehouse.code !== 'ALL' ? selectedWarehouse.code : 'WH-006';
       const res = await fetch(`${getApiHost(3004)}/chat/ops/ask`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           query,
           warehouseCode: whCode,
