@@ -584,7 +584,11 @@ export class OrderService {
     }
 
     const previousStatus = order.status;
-    const cancelReason = body?.reason || 'Khách hàng yêu cầu hủy đơn';
+    const rawCancelReason = body?.reason || 'Khách hàng yêu cầu hủy đơn';
+    const needsReversePutaway = ['PICKING', 'PACKING', 'PACKED', 'READY_FOR_DELIVERY'].includes(previousStatus) && body?.cancelledBy !== 'STAFF';
+    const cancelReason = needsReversePutaway && !rawCancelReason.includes('[CẦN TRẢ HÀNG LÊN KỆ]')
+      ? `[CẦN TRẢ HÀNG LÊN KỆ] (Hủy lúc ${previousStatus}) ${rawCancelReason}`
+      : rawCancelReason;
     const cancelledBy = body?.cancelledBy || 'CUSTOMER';
 
     order.status = OrderStatus.CANCELLED;

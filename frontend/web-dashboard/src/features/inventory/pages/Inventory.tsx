@@ -1510,6 +1510,7 @@ const Inventory = () => {
               { key: 'SAFE', label: `Đạt chuẩn (${whStats?.safeCount || 0})` },
               { key: 'WARNING', label: `Cận hạn (${whStats?.warningCount || 0})` },
               { key: 'DANGER', label: `Cần xử lý (${whStats?.dangerCount || 0})` },
+              { key: 'AUDITED', label: `Nhật ký kiểm kê (${whStats?.auditedCount || 0})` },
             ].map((f) => {
               const active = selectedRiskFilter === f.key;
               return (
@@ -1535,6 +1536,46 @@ const Inventory = () => {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            {selectedRiskFilter === 'AUDITED' && filteredWhLots.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const header = ['MaLo', 'SanPham', 'SKU', 'ViTri', 'TonKho', 'ChenhLech', 'NguoiKiemKe', 'LyDo', 'ThoiGian'];
+                  const rows = filteredWhLots.map(l => [
+                    l.lotCode,
+                    `"${(l.displayName || '').replace(/"/g, '""')}"`,
+                    l.displaySku || '',
+                    l.location || '',
+                    l.remainingQty ?? 0,
+                    l.lastAuditDiff ?? 0,
+                    `"${(l.lastAuditedBy || '').replace(/"/g, '""')}"`,
+                    `"${(l.lastAuditReason || '').replace(/"/g, '""')}"`,
+                    l.lastAuditedAt ? new Date(l.lastAuditedAt).toLocaleString('vi-VN') : '',
+                  ].join(','));
+                  const csv = '\uFEFF' + [header.join(','), ...rows].join('\n');
+                  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `nhat-ky-kiem-ke-${new Date().toISOString().slice(0, 10)}.csv`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                style={{
+                  padding: '7px 12px',
+                  borderRadius: '6px',
+                  border: '1px solid #0f766e',
+                  backgroundColor: '#f0fdfa',
+                  color: '#0f766e',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                Xuất CSV Kiểm kê
+              </button>
+            )}
             <input
               type="text"
               placeholder="Tìm tên sản phẩm, mã lô, vị trí kệ..."
@@ -1656,6 +1697,13 @@ const Inventory = () => {
                         >
                           {isDanger ? 'Cần xử lý' : isWarning ? 'Cận hạn' : 'Đạt chuẩn'}
                         </span>
+                        {lot.lastAuditedAt && (
+                          <div style={{ fontSize: '11px', color: '#475569', marginTop: '4px' }}>
+                            Kiểm kê: {lot.lastAuditDiff > 0 ? `+${lot.lastAuditDiff}` : lot.lastAuditDiff || 0} SP
+                            {lot.lastAuditReason ? ` (${lot.lastAuditReason})` : ''}
+                            {lot.lastAuditedBy ? ` · ${lot.lastAuditedBy}` : ''}
+                          </div>
+                        )}
                       </td>
 
                       {/* Actions */}

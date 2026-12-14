@@ -378,6 +378,26 @@ export class ShelfService implements OnModuleInit, OnModuleDestroy {
       return { success: false, message: `Mã kệ không hợp lệ (${dto.shelfCode}). Chỉ hỗ trợ 3 kệ demo IoT: A1, A2, A3.` };
     }
 
+    const currentShelf = this.shelves[code];
+    const isLockedByOtherOrder =
+      currentShelf.status === 'LOCATING' &&
+      currentShelf.ledOn &&
+      dto.orderId &&
+      currentShelf.orderId &&
+      dto.orderId !== currentShelf.orderId &&
+      currentShelf.activatedAt &&
+      Date.now() - new Date(currentShelf.activatedAt).getTime() < 45000 &&
+      !(dto as any).force;
+
+    if (isLockedByOtherOrder) {
+      return {
+        success: false,
+        locked: true,
+        conflictOrderId: currentShelf.orderId,
+        message: `Kệ ${code} đang bận phục vụ đơn ${currentShelf.orderId} (${currentShelf.productName || 'đang lấy hàng'}). Vui lòng chờ hoàn tất bấm STOP.`,
+      };
+    }
+
     // Clear pending retry timers & turn off locating state on the other 2 shelves to match ESP32 single-shelf mode
     for (const otherCode of ['A1', 'A2', 'A3'] as ShelfCode[]) {
       if (otherCode !== code) {
