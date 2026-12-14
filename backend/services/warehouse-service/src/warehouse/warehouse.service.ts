@@ -168,12 +168,43 @@ export class WarehouseService implements OnModuleInit {
     return wh;
   }
 
+  private sanitizeDto(dto: Record<string, any>): Partial<Warehouse> {
+    const allowed: (keyof Warehouse)[] = [
+      'code',
+      'name',
+      'address',
+      'latitude',
+      'longitude',
+      'isActive',
+      'phone',
+      'managerName',
+      'managerEmail',
+      'coolZoneMinTemp',
+      'coolZoneMaxTemp',
+      'frozenZoneMinTemp',
+      'frozenZoneMaxTemp',
+      'dryZoneMinTemp',
+      'dryZoneMaxTemp',
+      'maxRackCapacity',
+      'totalRacks',
+      'serviceRadiusKm',
+    ];
+    const clean: Record<string, any> = {};
+    for (const key of allowed) {
+      if (dto[key] !== undefined) clean[key] = dto[key];
+    }
+    return clean;
+  }
+
   async create(dto: Partial<Warehouse>): Promise<Warehouse> {
-    return this.warehouseRepository.save(this.warehouseRepository.create(dto));
+    return this.warehouseRepository.save(this.warehouseRepository.create(this.sanitizeDto(dto)));
   }
 
   async update(id: string, dto: Partial<Warehouse>): Promise<Warehouse> {
-    await this.warehouseRepository.update(id, dto);
+    const clean = this.sanitizeDto(dto);
+    if (Object.keys(clean).length > 0) {
+      await this.warehouseRepository.update(id, clean);
+    }
     return this.findOne(id);
   }
 

@@ -24,6 +24,42 @@ export class Warehouse {
   @Column({ name: 'is_active', default: true })
   isActive: boolean;
 
+  @Column({ nullable: true })
+  phone: string;
+
+  @Column({ name: 'manager_name', nullable: true })
+  managerName: string;
+
+  @Column({ name: 'manager_email', nullable: true })
+  managerEmail: string;
+
+  @Column({ name: 'cool_zone_min_temp', type: 'float', default: 0 })
+  coolZoneMinTemp: number;
+
+  @Column({ name: 'cool_zone_max_temp', type: 'float', default: 4 })
+  coolZoneMaxTemp: number;
+
+  @Column({ name: 'frozen_zone_min_temp', type: 'float', default: -22 })
+  frozenZoneMinTemp: number;
+
+  @Column({ name: 'frozen_zone_max_temp', type: 'float', default: -18 })
+  frozenZoneMaxTemp: number;
+
+  @Column({ name: 'dry_zone_min_temp', type: 'float', default: 18 })
+  dryZoneMinTemp: number;
+
+  @Column({ name: 'dry_zone_max_temp', type: 'float', default: 28 })
+  dryZoneMaxTemp: number;
+
+  @Column({ name: 'max_rack_capacity', type: 'int', default: 350 })
+  maxRackCapacity: number;
+
+  @Column({ name: 'total_racks', type: 'int', default: 6 })
+  totalRacks: number;
+
+  @Column({ name: 'service_radius_km', type: 'float', default: 12 })
+  serviceRadiusKm: number;
+
   @OneToMany(() => Zone, (zone) => zone.warehouse)
   zones: Zone[];
 
