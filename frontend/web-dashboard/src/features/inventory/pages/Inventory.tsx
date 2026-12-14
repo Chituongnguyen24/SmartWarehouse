@@ -500,53 +500,27 @@ const Inventory = () => {
         let dangerCount = 0;
         let auditedCount = 0;
 
-        filtered.forEach((lot: any) => {
-          const { level } = getAIRiskAnalysis(lot);
-          if (level === 'DANGER') dangerCount++;
-          else if (level === 'WARNING') warningCount++;
-          else safeCount++;
-
-          if (lot.lastAuditedAt) auditedCount++;
-
-          if (lot.zone === 'DRY') dryCount++;
-          if (lot.zone === 'COLD') coldCount++;
-          if (lot.zone === 'FROZEN') frozenCount++;
-
-          const skuMatch = lot.lotCode ? lot.lotCode.match(/LOT-([A-Za-z0-9-]+?)-WH/)?.[1] : null;
-          const p = productMap[lot.productId] || productMap[lot.sku] || (skuMatch ? productMap[skuMatch] : null);
-          const sku = getFriendlySku(lot.productId, lot.lotCode, p);
-          const name = getFriendlyName(lot.productId, lot.lotCode, p, lot.zone, lot.location);
-          
-          if (!grouped[sku]) {
-            grouped[sku] = { sku: sku, productName: name, qty: 0 };
-          }
-          grouped[sku].qty += lot.remainingQty;
-        });
-        
-        const sortedStock = Object.values(grouped).sort((a, b) => b.qty - a.qty);
-        const depletedCount = filtered.filter((l: any) => (l.remainingQty || 0) <= 0).length;
-        const activeLotsCount = filtered.length - depletedCount;
-        const stats = { 
-          alerts: dangerCount + warningCount, 
-          safeCount, 
-          warningCount, 
-          dangerCount, 
-          auditedCount,
-          pendingAuditCount: filtered.length - auditedCount,
-          depletedCount,
-          activeLotsCount,
-          dryCount, 
-          coldCount, 
-          frozenCount, 
-          totalLots: filtered.length 
-        };
-
         const lotMapped = filtered.map((lot: any) => {
           const skuMatch = lot.lotCode ? lot.lotCode.match(/LOT-([A-Za-z0-9-]+?)-WH/)?.[1] : null;
           const p = productMap[lot.productId] || productMap[lot.sku] || (skuMatch ? productMap[skuMatch] : null);
           const displaySku = getFriendlySku(lot.productId, lot.lotCode, p);
           const displayName = getFriendlyName(lot.productId, lot.lotCode, p, lot.zone, lot.location);
           const ai = getAIRiskAnalysis({ ...lot, displayName, displaySku });
+
+          if (ai.level === 'DANGER') dangerCount++;
+          else if (ai.level === 'WARNING') warningCount++;
+          else safeCount++;
+
+          if (lot.lastAuditedAt) auditedCount++;
+          if (lot.zone === 'DRY') dryCount++;
+          if (lot.zone === 'COLD') coldCount++;
+          if (lot.zone === 'FROZEN') frozenCount++;
+
+          if (!grouped[displaySku]) {
+            grouped[displaySku] = { sku: displaySku, productName: displayName, qty: 0 };
+          }
+          grouped[displaySku].qty += lot.remainingQty;
+
           return {
             ...lot,
             displaySku,
@@ -559,6 +533,24 @@ const Inventory = () => {
             shelfLifePct: ai.shelfLifePct
           };
         });
+
+        const sortedStock = Object.values(grouped).sort((a, b) => b.qty - a.qty);
+        const depletedCount = filtered.filter((l: any) => (l.remainingQty || 0) <= 0).length;
+        const activeLotsCount = filtered.length - depletedCount;
+        const stats = {
+          alerts: dangerCount + warningCount,
+          safeCount,
+          warningCount,
+          dangerCount,
+          auditedCount,
+          pendingAuditCount: filtered.length - auditedCount,
+          depletedCount,
+          activeLotsCount,
+          dryCount,
+          coldCount,
+          frozenCount,
+          totalLots: filtered.length
+        };
 
         setWhStock(sortedStock);
         setWhLots(lotMapped);

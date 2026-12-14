@@ -1,5 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
 import { VectorStoreService } from './vector-store.service';
 
 export interface ProductCatalogItem {
@@ -22,22 +24,30 @@ export interface AiReplyResult {
   quickOptions?: string[];
 }
 
+export interface OpsActionRoute {
+  label: string;
+  path: string;
+  color: string;
+}
+
+export interface OpsReplyResult {
+  text: string;
+  suggestedRoutes: OpsActionRoute[];
+  usedTools: string[];
+}
+
 @Injectable()
 export class GeminiChatService {
   private readonly logger = new Logger(GeminiChatService.name);
   private readonly apiKey: string;
-  private readonly models = [
-    'gemini-2.0-flash',
-    'gemini-1.5-flash',
-    'gemini-1.5-flash-8b',
-    'gemini-1.5-pro',
-  ];
+  private readonly models = ['gemini-flash-latest', 'gemini-3-flash-preview'];
   private productCache: ProductCatalogItem[] = [];
   private lastCacheTime = 0;
 
   constructor(
     private readonly config: ConfigService,
     private readonly vectorStore: VectorStoreService,
+    @InjectDataSource() private readonly dataSource: DataSource,
   ) {
     this.apiKey =
       this.config.get<string>('GEMINI_API_KEY') ||
@@ -46,16 +56,29 @@ export class GeminiChatService {
   }
 
   /**
-   * Lấy danh mục sản phẩm tươi mới từ product-service và đồng bộ vào Vector DB
+   * Làm sạch triệt để mọi ký tự Markdown (** / * / __ / ` / ###) để không bao giờ xuất hiện trên UI
    */
+  sanitizePlainText(text: string): string {
+    if (!text) return '';
+    return text
+      .replace(/\*\*(.*?)\*\*/gs, '$1')
+      .replace(/__(.*?)__/gs, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/^\s*#{1,6}\s+/gm, '')
+      .replace(/(^|\s)\*([^\s*][^*]*?)\*(?=\s|[.,;:!?]|$)/g, '$1$2')
+      .replace(/\*\*/g, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
   private async getFreshProducts(): Promise<ProductCatalogItem[]> {
     const now = Date.now();
     if (this.productCache.length > 0 && now - this.lastCacheTime < 300000) {
       return this.productCache;
     }
     try {
-      const res = await fetch('http://127.0.0.1:3010/products?limit=100', {
-        signal: AbortSignal.timeout(3000),
+      const res = await fetch('http://127.0.0.1:3010/products?limit=500', {
+        signal: AbortSignal.timeout(4000),
       });
       if (res.ok) {
         const data = await res.json();
@@ -73,22 +96,21 @@ export class GeminiChatService {
         }));
         this.lastCacheTime = now;
 
-        // Đồng bộ sản phẩm vào Vector DB để phục vụ Semantic Search
+        // Đồng bộ toàn bộ 279+ sản phẩm vào PostgreSQL pgvector
         this.vectorStore.syncProductsToVectorDb(this.productCache).catch(err => {
-          this.logger.warn(`Lỗi khi sync sản phẩm vào Vector DB: ${err.message}`);
+          this.logger.warn(`Lỗi sync sản phẩm vào pgvector: ${err.message}`);
         });
       }
-    } catch (err: any) {
-      this.logger.warn(`Could not refresh products for AI context: ${err.message}`);
+    } catch (e: any) {
+      this.logger.warn(`Không gọi được product-service: ${e.message}`);
     }
     return this.productCache;
   }
 
-  /**
-   * Gọi Gemini API với cơ chế tự động thử lại các model dự phòng
-   */
-  private async callGemini(contents: any[]): Promise<string> {
-    let lastError: any = null;
+  private async callGeminiRaw(payload: Record<string, any>): Promise<any> {
+    if (!this.apiKey) {
+      throw new Error('GEMINI_API_KEY is not configured');
+    }
 
     for (const model of this.models) {
       try {
@@ -96,102 +118,104 @@ export class GeminiChatService {
         const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents,
-            generationConfig: {
-              temperature: 0.7,
-              maxOutputTokens: 600,
-            },
-          }),
-          signal: AbortSignal.timeout(10000),
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(18000),
         });
 
-        const data = await res.json();
-        if (res.ok && data.candidates?.[0]?.content?.parts?.[0]?.text) {
-          return data.candidates[0].content.parts[0].text.trim();
+        if (res.ok) {
+          return await res.json();
         }
-
-        lastError = data.error || new Error(`Status ${res.status}`);
-        this.logger.warn(`Model ${model} returned: ${JSON.stringify(lastError?.message || lastError)}`);
+        const errBody = await res.text().catch(() => '');
+        this.logger.warn(`Model ${model} lỗi ${res.status}: ${errBody.slice(0, 180)}`);
       } catch (e: any) {
-        lastError = e;
-        this.logger.warn(`Model ${model} failed with: ${e.message}`);
+        this.logger.warn(`Model ${model} exception: ${e.message}`);
       }
     }
-
-    throw new Error(`All Gemini models failed. Last error: ${lastError?.message || lastError}`);
+    throw new Error('All Gemini models failed');
   }
 
   /**
-   * Sinh câu trả lời thông minh kết hợp Vector DB Semantic Search & RAG Context
+   * Vòng lặp Agentic Function Calling (tối đa 3 bước gọi tool)
+   */
+  private async runAgentLoop(
+    systemInstruction: string,
+    contents: any[],
+    functionDeclarations: any[],
+    toolExecutor: (name: string, args: Record<string, any>) => Promise<any>,
+    temperature = 0.35,
+  ): Promise<{ text: string; usedTools: string[] }> {
+    const usedTools: string[] = [];
+    const workingContents = [...contents];
+
+    for (let step = 0; step < 3; step++) {
+      const payload: Record<string, any> = {
+        systemInstruction: { parts: [{ text: systemInstruction }] },
+        contents: workingContents,
+        generationConfig: {
+          temperature,
+          maxOutputTokens: 900,
+        },
+      };
+      if (functionDeclarations.length > 0) {
+        payload.tools = [{ functionDeclarations }];
+      }
+
+      const data = await this.callGeminiRaw(payload);
+      const candidate = data?.candidates?.[0];
+      const parts = candidate?.content?.parts || [];
+
+      const fnCallPart = parts.find((p: any) => p.functionCall);
+      if (fnCallPart) {
+        const fnName = fnCallPart.functionCall.name;
+        const fnArgs = fnCallPart.functionCall.args || {};
+        usedTools.push(fnName);
+
+        let toolResult: any;
+        try {
+          toolResult = await toolExecutor(fnName, fnArgs);
+        } catch (err: any) {
+          toolResult = { error: err.message };
+        }
+
+        workingContents.push({ role: 'model', parts });
+        workingContents.push({
+          role: 'user',
+          parts: [
+            {
+              functionResponse: {
+                name: fnName,
+                response: { result: toolResult },
+              },
+            },
+          ],
+        });
+        continue;
+      }
+
+      const textPart = parts.map((p: any) => p.text || '').join('').trim();
+      if (textPart) {
+        return { text: textPart, usedTools };
+      }
+      break;
+    }
+
+    throw new Error('Gemini returned empty response');
+  }
+
+  /**
+   * ========================================================================
+   * 1. TRỢ LÝ AI KHÁCH HÀNG (CUSTOMER WEB) - RAG pgvector + Tool Calling
+   * ========================================================================
    */
   async generateAiReply(
     userMessage: string,
-    customerInfo: { name?: string; phone?: string; customerId?: string },
+    customerInfo: { name?: string; phone?: string; customerId?: string; id?: string } = {},
     recentHistory: Array<{ sender: string; text: string }> = [],
     recentOrders: any[] = [],
   ): Promise<AiReplyResult> {
     const products = await this.getFreshProducts();
     const lower = userMessage.toLowerCase();
 
-    // 1. TRUY VẤN TRI THỨC NGỮ NGHĨA TỪ VECTOR DATABASE (VECTOR SEARCH / RAG)
-    let vectorContext = '';
-    try {
-      const vectorMatches = await this.vectorStore.searchSimilar(userMessage, 4);
-      if (vectorMatches.length > 0) {
-        this.logger.log(
-          `Vector DB tìm thấy ${vectorMatches.length} tri thức phù hợp: ${vectorMatches
-            .map(m => `${m.doc.title} (${(m.score * 100).toFixed(0)}%)`)
-            .join(', ')}`,
-        );
-        vectorContext = this.vectorStore.formatKnowledgeContext(vectorMatches);
-      }
-    } catch (vErr: any) {
-      this.logger.warn(`Lỗi tìm kiếm Vector DB: ${vErr.message}`);
-    }
-
-    // 2. TỔNG HỢP DANH MỤC SẢN PHẨM PHÙ HỢP
-    const queryTokens = lower.split(/\s+/).filter(w => w.length > 1);
-    const relevantProducts = products.filter(p => {
-      const pName = (p.name || '').toLowerCase();
-      const pCat = (p.category || '').toLowerCase();
-      return queryTokens.some(t => pName.includes(t) || pCat.includes(t));
-    });
-    const catalogSubset = Array.from(new Set([...relevantProducts.slice(0, 15), ...products.slice(0, 20)]));
-    const productCatalogSummary = catalogSubset
-      .map(p => `- [${p.sku}] ${p.name} (${p.category}): ${p.price.toLocaleString('vi-VN')} đ/${p.unit} (Còn ${p.stock})`)
-      .join('\n');
-
-    // 3. TỔNG HỢP LỊCH SỬ ĐƠN HÀNG CỦA KHÁCH HÀNG
-    const ordersSummary =
-      recentOrders && recentOrders.length > 0
-        ? recentOrders
-            .map(o => {
-              const itemsStr = (o.items || [])
-                .map((it: any) => `${it.productName} (SL: ${it.quantity}, Đơn giá: ${Number(it.price).toLocaleString('vi-VN')} đ)`)
-                .join(', ');
-              const statusText =
-                o.status === 'PENDING'
-                  ? 'Chờ xác nhận'
-                  : o.status === 'CONFIRMED'
-                  ? 'Đã duyệt, chuẩn bị lấy hàng'
-                  : o.status === 'PROCESSING'
-                  ? 'Đang đóng gói'
-                  : o.status === 'SHIPPED'
-                  ? 'Đang giao hàng hỏa tốc'
-                  : o.status === 'DELIVERED'
-                  ? 'Đã giao thành công'
-                  : o.status;
-              return `- Đơn hàng #${o.id.slice(0, 8).toUpperCase()}: Trạng thái "${statusText}". Tổng thanh toán: ${Number(
-                o.totalAmount,
-              ).toLocaleString('vi-VN')} đ. Sản phẩm: [${itemsStr}]. Đặt lúc: ${new Date(o.createdAt).toLocaleString(
-                'vi-VN',
-              )}. Địa chỉ nhận: ${o.customerAddress}`;
-            })
-            .join('\n')
-        : 'Khách hàng chưa có đơn hàng nào trước đây.';
-
-    // Kiểm tra yêu cầu gặp người thật một cách rõ ràng
     const explicitHandoffWords = [
       'gặp nhân viên',
       'gặp saler',
@@ -203,123 +227,169 @@ export class GeminiChatService {
       'nói chuyện với người',
       'gặp điều phối',
       'điều phối viên',
-      'controller',
-      'nhân viên hỗ trợ',
       'chăm sóc khách hàng',
       'cskh',
     ];
-    const isExplicitHandoff = explicitHandoffWords.some(w => lower.includes(w));
-
-    if (isExplicitHandoff) {
+    if (explicitHandoffWords.some(w => lower.includes(w))) {
       return {
-        text: 'Dạ, em đã tiếp nhận yêu cầu của Quý khách! Em đang chuyển cuộc trò chuyện đến Điều phối viên / Nhân viên hỗ trợ trực ban của C.T Mart. Quý khách vui lòng chờ trong giây lát, nhân viên sẽ trực tiếp hỗ trợ ngay tại đây ạ.',
+        text: 'Dạ, em đã tiếp nhận yêu cầu của Quý khách. Em đang chuyển cuộc trò chuyện đến nhân viên tư vấn của C.T Mart, vui lòng chờ trong giây lát ạ.',
         handoffRequested: true,
-        handoffReason: 'Khách hàng chủ động yêu cầu kết nối Điều phối viên / Nhân viên hỗ trợ',
+        handoffReason: 'Khách hàng chủ động yêu cầu kết nối nhân viên hỗ trợ',
         quickOptions: ['Tra cứu đơn hàng', 'Chính sách giao 2h', 'Chính sách đổi trả 48h'],
       };
     }
 
-    // XÂY DỰNG SYSTEM PROMPT KÈM TRI THỨC TỪ VECTOR DATABASE
-    const systemInstruction = `Bạn là Trợ lý AI Bán Hàng & Chăm Sóc Khách Hàng của Siêu Thị C.T Mart (Chuỗi thực phẩm sạch & logistics thông minh).
-Khách hàng đang trò chuyện tên: ${customerInfo.name || 'Quý khách'}.
+    // 1. Truy xuất ngữ nghĩa từ PostgreSQL pgvector
+    let vectorContext = '';
+    try {
+      const searchRes = await this.vectorStore.searchSimilar(userMessage, 6, 0.25, ['CUSTOMER', 'SHARED']);
+      vectorContext = this.vectorStore.formatKnowledgeContext(searchRes);
+    } catch (err: any) {
+      this.logger.warn(`pgvector search error: ${err.message}`);
+    }
 
-=== QUY TẮC ĐỊNH DẠNG VĂN BẢN (BẮT BUỘC - KHÔNG ĐƯỢC PHÉP VI PHẠM) ===
-1. TUYỆT ĐỐI KHÔNG SỬ DỤNG DẤU HOA THỊ (**) HOẶC (*) ĐỂ IN ĐẬM HOẶC IN NGHIÊNG.
-2. TUYỆT ĐỐI KHÔNG SỬ DỤNG DẤU GẠCH DƯỚI (__) HOẶC DẤU THĂNG (#, ##, ###).
-3. Sử dụng văn bản thuần túy (plain text) trang nhã, phân đoạn rõ ràng bằng dấu xuống dòng.
-4. Khi liệt kê danh sách, dùng dấu gạch đầu dòng (-) hoặc số thứ tự thông thường (1., 2.).
-Ví dụ đúng chuẩn:
-- Miễn phí vận chuyển (FreeShip): Áp dụng cho mọi đơn hàng từ 300.000đ trở lên.
-- Giao hàng hỏa tốc: Cam kết giao nhanh trong 2 giờ tại nội thành TP.HCM.
-- Cam kết tươi ngon: Chính sách đổi trả 1-đổi-1 trong vòng 48 giờ đối với thực phẩm tươi sống có lỗi từ kho hoặc vận chuyển.
+    const ordersSummary =
+      recentOrders && recentOrders.length > 0
+        ? recentOrders
+            .slice(0, 5)
+            .map(o => {
+              const itemsStr = (o.items || [])
+                .map((it: any) => `${it.productName} (SL: ${it.quantity})`)
+                .join(', ');
+              return `- Đơn #${o.id.slice(0, 8).toUpperCase()}: ${o.status}, Tổng ${Number(o.totalAmount).toLocaleString('vi-VN')}đ, Món: [${itemsStr}], Giao tới: ${o.customerAddress}`;
+            })
+            .join('\n')
+        : 'Khách hàng chưa có đơn hàng nào gần đây.';
 
-=== NGUỒN TRI THỨC XÁC THỰC TỪ VECTOR DATABASE (RAG KNOWLEDGE RETRIEVAL) ===
-${vectorContext || 'Áp dụng các chính sách tiêu chuẩn của chuỗi siêu thị C.T Mart.'}
+    const systemInstruction = `Bạn là Trợ lý AI thông minh của Siêu thị Thực phẩm Sạch C.T Mart.
+Khách hàng hiện tại: ${customerInfo.name || 'Quý khách'}.
 
-=== THÔNG TIN ĐƠN HÀNG THỰC TẾ CỦA KHÁCH HÀNG ===
-${ordersSummary}
+QUY TẮC BẮT BUỘC VỀ ĐỊNH DẠNG (TUYỆT ĐỐI KHÔNG VI PHẠM):
+- KHÔNG BAO GIỜ dùng ký tự **, *, __, # hoặc dấu nháy ngược để trang trí chữ.
+- Chỉ trả lời bằng văn bản thuần sạch sẽ, xuống dòng rõ ràng, dùng gạch đầu dòng (-) hoặc số thứ tự (1., 2.).
 
-=== DANH MỤC SẢN PHẨM SẴN CÓ TRONG KHO ===
-${productCatalogSummary}
+NHIỆM VỤ & NĂNG LỰC:
+- Bạn có thể trả lời linh hoạt mọi câu hỏi: tìm sản phẩm theo món ăn/ngân sách, gợi ý thực đơn nấu ăn từ nguyên liệu có trong siêu thị, tư vấn cách bảo quản thực phẩm, săn Flash Sale, tra cứu đơn hàng, chính sách giao 2h, đổi trả 48h, thanh toán VNPAY/COD/MoMo, bán sỉ B2B.
+- Khi cần tìm sản phẩm cụ thể, lọc theo giá hoặc xem Flash Sale, hãy gọi tool search_products hoặc get_flash_sale_products để lấy giá và tồn kho chính xác.
+- Nếu giới thiệu 1 sản phẩm tiêu biểu có trong kho, gắn [TAG_PRODUCT: MÃ_SKU] ở cuối câu để hệ thống hiện thẻ mua nhanh.
+- Nếu khách khiếu nại hoặc cần nhân viên xử lý đơn phức tạp, gắn [TAG_HANDOFF: LÝ_DO] ở cuối câu.
 
-QUY TẮC PHỤC VỤ NGHIỆP VỤ:
-1. Xưng hô nhã nhặn, chuyên nghiệp, tận tâm: "Dạ, C.T Mart xin chào Quý khách!", "Dạ, em xin phép thông tin đến Quý khách...".
-2. Trả lời chính xác dựa trên nguồn tri thức từ Vector Database ở trên (Chính sách giao 2h, FreeShip 300k, đổi trả 48h, kho lạnh HACCP, mã ưu đãi...).
-3. Nếu khách hỏi tra cứu đơn hàng, báo rõ mã đơn, tên từng món hàng và trạng thái đơn hiện tại.
-4. Nếu khách hỏi mua sản phẩm có trong danh mục, giới thiệu rõ tên, giá bán, đơn vị tính và tình trạng tươi mới. Kèm mã [TAG_PRODUCT: MÃ_SKU] ở cuối câu để giao diện hiển thị thẻ mua nhanh.
-5. Nếu khách hàng khiếu nại, muốn mua sỉ B2B lớn, hoặc câu hỏi ngoài phạm vi, đề xuất gặp tư vấn viên và thêm [TAG_HANDOFF: LÝ_DO] ở cuối câu.
-6. Giữ câu trả lời ngắn gọn (dưới 140 từ), súc tích, dễ đọc.`;
+TRI THỨC LIÊN QUAN TỪ PGVECTOR RAG:
+${vectorContext}
 
-    const contents: any[] = [
-      {
-        role: 'user',
-        parts: [{ text: systemInstruction }],
-      },
-      {
-        role: 'model',
-        parts: [
-          {
-            text: 'Dạ, tôi đã nắm rõ toàn bộ nguồn tri thức từ Vector Database, cam kết không dùng dấu ** hay markdown in đậm, chỉ dùng văn bản thuần túy và sẵn sàng phục vụ Quý khách!',
-          },
-        ],
-      },
-    ];
+ĐƠN HÀNG GẦN ĐÂY CỦA KHÁCH:
+${ordersSummary}`;
 
-    // Nạp lịch sử đối thoại gần nhất (tối đa 4 tin)
-    for (const msg of recentHistory.slice(-4)) {
+    const contents: any[] = [];
+    for (const msg of recentHistory.slice(-10)) {
       contents.push({
         role: msg.sender === 'CUSTOMER' ? 'user' : 'model',
         parts: [{ text: msg.text }],
       });
     }
+    contents.push({ role: 'user', parts: [{ text: userMessage }] });
 
-    // Tin nhắn hiện tại của khách
-    contents.push({
-      role: 'user',
-      parts: [{ text: userMessage }],
-    });
+    const customerTools = [
+      {
+        name: 'search_products',
+        description: 'Tìm kiếm sản phẩm theo tên, nguyên liệu món ăn hoặc ngân sách trong kho C.T Mart bằng pgvector semantic search.',
+        parameters: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: 'Từ khóa món ăn hoặc tên sản phẩm, ví dụ: lẩu thái, thịt bò, rau cải' },
+            maxPrice: { type: 'number', description: 'Giá tối đa (VNĐ) nếu khách hỏi theo tầm giá' },
+          },
+          required: ['query'],
+        },
+      },
+      {
+        name: 'get_flash_sale_products',
+        description: 'Lấy danh sách các sản phẩm đang có giá giảm Flash Sale hoặc giá tiết kiệm.',
+        parameters: { type: 'object', properties: {} },
+      },
+      {
+        name: 'lookup_order_status',
+        description: 'Tra cứu chi tiết một đơn hàng cụ thể theo mã đơn hoặc danh sách đơn gần nhất.',
+        parameters: {
+          type: 'object',
+          properties: {
+            orderCode: { type: 'string', description: 'Mã đơn hàng nếu khách cung cấp' },
+          },
+        },
+      },
+    ];
 
     try {
-      const rawReply = await this.callGemini(contents);
+      const { text: rawReply } = await this.runAgentLoop(
+        systemInstruction,
+        contents,
+        customerTools,
+        async (name, args) => {
+          if (name === 'search_products') {
+            const q = String(args.query || userMessage);
+            const maxPrice = args.maxPrice ? Number(args.maxPrice) : undefined;
+            const vecRes = await this.vectorStore.searchSimilar(q, 8, 0.2, ['SHARED']);
+            const matchedFromVec = vecRes
+              .filter(r => r.doc.category === 'PRODUCT' && r.doc.metadata?.sku)
+              .map(r => r.doc.metadata);
+
+            const qTokens = q.toLowerCase().split(/\s+/).filter(w => w.length > 1);
+            const keywordMatches = products.filter(p =>
+              qTokens.some(tk => p.name.toLowerCase().includes(tk) || (p.category || '').toLowerCase().includes(tk)),
+            );
+
+            const combined = [...matchedFromVec, ...keywordMatches];
+            const uniq = new Map<string, any>();
+            for (const item of combined) {
+              if (!item?.sku) continue;
+              if (maxPrice && Number(item.price) > maxPrice) continue;
+              if (!uniq.has(item.sku)) uniq.set(item.sku, item);
+            }
+            return { items: Array.from(uniq.values()).slice(0, 8) };
+          }
+          if (name === 'get_flash_sale_products') {
+            const discounted = products
+              .filter(p => (p.originalPrice || 0) > p.price && p.stock > 0)
+              .slice(0, 8);
+            const list = discounted.length > 0 ? discounted : products.filter(p => p.stock > 0).slice(0, 6);
+            return { items: list };
+          }
+          if (name === 'lookup_order_status') {
+            const code = String(args.orderCode || '').replace('#', '').toLowerCase();
+            if (code) {
+              const found = recentOrders.find(
+                o => o.id.toLowerCase().startsWith(code) || (o.orderCode || '').toLowerCase().includes(code),
+              );
+              if (found) return found;
+            }
+            return { recentOrders: recentOrders.slice(0, 3) };
+          }
+          return { ok: true };
+        },
+      );
 
       let cleanText = rawReply;
       let handoffRequested = false;
-      let handoffReason: string | undefined = undefined;
-      let productCard: ProductCatalogItem | undefined = undefined;
+      let handoffReason: string | undefined;
+      let productCard: ProductCatalogItem | undefined;
 
-      // Trích xuất TAG_HANDOFF
       const handoffMatch = cleanText.match(/\[TAG_HANDOFF:\s*(.*?)\]/i);
       if (handoffMatch) {
         handoffRequested = true;
         handoffReason = handoffMatch[1].trim() || 'Cần hỗ trợ chuyên sâu từ nhân viên';
-        cleanText = cleanText.replace(/\[TAG_HANDOFF:\s*.*?\]/gi, '').trim();
+        cleanText = cleanText.replace(/\[TAG_HANDOFF:\s*.*?\]/gi, '');
       }
 
-      // Trích xuất TAG_PRODUCT
       const productMatch = cleanText.match(/\[TAG_PRODUCT:\s*([A-Za-z0-9_-]+)\]/i);
       if (productMatch) {
         const targetSku = productMatch[1].trim();
-        const found = products.find(p => p.sku === targetSku || p.sku.includes(targetSku));
-        if (found) {
-          productCard = found;
-        }
-        cleanText = cleanText.replace(/\[TAG_PRODUCT:\s*[A-Za-z0-9_-]+\]/gi, '').trim();
+        productCard = products.find(p => p.sku === targetSku || p.sku.includes(targetSku));
+        cleanText = cleanText.replace(/\[TAG_PRODUCT:\s*[A-Za-z0-9_-]+\]/gi, '');
       } else {
-        // Tự động tìm sản phẩm nếu khách hỏi trực tiếp tên (VD: dưa hấu, cải ngọt, dưa leo)
-        const matched = products.find(p => lower.includes(p.name.toLowerCase()));
-        if (matched) {
-          productCard = matched;
-        }
+        productCard = products.find(p => lower.includes(p.name.toLowerCase()));
       }
 
-      // XỬ LÝ LÀM SẠCH TRIỆT ĐỂ MỌI DẤU ** HOẶC MARKDOWN
-      cleanText = cleanText
-        .replace(/\*\*(.*?)\*\*/g, '$1') // Bỏ **in đậm**
-        .replace(/\*(.*?)\*/g, '$1')     // Bỏ *in nghiêng*
-        .replace(/__(.*?)__/g, '$1')     // Bỏ __in đậm__
-        .replace(/#{1,6}\s+/g, '')       // Bỏ dấu tiêu đề ###
-        .replace(/\*\*/g, '')            // Bỏ dấu ** sót lại
-        .trim();
+      cleanText = this.sanitizePlainText(cleanText);
 
       return {
         text: cleanText,
@@ -328,185 +398,309 @@ QUY TẮC PHỤC VỤ NGHIỆP VỤ:
         productCard,
         quickOptions: handoffRequested
           ? ['Gặp nhân viên tư vấn ngay', 'Xem khuyến mãi khác']
-          : ['Tra cứu đơn hàng', 'Chính sách giao 2h', 'Gặp nhân viên tư vấn'],
+          : ['Gợi ý món ăn hôm nay', 'Sản phẩm đang giảm giá', 'Tra cứu đơn hàng'],
       };
     } catch (err: any) {
-      this.logger.error(`Gemini reply failed: ${err.message}. Falling back to rule-based assistance.`);
+      this.logger.error(`Customer Gemini reply failed: ${err.message}`);
       return this.fallbackRuleBasedReply(userMessage, products, recentOrders);
     }
   }
 
   /**
-   * Tóm tắt ngắn gọn 2 dòng bằng AI để nhân viên Saler nắm bắt ngữ cảnh ngay khi vào phòng chat
+   * ========================================================================
+   * 2. TRỢ LÝ AI ĐIỀU PHỐI KHO (WEB DASHBOARD) - pgvector + Live Tools
+   * ========================================================================
    */
+  async generateOpsReply(
+    query: string,
+    warehouseCode = 'WH-006',
+    recentHistory: Array<{ sender: string; text: string }> = [],
+  ): Promise<OpsReplyResult> {
+    await this.getFreshProducts(); // Đảm bảo sản phẩm đã được index vào pgvector
+
+    let vectorContext = '';
+    try {
+      const searchRes = await this.vectorStore.searchSimilar(query, 5, 0.25, ['OPS', 'SHARED']);
+      vectorContext = this.vectorStore.formatKnowledgeContext(searchRes);
+    } catch (err: any) {
+      this.logger.warn(`OPS pgvector search error: ${err.message}`);
+    }
+
+    const systemInstruction = `Bạn là Trợ lý Điều phối & Quản trị Kho thông minh (AI Operations Co-Pilot) của hệ thống SmartWarehouse C.T Mart.
+Kho mặc định đang xem: ${warehouseCode}.
+
+QUY TẮC ĐỊNH DẠNG (TUYỆT ĐỐI KHÔNG VI PHẠM):
+- KHÔNG BAO GIỜ dùng ký tự **, *, __, # hoặc dấu nháy ngược để trang trí chữ.
+- Chỉ dùng văn bản thuần sạch sẽ, rõ ràng, dùng gạch đầu dòng (-) hoặc số thứ tự (1., 2.).
+
+NGUYÊN TẮC TRẢ LỜI THÔNG MINH:
+- Khi người dùng hỏi về số liệu thực tế (lô cận hạn, tồn kho sản phẩm, vị trí kệ, tài xế, đơn hàng hôm nay, tiền COD, nhiệt độ độ ẩm IoT, dự báo nhập hàng), BẮT BUỘC gọi các tool tương ứng để lấy dữ liệu thật từ hệ thống, tuyệt đối KHÔNG bịa số liệu.
+- Trả lời phân tích sâu, có nhận xét và đề xuất hành động cụ thể cho người quản lý kho.
+
+TRI THỨC VẬN HÀNH TỪ PGVECTOR RAG:
+${vectorContext}`;
+
+    const contents: any[] = [];
+    for (const msg of recentHistory.slice(-10)) {
+      contents.push({
+        role: msg.sender === 'USER' ? 'user' : 'model',
+        parts: [{ text: msg.text }],
+      });
+    }
+    contents.push({ role: 'user', parts: [{ text: query }] });
+
+    const opsTools = [
+      {
+        name: 'get_expiring_lots',
+        description: 'Lấy danh sách lô hàng sắp hết hạn hoặc cần xử lý tại kho từ inventory-service.',
+        parameters: {
+          type: 'object',
+          properties: {
+            warehouseCode: { type: 'string', description: 'Mã kho, mặc định WH-006' },
+            withinDays: { type: 'number', description: 'Số ngày tới hạn cần kiểm tra, mặc định 30' },
+          },
+        },
+      },
+      {
+        name: 'search_inventory_lots',
+        description: 'Tìm kiếm tồn kho, mã lô, vị trí kệ (A1..C10) của một sản phẩm hoặc từ khóa.',
+        parameters: {
+          type: 'object',
+          properties: {
+            warehouseCode: { type: 'string' },
+            keyword: { type: 'string', description: 'Tên sản phẩm, SKU, mã lô hoặc vị trí kệ' },
+          },
+          required: ['keyword'],
+        },
+      },
+      {
+        name: 'get_available_drivers',
+        description: 'Lấy danh sách tài xế giao hàng và chuyến vận chuyển hiện có.',
+        parameters: { type: 'object', properties: {} },
+      },
+      {
+        name: 'get_orders_and_cod_summary',
+        description: 'Thống kê đơn hàng và đối soát tiền thu hộ COD thực tế từ database order-service.',
+        parameters: {
+          type: 'object',
+          properties: {
+            warehouseCode: { type: 'string' },
+          },
+        },
+      },
+      {
+        name: 'get_iot_telemetry',
+        description: 'Đọc nhiệt độ, độ ẩm hiện tại của các kệ cảm biến IoT ESP32.',
+        parameters: { type: 'object', properties: {} },
+      },
+      {
+        name: 'get_demand_forecast',
+        description: 'Lấy dự báo nhu cầu tiêu thụ và gợi ý nhập hàng ROP/EOQ cho một mã SKU.',
+        parameters: {
+          type: 'object',
+          properties: {
+            sku: { type: 'string', description: 'Mã SKU sản phẩm' },
+          },
+          required: ['sku'],
+        },
+      },
+    ];
+
+    try {
+      const { text: rawReply, usedTools } = await this.runAgentLoop(
+        systemInstruction,
+        contents,
+        opsTools,
+        async (name, args) => {
+          const wh = String(args.warehouseCode || warehouseCode || 'WH-006');
+          if (name === 'get_expiring_lots' || name === 'search_inventory_lots') {
+            const res = await fetch(`http://127.0.0.1:3011/inventory/lots?limit=500&warehouseCode=${encodeURIComponent(wh)}`, {
+              signal: AbortSignal.timeout(4000),
+            });
+            if (!res.ok) return { error: `Inventory API ${res.status}` };
+            const lots: any[] = await res.json();
+            const products = await this.getFreshProducts();
+            const pMap = new Map(products.map(p => [p.id, p]));
+            const now = Date.now();
+
+            const activeLots = lots
+              .filter(l => (l.remainingQty ?? l.quantity ?? 0) > 0)
+              .map(l => {
+                const p = pMap.get(l.productId);
+                const daysLeft = l.expiryDate
+                  ? Math.ceil((new Date(l.expiryDate).getTime() - now) / 86400000)
+                  : 999;
+                return {
+                  lotCode: l.lotCode,
+                  sku: p?.sku || l.productId,
+                  productName: p?.name || l.productId,
+                  location: l.location,
+                  zone: l.zone,
+                  remainingQty: l.remainingQty ?? l.quantity,
+                  daysLeft,
+                  expiryDate: l.expiryDate,
+                };
+              });
+
+            if (name === 'get_expiring_lots') {
+              const withinDays = Number(args.withinDays || 30);
+              const expiring = activeLots
+                .filter(l => l.daysLeft <= withinDays)
+                .sort((a, b) => a.daysLeft - b.daysLeft);
+              return { totalActiveLots: activeLots.length, expiringCount: expiring.length, lots: expiring.slice(0, 12) };
+            }
+
+            const kw = String(args.keyword || '').toLowerCase();
+            const matched = activeLots.filter(
+              l =>
+                l.productName.toLowerCase().includes(kw) ||
+                l.sku.toLowerCase().includes(kw) ||
+                l.lotCode.toLowerCase().includes(kw) ||
+                (l.location || '').toLowerCase().includes(kw),
+            );
+            return { matchedCount: matched.length, lots: matched.slice(0, 12) };
+          }
+
+          if (name === 'get_available_drivers') {
+            const [resUsers, resTrips] = await Promise.all([
+              fetch('http://127.0.0.1:3012/users?role=DRIVER', { signal: AbortSignal.timeout(3500) }).catch(() => null),
+              fetch('http://127.0.0.1:3013/transport/trips?limit=20', { signal: AbortSignal.timeout(3500) }).catch(() => null),
+            ]);
+            const usersData = resUsers && resUsers.ok ? await resUsers.json() : [];
+            const tripsData = resTrips && resTrips.ok ? await resTrips.json() : [];
+            const drivers = (Array.isArray(usersData) ? usersData : usersData.items || []).map((u: any) => ({
+              id: u.id,
+              name: u.fullName || u.name,
+              phone: u.phone,
+              vehicle: u.vehiclePlate || 'Xe giao hàng C.T Mart',
+              isActive: u.isActive,
+            }));
+            const trips = Array.isArray(tripsData) ? tripsData : tripsData.items || [];
+            return { totalDrivers: drivers.length, drivers: drivers.slice(0, 10), activeTripsCount: trips.length };
+          }
+
+          if (name === 'get_orders_and_cod_summary') {
+            const statusRows: any[] = await this.dataSource.query(
+              `SELECT status, COUNT(*)::int AS cnt, COALESCE(SUM(total_amount),0)::numeric AS total_amt
+               FROM orders
+               GROUP BY status`,
+            );
+            const codRows: any[] = await this.dataSource.query(
+              `SELECT COUNT(*)::int AS cod_orders, COALESCE(SUM(total_amount),0)::numeric AS cod_total
+               FROM orders
+               WHERE payment_method = 'COD' AND status != 'CANCELLED'`,
+            );
+            return {
+              byStatus: statusRows,
+              codSummary: codRows[0] || { cod_orders: 0, cod_total: 0 },
+            };
+          }
+
+          if (name === 'get_iot_telemetry') {
+            const res = await fetch('http://127.0.0.1:3002/iot/latest', { signal: AbortSignal.timeout(3500) }).catch(() => null);
+            if (res && res.ok) return await res.json();
+            return { note: 'Không lấy được dữ liệu cảm biến trực tiếp từ iot-service.' };
+          }
+
+          if (name === 'get_demand_forecast') {
+            const sku = encodeURIComponent(String(args.sku || ''));
+            const res = await fetch(`http://127.0.0.1:3003/ai/forecast/${sku}`, { signal: AbortSignal.timeout(4000) }).catch(() => null);
+            if (res && res.ok) return await res.json();
+            return { note: `Không có dữ liệu dự báo cho SKU ${args.sku}` };
+          }
+
+          return { ok: true };
+        },
+        0.3,
+      );
+
+      const suggestedRoutes: OpsActionRoute[] = [];
+      if (usedTools.includes('get_expiring_lots') || usedTools.includes('search_inventory_lots')) {
+        suggestedRoutes.push({ label: 'Kiểm tra Tồn kho', path: '/inventory', color: '#0f766e' });
+        suggestedRoutes.push({ label: 'Mở Sơ đồ Kho 3D', path: '/warehouse-3d', color: '#0284c7' });
+      }
+      if (usedTools.includes('get_available_drivers')) {
+        suggestedRoutes.push({ label: 'Điều phối VRP', path: '/transport-optimization', color: '#0284c7' });
+      }
+      if (usedTools.includes('get_orders_and_cod_summary')) {
+        suggestedRoutes.push({ label: 'Sổ Quỹ & Báo cáo', path: '/reports', color: '#d97706' });
+      }
+      if (usedTools.includes('get_iot_telemetry')) {
+        suggestedRoutes.push({ label: 'Giám sát IoT', path: '/iot-monitoring', color: '#0f766e' });
+      }
+
+      return {
+        text: this.sanitizePlainText(rawReply),
+        suggestedRoutes,
+        usedTools,
+      };
+    } catch (err: any) {
+      this.logger.error(`OPS Gemini reply failed: ${err.message}`);
+      return {
+        text: this.sanitizePlainText(
+          `Hiện tại trợ lý AI đang tạm gián đoạn kết nối tới mô hình Gemini (${err.message}). Bạn có thể truy cập trực tiếp mục Tồn kho, Điều phối VRP hoặc Báo cáo để xem số liệu thời gian thực.`,
+        ),
+        suggestedRoutes: [
+          { label: 'Quản lý Tồn kho', path: '/inventory', color: '#0f766e' },
+          { label: 'Báo cáo & COD', path: '/reports', color: '#d97706' },
+        ],
+        usedTools: [],
+      };
+    }
+  }
+
   async generateAiSummary(messages: Array<{ sender: string; text: string }>): Promise<string> {
     if (messages.length === 0) return 'Khách hàng mới bắt đầu cuộc trò chuyện.';
     try {
       const dialog = messages.map(m => `${m.sender}: ${m.text}`).join('\n');
-      const prompt = `Hãy tóm tắt ngắn gọn trong 1 đến 2 câu ngắn nhu cầu cốt lõi và vấn đề của khách hàng sau đây để nhân viên bán hàng (Saler) đọc trong 3 giây là hiểu ngay (không dùng dấu **):\n\n${dialog}`;
-
-      const summary = await this.callGemini([{ role: 'user', parts: [{ text: prompt }] }]);
-      return summary.replace(/\*\*/g, '').slice(0, 200);
+      const data = await this.callGeminiRaw({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `Tóm tắt ngắn gọn trong 1 đến 2 câu nhu cầu cốt lõi của khách hàng sau (tuyệt đối không dùng dấu **):\n\n${dialog}`,
+              },
+            ],
+          },
+        ],
+      });
+      const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      return this.sanitizePlainText(raw).slice(0, 220);
     } catch {
       return 'Khách hàng đang cần tư vấn về sản phẩm và chính sách bán hàng của siêu thị.';
     }
   }
 
-  /**
-   * Động cơ AI nội bộ (Smart Rule & NLP Domain Engine) phục vụ khách hàng thông minh
-   * Đảm bảo chatbot phản hồi sâu sát nghiệp vụ siêu thị C.T Mart và Logistics kho lạnh.
-   */
   private fallbackRuleBasedReply(userMessage: string, products: ProductCatalogItem[], recentOrders: any[] = []): AiReplyResult {
     const lower = userMessage.toLowerCase().trim();
     let text = '';
-    let productCard: ProductCatalogItem | undefined = undefined;
-    let quickOptions: string[] = ['Tra cứu đơn hàng', 'Chính sách giao 2h', 'Gặp điều phối viên'];
+    let productCard: ProductCatalogItem | undefined;
+    let quickOptions: string[] = ['Tra cứu đơn hàng', 'Sản phẩm khuyến mãi', 'Gặp điều phối viên'];
 
-    // 1. TRA CỨU ĐƠN HÀNG (TOÀN BỘ HOẶC ĐƠN GẦN NHẤT)
-    if (
-      lower.includes('đơn hàng') ||
-      lower.includes('tra cứu') ||
-      lower.includes('đang mua') ||
-      lower.includes('đơn mua') ||
-      lower.includes('các đơn') ||
-      lower.includes('lịch sử đơn') ||
-      lower.includes('kiểm tra đơn')
-    ) {
-      if (recentOrders && recentOrders.length > 0) {
-        const isAllQuery = lower.includes('tất cả') || lower.includes('toàn bộ') || lower.includes('các đơn') || lower.includes('danh sách');
-        if (isAllQuery && recentOrders.length > 1) {
-          const orderLines = recentOrders.slice(0, 4).map((o, idx) => {
-            const items = (o.items || []).map((i: any) => `${i.productName} (x${i.quantity})`).join(', ');
-            const stText =
-              o.status === 'PENDING' ? 'Chờ xác nhận' :
-              o.status === 'CONFIRMED' ? 'Đã duyệt kho' :
-              o.status === 'PROCESSING' ? 'Đang soạn & đóng gói' :
-              o.status === 'SHIPPED' ? 'Đang giao hàng hỏa tốc' :
-              o.status === 'DELIVERED' ? 'Đã giao thành công' : o.status;
-            return `${idx + 1}. Đơn #${o.id.slice(0, 8).toUpperCase()}: Trạng thái "${stText}" - Tổng tiền: ${Number(o.totalAmount).toLocaleString('vi-VN')} đ\n   Sản phẩm: ${items}`;
-          }).join('\n\n');
-
-          text = `Dạ, C.T Mart xin phép gửi thông tin chi tiết các đơn hàng của Quý khách:\n\n${orderLines}\n\nĐơn hàng đang được điều phối viên giám sát nhiệt độ và tiến độ giao sát sao ạ!`;
-          quickOptions = ['Chi tiết đơn mới nhất', 'Chính sách giao 2h', 'Gặp điều phối viên'];
-        } else {
-          const latest = recentOrders[0];
-          const items = (latest.items || []).map((i: any) => `${i.productName} (x${i.quantity})`).join(', ');
-          const stText =
-            latest.status === 'PENDING' ? 'Chờ xác nhận' :
-            latest.status === 'CONFIRMED' ? 'Đã duyệt kho, chuẩn bị lấy hàng' :
-            latest.status === 'PROCESSING' ? 'Đang soạn & đóng gói' :
-            latest.status === 'SHIPPED' ? 'Đang giao hàng hỏa tốc' :
-            latest.status === 'DELIVERED' ? 'Đã giao thành công' : latest.status;
-          text = `Dạ, C.T Mart kiểm tra thấy đơn hàng gần nhất của Quý khách #${latest.id.slice(0, 8).toUpperCase()}:\n- Trạng thái hiện tại: "${stText}"\n- Sản phẩm: ${items}\n- Tổng giá trị thanh toán: ${Number(latest.totalAmount).toLocaleString('vi-VN')} đ (COD)\n- Địa chỉ nhận hàng: ${latest.customerAddress || 'Theo địa chỉ đã đăng ký'}\n\nĐội ngũ giao hàng đang thực hiện đóng gói bảo quản mát để giao tận tay Quý khách đúng hẹn ạ!`;
-          quickOptions = ['Xem tất cả các đơn', 'Chính sách đổi trả 48h', 'Gặp điều phối viên'];
-        }
+    if (lower.includes('đơn hàng') || lower.includes('kiểm tra đơn')) {
+      if (recentOrders.length > 0) {
+        const o = recentOrders[0];
+        text = `Dạ, đơn hàng gần nhất #${o.id.slice(0, 8).toUpperCase()} đang ở trạng thái ${o.status}, tổng tiền ${Number(o.totalAmount).toLocaleString('vi-VN')}đ.`;
       } else {
-        text = 'Dạ, hiện tại hệ thống chưa ghi nhận đơn hàng nào của Quý khách. Quý khách có thể cung cấp Mã đơn hàng (VD: ORD-...) hoặc Số điện thoại để em kiểm tra tiến độ đóng gói và điều phối xe giao ngay ạ!';
-        quickOptions = ['Sản phẩm khuyến mãi', 'Chính sách giao 2h', 'Gặp điều phối viên'];
+        text = 'Dạ, Quý khách vui lòng cung cấp mã đơn hàng để em kiểm tra ngay ạ.';
       }
-    }
-
-    // 2. CHƯƠNG TRÌNH KHUYẾN MÃI & MÃ GIẢM GIÁ
-    else if (
-      lower.includes('khuyến mãi') ||
-      lower.includes('voucher') ||
-      lower.includes('mã giảm') ||
-      lower.includes('ưu đãi') ||
-      lower.includes('giảm giá') ||
-      lower.includes('sale') ||
-      lower.includes('flash sale')
-    ) {
-      text = `Dạ, siêu thị C.T Mart hiện đang áp dụng các chương trình ưu đãi đặc biệt hôm nay:\n\n1. FREESHIP2H: Miễn phí vận chuyển 100% cho mọi đơn hàng từ 300.000đ trở lên (Cam kết giao nhanh trong 2 giờ).\n2. CTMART10: Giảm ngay 10.000đ cho đơn hàng thực phẩm tươi sống từ 150.000đ.\n3. VEGGIE-FRESH: Ưu đãi giảm 10% - 15% cho nhóm hàng rau củ sạch & trái cây nhiệt đới trong ngày.\n4. ƯU ĐÃI B2B: Chiết khấu trực tiếp từ 5% đến 8% cho nhà hàng, quán ăn và đối tác siêu thị mua sỉ.\n\nQuý khách chỉ cần nhập mã tại bước thanh toán giỏ hàng là sẽ được áp dụng ngay ạ!`;
-      quickOptions = ['Rau củ tươi hôm nay', 'Tra cứu đơn hàng', 'Gặp điều phối viên'];
-    }
-
-    // 3. TƯ VẤN ẨM THỰC & GỢI Ý MÓN ĂN / NẤU NƯỚNG
-    else if (
-      lower.includes('nấu lẩu') ||
-      lower.includes('lẩu thái') ||
-      lower.includes('lẩu hải sản') ||
-      lower.includes('hôm nay ăn gì') ||
-      lower.includes('gợi ý món') ||
-      lower.includes('nấu món gì') ||
-      lower.includes('canh chua') ||
-      lower.includes('món xào') ||
-      lower.includes('ăn kiêng') ||
-      lower.includes('eat clean') ||
-      lower.includes('healthy')
-    ) {
-      if (lower.includes('lẩu')) {
-        text = `Dạ, để chuẩn bị một nồi lẩu thơm ngon trọn vị, C.T Mart gợi ý Quý khách combo nguyên liệu tươi có sẵn trong kho:\n- Hải sản tươi: Tôm càng xanh, Mực ống (bảo quản lạnh 0-4°C)\n- Rau nấm ăn lẩu: Nấm kim châm, cải thảo, rau muống, bắp ngọt\n- Gói gia vị lẩu thái chua cay chuẩn vị\n\nEm xin gửi thông tin sản phẩm hải sản tươi có sẵn để Quý khách bấm mua nhanh bên dưới ạ!`;
-        productCard = products.find(p => p.name.toLowerCase().includes('mực') || p.name.toLowerCase().includes('tôm')) || products[0];
-      } else if (lower.includes('canh chua')) {
-        text = `Dạ, món Canh chua thanh mát rất thích hợp cho bữa cơm gia đình! C.T Mart có sẵn đầy đủ nguyên liệu tươi ngon:\n- Cá tươi ngon / cá hồi phi lê\n- Thơm (dứa), cà chua, bạc hà, đậu bắp & giá đỗ sạch\n- Nước cốt me chua thanh tự nhiên\n\nQuý khách xem thông tin sản phẩm tươi sạch bên dưới nhé ạ!`;
-        productCard = products.find(p => p.name.toLowerCase().includes('cà chua') || p.name.toLowerCase().includes('dưa')) || products[0];
-      } else if (lower.includes('ăn kiêng') || lower.includes('eat clean') || lower.includes('healthy')) {
-        text = `Dạ, thực đơn Eat Clean & Giảm cân lành mạnh hôm nay của C.T Mart gồm có:\n- Ức gà tươi sạch giàu protein\n- Khoai lang mật Đà Lạt hấp ngọt bùi\n- Dưa leo & xà lách sạch chuẩn VietGAP\n\nCác sản phẩm đều được kiểm định chất lượng và bảo quản đúng tiêu chuẩn kho mát ạ!`;
-        productCard = products.find(p => p.name.toLowerCase().includes('khoai lang') || p.name.toLowerCase().includes('dưa leo')) || products[0];
-      } else {
-        text = `Dạ, hôm nay C.T Mart gợi ý Quý khách thực đơn ấm cúng:\n1. Món chính: Thịt heo xào rau củ tươi hoặc Cá chiên giòn sốt cà\n2. Món canh: Canh bí đỏ thịt bằm hoặc Canh cải ngọt tôm khô\n3. Tráng miệng: Dưa hấu ruột đỏ ngọt lịm\n\nToàn bộ nguyên liệu đều có sẵn trong kho mát hôm nay với giá ưu đãi ạ!`;
-        productCard = products.find(p => p.name.toLowerCase().includes('dưa hấu')) || products[0];
-      }
-      quickOptions = ['Xem sản phẩm khuyến mãi', 'Chính sách giao 2h', 'Gặp điều phối viên'];
-    }
-
-    // 4. TÌM KIẾM THEO TẦM GIÁ HOẶC GIÁ RẺ
-    else if (lower.includes('dưới 50k') || lower.includes('dưới 100k') || lower.includes('giá rẻ') || lower.includes('tiết kiệm')) {
-      const maxPrice = lower.includes('dưới 50k') ? 50000 : 100000;
-      const affordable = products.filter(p => p.price > 0 && p.price <= maxPrice).slice(0, 5);
-      if (affordable.length > 0) {
-        const lines = affordable.map(p => `- ${p.name}: ${p.price.toLocaleString('vi-VN')} đ/${p.unit} (Còn ${p.stock})`).join('\n');
-        text = `Dạ, C.T Mart gợi ý các sản phẩm tươi ngon giá tiết kiệm dưới ${maxPrice.toLocaleString('vi-VN')}đ hôm nay:\n\n${lines}\n\nQuý khách có thể xem chi tiết sản phẩm tiêu biểu bên dưới ạ!`;
-        productCard = affordable[0];
-      } else {
-        text = `Dạ, C.T Mart hiện có rất nhiều mặt hàng rau củ sạch và thực phẩm thiết yếu với mức giá rất hợp lý. Quý khách có thể tham khảo danh mục sản phẩm trên trang chủ ạ!`;
-      }
-      quickOptions = ['Sản phẩm rau củ', 'Sản phẩm thịt cá', 'Gặp điều phối viên'];
-    }
-
-    // 5. CHÍNH SÁCH GIAO HÀNG & LOGISTICS KHO THÔNG MINH
-    else if (lower.includes('giao hàng') || lower.includes('2h') || lower.includes('phí ship') || lower.includes('freeship') || lower.includes('vận chuyển')) {
-      text = `Dạ, C.T Mart cam kết dịch vụ vận chuyển thông minh chuẩn WMS:\n- Giao hàng siêu tốc trong 2 giờ: Áp dụng tại toàn bộ các quận nội thành TP.HCM.\n- Miễn phí vận chuyển (FreeShip 100%): Cho mọi đơn hàng từ 300.000đ trở lên.\n- Đơn dưới 300.000đ: Phí giao đồng giá chỉ 20.000đ.\n- Đội xe chuyên dụng: Xe máy và xe tải thùng giữ nhiệt lạnh HACCP giúp rau củ và thịt cá luôn tươi ngon đến tận tay khách hàng!`;
-      quickOptions = ['Tra cứu đơn hàng', 'Chính sách đổi trả 48h', 'Gặp điều phối viên'];
-    }
-
-    // 6. CHÍNH SÁCH ĐỔI TRẢ & BẢO HÀNH CHẤT LƯỢNG
-    else if (lower.includes('đổi trả') || lower.includes('bảo hành') || lower.includes('hỏng') || lower.includes('dập') || lower.includes('khiếu nại')) {
-      text = `Dạ, C.T Mart áp dụng chính sách Cam kết chất lượng 1-đổi-1 trong vòng 48 giờ:\n- Nếu thực phẩm tươi sống có bất kỳ dấu hiệu hư hỏng, dập nát hoặc giao sai sản phẩm, siêu thị đổi mới ngay lập tức hoặc hoàn tiền 100%.\n- Quý khách chỉ cần gửi hình ảnh chụp sản phẩm qua khung chat này hoặc liên hệ hotline, nhân viên chăm sóc khách hàng sẽ xử lý trong 15 phút!`;
-      quickOptions = ['Gặp điều phối viên ngay', 'Tra cứu đơn hàng'];
-    }
-
-    // 7. PHƯƠNG THỨC THANH TOÁN & HÓA ĐƠN VAT
-    else if (lower.includes('thanh toán') || lower.includes('tiền mặt') || lower.includes('cod') || lower.includes('chuyển khoản') || lower.includes('vnpay') || lower.includes('hóa đơn')) {
-      text = `Dạ, C.T Mart hỗ trợ đa dạng phương thức thanh toán thuận tiện:\n1. Thanh toán tiền mặt khi nhận hàng (COD).\n2. Chuyển khoản ngân hàng tức thời qua mã QR.\n3. Thanh toán qua ví điện tử VNPay / Thẻ ngân hàng.\n4. Xuất hóa đơn đỏ điện tử (VAT) đầy đủ cho doanh nghiệp B2B và khách hàng cá nhân.`;
-      quickOptions = ['Sản phẩm khuyến mãi', 'Chính sách giao 2h', 'Gặp điều phối viên'];
-    }
-
-    // 8. TÌM KIẾM TRỰC TIẾP TÊN SẢN PHẨM HOẶC NGÀNH HÀNG
-    else {
+    } else if (lower.includes('đổi trả')) {
+      text = 'Dạ, C.T Mart áp dụng chính sách đổi trả 1-đổi-1 hoặc hoàn tiền 100% trong vòng 48 giờ nếu thực phẩm có lỗi hư hỏng hoặc giao sai món.';
+    } else if (lower.includes('giao') || lower.includes('ship')) {
+      text = 'Dạ, C.T Mart giao hỏa tốc trong 2 giờ tại nội thành TP.HCM, miễn phí vận chuyển cho đơn từ 300.000đ trở lên.';
+    } else {
       const matched = products.find(p => lower.includes(p.name.toLowerCase()));
       if (matched) {
-        text = `Dạ, siêu thị C.T Mart hiện có sẵn sản phẩm "${matched.name}":\n- Giá ưu đãi: ${matched.price.toLocaleString('vi-VN')} đ/${matched.unit}\n- Tồn kho khả dụng: ${matched.stock} ${matched.unit}\n- Điều kiện bảo quản: Tiêu chuẩn kho mát C.T Mart tươi mới mỗi ngày.\n\nQuý khách có thể bấm mua nhanh ngay tại thẻ sản phẩm bên dưới ạ!`;
+        text = `Dạ, C.T Mart hiện có ${matched.name} giá ${matched.price.toLocaleString('vi-VN')}đ/${matched.unit}, còn ${matched.stock} ${matched.unit} trong kho.`;
         productCard = matched;
-        quickOptions = ['Thêm vào giỏ hàng', 'Chính sách giao 2h', 'Xem sản phẩm khác'];
       } else {
-        // Tìm theo danh mục
-        const categoryMatch = products.filter(p => lower.includes(p.category.toLowerCase())).slice(0, 4);
-        if (categoryMatch.length > 0) {
-          const catLines = categoryMatch.map(p => `- ${p.name}: ${p.price.toLocaleString('vi-VN')} đ/${p.unit}`).join('\n');
-          text = `Dạ, siêu thị C.T Mart hiện có các sản phẩm thuộc nhóm này với chất lượng tươi sạch:\n\n${catLines}\n\nQuý khách xem thông tin sản phẩm nổi bật bên dưới nhé ạ!`;
-          productCard = categoryMatch[0];
-          quickOptions = ['Sản phẩm khuyến mãi', 'Chính sách giao 2h', 'Gặp điều phối viên'];
-        } else {
-          // Lời chào thông minh và điều hướng rõ ràng
-          text = `Dạ, C.T Mart xin chào Quý khách! Em là Trợ lý Thông minh của siêu thị C.T Mart. Em có thể hỗ trợ Quý khách:\n\n1. Tra cứu chi tiết tiến độ các đơn hàng đã đặt.\n2. Tìm kiếm giá bán, tồn kho và gợi ý combo thực phẩm tươi ngon hôm nay.\n3. Cung cấp mã giảm giá, chính sách giao hàng 2h và đổi trả 48h.\n4. Kết nối trực tiếp với Điều phối viên kho bất cứ lúc nào.\n\nQuý khách có thể bấm chọn nhanh các gợi ý bên dưới hoặc gửi câu hỏi để em giải đáp ngay ạ!`;
-          quickOptions = ['Tra cứu đơn hàng của tôi', 'Các khuyến mãi đang áp dụng', 'Gợi ý món ăn hôm nay', 'Gặp điều phối viên'];
-        }
+        text = 'Dạ, C.T Mart xin chào Quý khách. Em có thể hỗ trợ tìm sản phẩm, gợi ý món ăn, kiểm tra đơn hàng và tư vấn chính sách giao hàng 2h ạ.';
       }
     }
 
     return {
-      text,
+      text: this.sanitizePlainText(text),
       handoffRequested: false,
       productCard,
       quickOptions,

@@ -8,7 +8,7 @@ services:
   # Tự động nạp toàn bộ 16 schema CSDL và dữ liệu seed từ scripts/init-db.sql
   # ═══════════════════════════════════════════
   postgres:
-    image: postgres:15-alpine
+    image: pgvector/pgvector:pg15
     container_name: sfwms-postgres-ec2
     restart: always
     environment:

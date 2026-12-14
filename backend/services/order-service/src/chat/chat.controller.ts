@@ -2,11 +2,27 @@ import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Res } from '@
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { Response } from 'express';
 import { ChatService } from './chat.service';
+import { GeminiChatService } from './gemini-chat.service';
 
 @ApiTags('Chat Support & AI Co-Pilot')
 @Controller('chat')
 export class ChatController {
-  constructor(private readonly chatService: ChatService) {}
+  constructor(
+    private readonly chatService: ChatService,
+    private readonly geminiChatService: GeminiChatService,
+  ) {}
+
+  @Post('ops/ask')
+  @ApiOperation({ summary: 'Hỏi đáp AI Co-Pilot điều phối kho (pgvector RAG + Live Tools)' })
+  async askOpsCopilot(
+    @Body() body: { query: string; warehouseCode?: string; history?: Array<{ sender: string; text: string }> },
+  ) {
+    return this.geminiChatService.generateOpsReply(
+      body.query || '',
+      body.warehouseCode || 'WH-006',
+      body.history || [],
+    );
+  }
 
   @Post('sessions/init')
   @ApiOperation({ summary: 'Khởi tạo hoặc khôi phục phiên chat khách hàng' })

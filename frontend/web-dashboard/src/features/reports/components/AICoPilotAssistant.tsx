@@ -16,6 +16,19 @@ import {
   MapPin,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { useWarehouse } from '@/shared';
+import { getApiHost } from '@/shared/utils/apiConfig';
+
+const sanitizePlainText = (text: string): string => {
+  if (!text) return '';
+  return text
+    .replace(/\*\*(.*?)\*\*/gs, '$1')
+    .replace(/__(.*?)__/gs, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/\*\*/g, '')
+    .trim();
+};
 
 interface Message {
   id: string;
@@ -26,11 +39,12 @@ interface Message {
 }
 
 const QUICK_PROMPTS = [
-  'Tìm tài xế rảnh gần nhất',
-  'Kiểm tra lô hàng cận date 48h',
-  'Đối soát quỹ thu COD',
-  'Tóm tắt vận hành hôm nay',
-  'Quy trình lập chứng từ nhập kho',
+  'Kiểm tra lô hàng cận hạn cần xử lý',
+  'Tìm tài xế khả dụng hiện tại',
+  'Tổng hợp đơn hàng và đối soát COD',
+  'Kiểm tra nhiệt độ độ ẩm IoT các kệ',
+  'Tìm vị trí kệ của thịt gà hoặc cá',
+  'Quy trình soạn hàng Pick-to-Light A1-A3',
 ];
 
 export const AICoPilotAssistant: React.FC = () => {
@@ -38,13 +52,14 @@ export const AICoPilotAssistant: React.FC = () => {
   const [inputMessage, setInputMessage] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const navigate = useNavigate();
+  const { selectedWarehouse } = useWarehouse();
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const [messages, setMessages] = useState<Message[]>([
     {
       id: 'm-1',
       sender: 'AI',
-      text: 'Xin chào! Tôi là **Trợ Lý Điều Phối & Quản Trị Kho CityMart**. Tôi có thể hỗ trợ bạn tìm shipper khả dụng, kiểm tra lô hàng cận date, đối soát quỹ COD hoặc tra cứu báo cáo vận hành. Bạn cần hỗ trợ công việc gì?',
+      text: 'Xin chào! Tôi là Trợ Lý Điều Phối & Quản Trị Kho CityMart (tích hợp RAG pgvector & dữ liệu kho thời gian thực). Bạn có thể hỏi tôi về lô cận hạn, tồn kho từng kệ, tài xế, đối soát COD, nhiệt độ IoT hoặc quy trình vận hành. Bạn cần hỗ trợ gì?',
       timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
@@ -59,9 +74,9 @@ export const AICoPilotAssistant: React.FC = () => {
     }
   }, [messages, isOpen]);
 
-  const handleSendMessage = (textToSend?: string) => {
+  const handleSendMessage = async (textToSend?: string) => {
     const query = (textToSend || inputMessage).trim();
-    if (!query) return;
+    if (!query || isTyping) return;
 
     const userMsg: Message = {
       id: `usr-${Date.now()}`,
@@ -70,63 +85,61 @@ export const AICoPilotAssistant: React.FC = () => {
       timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
     };
 
-    setMessages(prev => [...prev, userMsg]);
+    const nextHistory = [...messages, userMsg];
+    setMessages(nextHistory);
     setInputMessage('');
     setIsTyping(true);
 
-    // Processing query
-    setTimeout(() => {
-      const lower = query.toLowerCase();
-      let aiResponseText = '';
-      let actionButtons: { label: string; action: () => void; color?: string }[] | undefined;
+    try {
+      const whCode = selectedWarehouse?.code && selectedWarehouse.code !== 'ALL' ? selectedWarehouse.code : 'WH-006';
+      const res = await fetch(`${getApiHost(3004)}/chat/ops/ask`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query,
+          warehouseCode: whCode,
+          history: nextHistory.slice(-10).map(m => ({ sender: m.sender, text: m.text })),
+        }),
+      });
 
-      if (lower.includes('tài xế') || lower.includes('shipper') || lower.includes('giao gấp') || lower.includes('rảnh')) {
-        aiResponseText = `**Kết quả định vị GPS đội xe:**\n\n• **Võ Minh Trí** (59-V1 888.99) - Cách Kho Gò Vấp **1.2 km** (Trạng thái: Sẵn sàng nhận đơn).\n• **Trần Quốc Bảo** (59-G2 678.90) - Cách Kho Gò Vấp **2.8 km** (Đang giao 1 đơn).\n\n*Khuyến nghị:* Điều phối tài xế **Võ Minh Trí** để đảm bảo thời gian nhận hàng dưới 8 phút.`;
-        actionButtons = [
-          { label: 'Mở Bảng Điều Phối', action: () => navigate('/order-dispatch'), color: '#0f766e' },
-          { label: 'Xem Bản Đồ Giám Sát', action: () => navigate('/transport-optimization'), color: '#0284c7' },
-        ];
-      } else if (lower.includes('cận date') || lower.includes('hạn dùng') || lower.includes('fefo') || lower.includes('hết hạn')) {
-        aiResponseText = `**Danh sách Lô Hàng Cận Hạn Sử Dụng (Ưu tiên xuất trước):**\n\n1. **Thịt heo xay CP** - Lô \`LOT-0828-C\` (Còn **2 ngày** - Tồn 15 khay).\n2. **Sữa tươi thanh trùng Đà Lạt Milk** - Lô \`LOT-0820-A\` (Còn **3 ngày** - Tồn 12 chai).\n3. **Rau xà lách thủy canh** - Lô \`LOT-0830-B\` (Còn **1 ngày** - Tồn 10 gói).\n\n*Hệ thống đã tự động gán ưu tiên xuất các lô này cho các đơn hàng tiếp theo.*`;
-        actionButtons = [
-          { label: 'Xem Sổ Nhập - Xuất - Tồn', action: () => navigate('/reports'), color: '#d97706' },
-          { label: 'Kiểm Tra Tồn Kho', action: () => navigate('/inventory'), color: '#0f766e' },
-        ];
-      } else if (lower.includes('phiếu thu') || lower.includes('cod') || lower.includes('đối soát') || lower.includes('tiền')) {
-        aiResponseText = `**Tổng hợp Quỹ Tiền Mặt COD trong ca:**\n\n• **Võ Minh Trí:** Thu hộ \`4.850.000đ\` (18 đơn hoàn tất) - *Đã nộp quỹ*\n• **Trần Quốc Bảo:** Thu hộ \`3.920.000đ\` (16 đơn) - *Đã nộp quỹ*\n• **Phạm Hoàng Nam:** Thu hộ \`3.450.000đ\` (14 đơn) - *Chờ thu ngân*\n\nTổng quỹ tiền mặt đã thu: **14.850.000đ**.`;
-        actionButtons = [
-          { label: 'Mở Sổ Quỹ & In Chứng Từ', action: () => navigate('/reports'), color: '#0f766e' },
-        ];
-      } else if (lower.includes('tóm tắt') || lower.includes('báo cáo') || lower.includes('vận hành') || lower.includes('hôm nay')) {
-        aiResponseText = `**Tóm Tắt Vận Hành Toàn Hệ Thống:**\n\n• **Tổng đơn hàng:** 48 đơn (Hoàn tất: **45 đơn**, Đang giao: **3 đơn**).\n• **Tỷ lệ đúng hạn OTIF:** **98.8%**.\n• **Doanh thu:** \`31.250.000đ\` (VAT 8%: \`2.314.815đ\`).\n• **Thời gian xử lý trung bình:** **28.5 phút/đơn**.\n• **Quãng đường di chuyển:** **108.4 km** toàn đội xe.`;
-        actionButtons = [
-          { label: 'Mở Trung Tâm Báo Cáo', action: () => navigate('/reports'), color: '#0f766e' },
-        ];
-      } else if (lower.includes('nhập kho') || lower.includes('xuất kho') || lower.includes('chứng từ') || lower.includes('misa')) {
-        aiResponseText = `**Quy Trình Nghiệp Vụ Kho Vận:**\n\n1. **Nhập Kho (Mẫu 01-VT):** Hỗ trợ 4 hình thức: *Nhập mua NCC, Khách hàng trả lại, Điều chuyển nội bộ, Nhập kiểm kê thừa*.\n2. **Xuất Kho (Mẫu 02-VT):** Hỗ trợ: *Xuất bán hàng FEFO, Xuất điều chuyển, Trả hàng NCC, Xuất tiêu hủy sản phẩm*.\n\nBạn có thể lập phiếu mới hoặc in chứng từ trực tiếp ngay bây giờ.`;
-        actionButtons = [
-          { label: 'Quản Lý Nhập Kho', action: () => navigate('/inbound-orders'), color: '#0f766e' },
-          { label: 'Quản Lý Xuất Kho', action: () => navigate('/outbound-orders'), color: '#0284c7' },
-        ];
-      } else {
-        aiResponseText = `Đã ghi nhận yêu cầu: "${query}".\n\nBạn có thể thực hiện nhanh các tác vụ: **Điều phối đơn hàng**, **Kiểm tra tồn kho theo hạn dùng (FEFO)**, **In chứng từ xuất nhập kho** hoặc **Xem báo cáo doanh thu**.`;
-        actionButtons = [
-          { label: 'Điều Phối Đơn Hàng', action: () => navigate('/order-dispatch'), color: '#0f766e' },
-          { label: 'Xem Báo Cáo Vận Hành', action: () => navigate('/reports'), color: '#0284c7' },
-        ];
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
       }
+
+      const data = await res.json();
+      const actionButtons = Array.isArray(data.suggestedRoutes)
+        ? data.suggestedRoutes.map((r: any) => ({
+            label: r.label,
+            action: () => navigate(r.path),
+            color: r.color || '#0f766e',
+          }))
+        : undefined;
 
       const aiMsg: Message = {
         id: `ai-${Date.now()}`,
         sender: 'AI',
-        text: aiResponseText,
+        text: sanitizePlainText(data.text || 'Chưa có phản hồi từ hệ thống AI.'),
         timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
         actionButtons,
       };
-
       setMessages(prev => [...prev, aiMsg]);
+    } catch (err: any) {
+      const errMsg: Message = {
+        id: `ai-${Date.now()}`,
+        sender: 'AI',
+        text: sanitizePlainText(
+          `Không thể kết nối tới Trợ lý AI (${err?.message || 'Lỗi mạng'}). Bạn có thể mở trực tiếp mục Tồn kho, Điều phối đơn hoặc Báo cáo để kiểm tra số liệu.`,
+        ),
+        timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+        actionButtons: [
+          { label: 'Kiểm Tra Tồn Kho', action: () => navigate('/inventory'), color: '#0f766e' },
+          { label: 'Điều Phối Đơn Hàng', action: () => navigate('/order-dispatch'), color: '#0284c7' },
+        ],
+      };
+      setMessages(prev => [...prev, errMsg]);
+    } finally {
       setIsTyping(false);
-    }, 450);
+    }
   };
 
   return (

@@ -78,6 +78,8 @@ export default function CustomerFloatingActions() {
       text: "Xin chào quý khách! Tôi là Trợ lý AI C.T Mart. Tôi có thể hỗ trợ quý khách tìm kiếm sản phẩm, kiểm tra đơn hàng, tư vấn chính sách giao hàng 2h hoặc kết nối trực tiếp với Điều phối viên / Nhân viên hỗ trợ bất cứ lúc nào!",
       time: "Vừa xong",
       options: [
+        "Gợi ý nguyên liệu nấu lẩu thái",
+        "Món ngon tiết kiệm dưới 50k",
         "Tra cứu tình trạng đơn hàng",
         "Sản phẩm khuyến mãi hôm nay",
         "Chính sách giao hàng 2h",
