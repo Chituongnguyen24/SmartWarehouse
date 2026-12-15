@@ -23,6 +23,7 @@ import {
   BarcodeFormat,
   DecodeHintType,
 } from '@zxing/library';
+import { Camera as CapacitorCamera } from '@capacitor/camera';
 
 export type ScannerType = 'PICKING' | 'LOOKUP' | 'INBOUND' | 'PACKING';
 
@@ -217,21 +218,35 @@ export const CameraScannerModal: React.FC<Props> = ({
 
     const initScanner = async () => {
       try {
+        // Yêu cầu quyền Camera runtime trên Android (Capacitor) trước khi mở WebRTC stream
+        try {
+          await CapacitorCamera.requestPermissions({ permissions: ['camera'] });
+        } catch (permErr) {
+          // Bỏ qua nếu đang chạy trên trình duyệt web thông thường
+        }
+
         const reader = new BrowserMultiFormatReader(scanHints);
         readerRef.current = reader;
 
         if (!videoRef.current) return;
 
-        // Tối ưu hóa cực mạnh cho máy yếu: Giới hạn độ phân giải 640x480 và 15-20fps
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: 'environment',
-            width: { ideal: 640, max: 800 },
-            height: { ideal: 480, max: 600 },
-            frameRate: { ideal: 15, max: 20 },
-          },
-          audio: false,
-        });
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: 'environment' },
+              width: { ideal: 640 },
+              height: { ideal: 480 },
+            },
+            audio: false,
+          });
+        } catch {
+          // Fallback nếu thiết bị không hỗ trợ constraint chi tiết
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false,
+          });
+        }
 
         if (!isSubscribed) {
           stream.getTracks().forEach(t => t.stop());
@@ -241,6 +256,10 @@ export const CameraScannerModal: React.FC<Props> = ({
         streamRef.current = stream;
         videoRef.current.srcObject = stream;
         await videoRef.current.play().catch(() => {});
+
+        if (isSubscribed) {
+          setHasPermission(true);
+        }
 
         await reader.decodeFromStream(
           stream,
@@ -261,10 +280,6 @@ export const CameraScannerModal: React.FC<Props> = ({
             }
           }
         );
-
-        if (isSubscribed) {
-          setHasPermission(true);
-        }
       } catch (err) {
         if (isSubscribed) {
           setHasPermission(false);
