@@ -536,7 +536,7 @@ export const StockLookup: React.FC = () => {
 
     const now = Date.now();
 
-    return lots.map(lot => {
+    return lots.map((lot, idx) => {
       const cleanSku = (lot.sku || '').replace(/^LOT-/, '').trim();
       const lotMatch = (lot.lotCode || '').match(/LOT-(EM-\d+)/i) || (lot.lotCode || '').match(/LOT-([A-Z0-9_-]+)-WH/i);
       const extractedSku = lotMatch ? lotMatch[1] : null;
