@@ -1737,13 +1737,14 @@ export default function OrderDispatch() {
         }).catch(err => console.warn('Could not create disposal outbound order:', err));
       }
 
+      const outboundRef = order?.orderCode || cleanId;
       await Promise.all([
         fetch(`${ORDER_API}/sync-status/${cleanId}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ status: 'CANCELLED', cancelledBy: 'STAFF', note: summaryNote }),
         }).catch(() => {}),
-        fetch(`${OUTBOUND_API}/outbound-orders/${cleanId}/status`, {
+        fetch(`${OUTBOUND_API}/outbound-orders/${outboundRef}/status`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ status: 'CANCELLED', notes: summaryNote }),
@@ -3366,15 +3367,26 @@ export default function OrderDispatch() {
                               <button
                                 onClick={async () => {
                                   const cleanId = order.id.replace(/^ECOMM-/, '').replace(/^OB-/, '');
-                                  await fetch(`${ORDER_API}/sync-status/${cleanId}`, {
-                                    method: 'PUT',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({
-                                      status: 'CANCELLED',
-                                      cancelledBy: 'STAFF',
-                                      note: `[ĐÃ TRẢ HÀNG LÊN KỆ] Đã thu hồi hàng hủy muộn trả về kệ cũ`,
-                                    }),
-                                  }).catch(() => {});
+                                  const outboundRef = order.orderCode || cleanId;
+                                  await Promise.all([
+                                    fetch(`${ORDER_API}/sync-status/${cleanId}`, {
+                                      method: 'PUT',
+                                      headers: { 'Content-Type': 'application/json' },
+                                      body: JSON.stringify({
+                                        status: 'CANCELLED',
+                                        cancelledBy: 'STAFF',
+                                        note: `[ĐÃ TRẢ HÀNG LÊN KỆ] Đã thu hồi hàng hủy muộn trả về kệ cũ`,
+                                      }),
+                                    }).catch(() => {}),
+                                    fetch(`${OUTBOUND_API}/outbound-orders/${outboundRef}/status`, {
+                                      method: 'PATCH',
+                                      headers: { 'Content-Type': 'application/json' },
+                                      body: JSON.stringify({
+                                        status: 'CANCELLED',
+                                        notes: `[ĐÃ TRẢ HÀNG LÊN KỆ] Đã thu hồi hàng hủy muộn trả về kệ cũ`,
+                                      }),
+                                    }).catch(() => {}),
+                                  ]);
                                   showToast(`Đã xác nhận thu hồi hàng đơn #${order.orderCode} trả lại lên kệ.`, 'success');
                                   fetchAllData();
                                 }}

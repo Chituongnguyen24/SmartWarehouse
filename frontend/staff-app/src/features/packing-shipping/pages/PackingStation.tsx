@@ -190,6 +190,16 @@ export const PackingStation: React.FC = () => {
       
       const isOrderReadyForPacking = (ord: any) => {
         const s = (ord.status || '').toUpperCase();
+        // Tuyệt đối loại bỏ các đơn đã hủy, giao thất bại hoặc đã hoàn kho (kể cả khi còn lưu localStorage)
+        if (['CANCELLED', 'CANCELED', 'RETURNED', 'RETURN_TO_WAREHOUSE', 'FAILED_DELIVERY'].includes(s)) {
+          try {
+            localStorage.removeItem(`citymart_order_ready_pack_${ord.id}`);
+            localStorage.removeItem(`citymart_order_ready_pack_${ord.orderCode}`);
+            localStorage.removeItem(`citymart_order_packed_${ord.id}`);
+            localStorage.removeItem(`citymart_order_packed_${ord.orderCode}`);
+          } catch {}
+          return false;
+        }
         // If already packed/shipped/confirmed/ready for delivery
         if (['PACKED', 'CONFIRMED', 'SHIPPED', 'DELIVERED', 'COMPLETED', 'READY_FOR_DELIVERY'].includes(s)) return true;
         // If status is explicitly PICKED or PACKING
