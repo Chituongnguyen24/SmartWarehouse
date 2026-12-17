@@ -32,8 +32,9 @@ export const useCartStore = create<CartState>()(
       items: [],
       
       addToCart: (newItem) => set((state) => {
+        const safeProductId = String(newItem.productId || newItem.sku || Date.now());
         // Generate a unique ID based on product ID and variant
-        const cartItemId = newItem.variant ? `${newItem.productId}-${newItem.variant}` : newItem.productId;
+        const cartItemId = newItem.variant ? `${safeProductId}-${newItem.variant}` : safeProductId;
         
         // Check if item already exists in cart
         const existingItemIndex = state.items.findIndex(item => item.id === cartItemId);
@@ -45,7 +46,7 @@ export const useCartStore = create<CartState>()(
           return { items: updatedItems };
         } else {
           // If not exists, add new item
-          return { items: [...state.items, { ...newItem, id: cartItemId }] };
+          return { items: [...state.items, { ...newItem, productId: safeProductId, id: cartItemId }] };
         }
       }),
       
