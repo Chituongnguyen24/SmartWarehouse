@@ -50,6 +50,7 @@ const ORDER_API = `${getApiHost(3004)}/orders`;
 const OUTBOUND_API = getApiHost(3007);
 const WAREHOUSE_API = getApiHost(3005);
 const INBOUND_API = getApiHost(3006);
+const INVENTORY_API = getApiHost(3011);
 const IOT_API = getApiHost(3002);
 
 export { DEFAULT_VERIFIED_POD_PHOTO, resolvePodUrl } from '@/shared/utils/podUtils';
@@ -1683,8 +1684,20 @@ export default function OrderDispatch() {
       const orderCode = order?.orderCode || `OB-${cleanId}`;
       const summaryNote = `Đã xử lý hàng hoàn: ${goodItems.reduce((s, x) => s + x.expectedQuantity, 0)} SP đạt chuẩn nhập lại kho, ${damagedItems.reduce((s, x) => s + x.quantity, 0)} SP hư hỏng tiêu hủy.`;
 
-      // 1. Tạo phiếu nhập hàng hoàn (RET-...) cho các sản phẩm Đạt chuẩn
+      // 1. Cộng lại tồn kho thực tế cho hàng Đạt chuẩn + Tạo phiếu nhập hàng hoàn (RET-...)
       if (order && goodItems.length > 0) {
+        const whCode = order.warehouseCode || activeWh || 'WH-006';
+        await fetch(`${INVENTORY_API}/inventory/release`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            items: goodItems.map(g => ({ sku: g.sku, quantity: g.expectedQuantity })),
+            warehouseId: whCode,
+            orderId: orderCode,
+            reason: `Hoàn kho hàng đạt chuẩn từ đơn ${orderCode}`,
+          }),
+        }).catch(err => console.warn('Could not restore inventory for returned order:', err));
+
         const returnOrderCode = `RET-${orderCode.replace(/^RET-/, '')}`;
         await fetch(`${INBOUND_API}/inbound-orders`, {
           method: 'POST',
@@ -1695,8 +1708,8 @@ export default function OrderDispatch() {
             supplierName: `Khách hàng trả lại (${order.customerName || (order as any).requesterName || 'Khách hàng'})`,
             invoiceNumber: orderCode,
             delivererName: order.assignedDriverName || 'Tài xế giao hàng',
-            warehouseCode: order.warehouseCode || activeWh || 'WH-006',
-            status: 'PENDING',
+            warehouseCode: whCode,
+            status: 'COMPLETED',
             packingNote: `[HÀNG HOÀN ĐẠT CHUẨN] Lý do hoàn: ${order.failureReason || 'Khách không nhận'} | ${summaryNote}`,
             destinationStation: 'STORAGE_SHELF',
             items: goodItems,
