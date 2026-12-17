@@ -40,63 +40,69 @@ const cleanOutboundProductName = (name?: string): string =>
 
 const resolveOutboundShelfTier = (
   item: { slotId?: string | null; productName?: string; sku?: string },
-  idx = 0
+  _idx = 0
 ): OutboundShelfTierLoc => {
-  const rawCombined = `${item.slotId || ''} ${item.productName || ''} ${item.sku || ''}`.toUpperCase();
+  const slotRaw = String(item.slotId || '').toUpperCase().trim();
+  const rawCombined = `${slotRaw} ${item.productName || ''} ${item.sku || ''}`.toUpperCase();
 
-  let rack: DemoRackLetter | null = null;
-  let tier: DemoTierNumber | null = null;
+  let shortCode = '';
+  let hwShelfCode: DemoIotShelfCode = 'A1';
 
-  const tierMatch = rawCombined.match(/(?:^|[^A-Z0-9])([ABC])[-_ ]*T([12])(?=$|[^0-9])/);
-  if (tierMatch) {
-    rack = tierMatch[1] as DemoRackLetter;
-    tier = Number(tierMatch[2]) as DemoTierNumber;
-  }
+  const coldMatch = slotRaw.match(/COLD[-_ ]*SHELF[-_ ]*0?([123])/);
+  const frozenMatch = slotRaw.match(/FROZEN[-_ ]*SHELF[-_ ]*0?([1234])/);
+  const dryMatch = slotRaw.match(/DRY[-_ ]*SHELF[-_ ]*0?([1234])/);
+  const directMatch = slotRaw.match(/(?:^|[^A-Z0-9])([ABC])[-_ ]*T?0?([123])(?=$|[^0-9])/);
 
-  if (!rack) {
-    const legacyHyphen = rawCombined.match(/(?:^|[^A-Z0-9])(A1|A2|A3)[-_ ]+0?([123])(?=$|[^0-9])/);
-    if (legacyHyphen) {
-      const token = legacyHyphen[1];
-      const subNum = Number(legacyHyphen[2]);
-      if (token === 'A1') rack = 'A';
-      else if (token === 'A2') rack = 'B';
-      else rack = 'C';
-      tier = subNum === 2 ? 2 : 1;
+  if (coldMatch) {
+    shortCode = `A${coldMatch[1]}`;
+    hwShelfCode = shortCode as DemoIotShelfCode;
+  } else if (frozenMatch) {
+    const n = Number(frozenMatch[1]);
+    shortCode = n === 1 ? 'B1' : n === 2 ? 'B2' : n === 3 ? 'C1' : 'C2';
+    hwShelfCode = n <= 2 ? 'A2' : 'A3';
+  } else if (dryMatch) {
+    const n = Number(dryMatch[1]);
+    shortCode = n === 1 ? 'C1' : n === 2 ? 'C2' : n === 3 ? 'B1' : 'B2';
+    hwShelfCode = n <= 2 ? 'A3' : 'A2';
+  } else if (directMatch) {
+    shortCode = `${directMatch[1]}${directMatch[2]}`;
+    if (shortCode === 'A1' || shortCode === 'A2' || shortCode === 'A3') {
+      hwShelfCode = shortCode as DemoIotShelfCode;
+    } else if (directMatch[1] === 'B') {
+      hwShelfCode = 'A2';
+    } else if (directMatch[1] === 'C') {
+      hwShelfCode = 'A3';
     } else {
-      const directMatch = rawCombined.match(/(?:^|[^A-Z0-9])([ABC])([12])(?=$|[^0-9])/);
-      if (directMatch) {
-        rack = directMatch[1] as DemoRackLetter;
-        tier = Number(directMatch[2]) as DemoTierNumber;
-      }
+      hwShelfCode = 'A1';
+    }
+  } else {
+    const text = rawCombined.toLowerCase();
+    if (/thịt|heo|bò|gà|cá|tôm|hải sản|xúc xích|chả/.test(text)) {
+      shortCode = 'A1';
+      hwShelfCode = 'A1';
+    } else if (/sữa|trứng|phô mai|bơ|yogurt|sữa chua|nước/.test(text)) {
+      shortCode = 'A2';
+      hwShelfCode = 'A2';
+    } else if (/rau|củ|cà|xà lách|táo|cam|nấm|trái|dưa|bắp|bầu/.test(text)) {
+      shortCode = 'A3';
+      hwShelfCode = 'A3';
+    } else {
+      shortCode = 'C1';
+      hwShelfCode = 'A3';
     }
   }
 
-  if (!rack) {
-    const text = `${item.productName || ''} ${item.sku || ''}`.toLowerCase();
-    if (/thịt|heo|bò|gà|cá|tôm|hải sản|xúc xích|chả/.test(text)) rack = 'A';
-    else if (/sữa|trứng|phô mai|bơ|yogurt|sữa chua|nước/.test(text)) rack = 'B';
-    else if (/rau|củ|cà|xà lách|táo|cam|nấm|trái|dưa|bắp/.test(text)) rack = 'C';
-    else rack = (['A', 'B', 'C'] as DemoRackLetter[])[idx % 3];
-  }
-
-  if (!tier) {
-    tier = ((idx % 2) + 1) as DemoTierNumber;
-  }
-
-  const hwMap: Record<DemoRackLetter, DemoIotShelfCode> = {
-    A: 'A1',
-    B: 'A2',
-    C: 'A3',
-  };
+  const rack = (shortCode[0] as DemoRackLetter) || 'A';
+  const tier = (Number(shortCode[1]) === 2 ? 2 : 1) as DemoTierNumber;
 
   return {
     rack,
     rackLabel: `Kệ ${rack}`,
     tier,
-    tierLabel: `${rack}${tier}`,
-    fullLabel: `${rack}${tier}`,
-    shortCode: `${rack}${tier}`,
-    hwShelfCode: hwMap[rack],
+    tierLabel: shortCode,
+    fullLabel: shortCode,
+    shortCode,
+    hwShelfCode,
   };
 };
 
