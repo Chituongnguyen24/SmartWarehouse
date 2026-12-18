@@ -310,14 +310,16 @@ export default function OrderHistoryPage() {
       const prodInfo = productsMap[item.productId] || (item.sku ? productsMap[item.sku] : null);
       const img = prodInfo?.imageUrl || item.imageUrl || "";
       const price = typeof item.price === "string" ? parseFloat(item.price) : item.price;
+      const resolvedProductId = String(item.productId || prodInfo?.id || item.sku || prodInfo?.sku || item.id || "");
+      if (!resolvedProductId) return;
 
       addToCart({
-        productId: item.productId,
-        name: item.productName,
+        productId: resolvedProductId,
+        name: item.productName || prodInfo?.name || "Sản phẩm C.T Mart",
         price: isNaN(price) ? 50000 : price,
         quantity: item.quantity || 1,
         image: img,
-        sku: item.sku
+        sku: item.sku || prodInfo?.sku || resolvedProductId
       });
       addedCount += (item.quantity || 1);
     });

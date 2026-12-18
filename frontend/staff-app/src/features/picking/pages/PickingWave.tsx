@@ -832,38 +832,20 @@ export const PickingWave: React.FC = () => {
           return;
         }
 
-        const { isOrderFullyPicked, remainingIotItems, totalIotCount } = await markItemPickedByIot(currentItem);
+        // Ấn định vị kệ / bấm STOP chỉ tắt đèn dẫn đường & báo đã đến kệ, KHÔNG tự tính là đã lấy hàng
+        setArrivedShelf(currentItem.shelfLocation || session.shelfCode);
+        setActiveLocatingShelf(null);
+        guidedSessionRef.current = null;
+        setGuidedIotSession(null);
+        setIsAutoIotEnabled(false);
+        voiceAssistant.playTone('SUCCESS');
 
-        if (remainingIotItems.length > 0) {
-          const nextItem = remainingIotItems[0];
-          const nextShelf = extractDemoIotShelf(nextItem.shelfLocation);
-          const nextStep = totalIotCount - remainingIotItems.length + 1;
-
-          setToastMessage({
-            type: 'SUCCESS',
-            text: `Đã xác nhận lấy hàng tại Kệ ${session.shelfCode} (${session.productName}). Chuyển sang Kệ ${nextShelf}: ${nextItem.productName}.`,
-          });
-
-          iotTransitionTimerRef.current = setTimeout(() => {
-            iotTransitionTimerRef.current = null;
-            isTransitioningIotRef.current = false;
-            activateGuidedIotForItem(nextItem, nextStep, totalIotCount);
-          }, 650);
-        } else {
-          isTransitioningIotRef.current = false;
-          if (isOrderFullyPicked) {
-            setToastMessage({
-              type: 'SUCCESS',
-              text: `Hoàn thành lấy toàn bộ sản phẩm đơn ${session.orderCode}. Đơn đã sẵn sàng chuyển sang Đóng gói.`,
-            });
-          } else {
-            setToastMessage({
-              type: 'SUCCESS',
-              text: `Đã lấy xong toàn bộ sản phẩm trên 3 kệ IoT (A1–A3) của đơn ${session.orderCode}.`,
-            });
-          }
-          setTimeout(() => setToastMessage(null), 4500);
-        }
+        setToastMessage({
+          type: 'SUCCESS',
+          text: `Đã đến Kệ ${session.shelfCode} (${session.productName}). Vui lòng quét Barcode/QR để xác nhận lấy hàng!`,
+        });
+        setTimeout(() => setToastMessage(null), 4000);
+        isTransitioningIotRef.current = false;
       } catch (err) {
         console.warn('completeCurrentGuidedStepAndAdvance error:', err);
         isTransitioningIotRef.current = false;

@@ -411,8 +411,8 @@ export default function CheckoutPage() {
         discount,
         totalAmount: total,
         items: cartItems.map(item => ({
-          productId: item.productId || item.id,
-          sku: item.sku || item.productId || item.id,
+          productId: String(item.productId || item.id || item.sku || ''),
+          sku: String(item.sku || item.productId || item.id || ''),
           productName: item.name,
           quantity: item.quantity,
           price: item.price

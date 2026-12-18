@@ -113,6 +113,18 @@ export class InventoryController {
     });
   }
 
+  @Post('release')
+  @ApiOperation({ summary: 'Restore/release stock back to warehouse lots (e.g. returned orders)' })
+  async releaseStock(
+    @Body() body: { items: { sku: string; quantity: number }[]; warehouseId?: string; orderId?: string; reason?: string },
+  ) {
+    if (!body?.items || body.items.length === 0) {
+      return { restored: false, message: 'No items to release' };
+    }
+    await this.inventoryService.releaseInventory(body.items, body.warehouseId, body.orderId, body.reason);
+    return { restored: true, message: 'Inventory restored successfully' };
+  }
+
   @Delete('lots/:id')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.WAREHOUSE_MANAGER, UserRole.ADMIN)
