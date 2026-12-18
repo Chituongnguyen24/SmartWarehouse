@@ -7,6 +7,9 @@
 .vscode/
 .idea/
 
+# Local ESP32 Wi-Fi password
+esp32_env_monitor/wifi_secrets.h
+
 # OS files
 .DS_Store
 Thumbs.db

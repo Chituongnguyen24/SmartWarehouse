@@ -1,3 +1,4 @@
+import { ProductQuantities1797500000000 } from './quantities';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -23,6 +24,8 @@ import { AuthModule } from './auth/auth.module';
         password: config.get<string>('DB_PASSWORD', 'postgres'),
         database: config.get<string>('DB_NAME', 'sfwms_product'),
         entities: [Product, Category, Voucher],
+        migrations: [ProductQuantities1797500000000],
+        migrationsRun: true,
         synchronize: true,
       }),
     }),

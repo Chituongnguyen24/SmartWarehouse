@@ -1,3 +1,4 @@
+import { amountColumn } from '../../quantities';
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, Index } from 'typeorm';
 
 export enum LotStatus {
@@ -10,6 +11,9 @@ export enum LotStatus {
 @Index(['warehouseCode', 'expiryDate'])
 @Index(['productId'])
 export class Lot {
+  @Column({ name: 'batch_number', nullable: true })
+  batchNumber?: string;
+
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
@@ -29,10 +33,10 @@ export class Lot {
   @Column({ name: 'expiry_date', type: 'timestamp' })
   expiryDate: Date;
 
-  @Column({ type: 'int' })
+  @Column(amountColumn)
   quantity: number;
 
-  @Column({ name: 'remaining_qty', type: 'int' })
+  @Column({ ...amountColumn, name: 'remaining_qty' })
   remainingQty: number;
 
   @Column()

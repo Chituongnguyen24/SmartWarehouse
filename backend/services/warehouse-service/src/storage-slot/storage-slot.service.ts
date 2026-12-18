@@ -41,6 +41,21 @@ export class StorageSlotService implements OnModuleInit {
     }
   }
 
+  async receivingSlots(warehouseCode: string) {
+    return this.slotRepository.createQueryBuilder('slot')
+      .innerJoin('slot.shelf', 'shelf')
+      .innerJoin('shelf.zone', 'zone')
+      .innerJoin('zone.warehouse', 'warehouse')
+      .where('warehouse.code = :warehouseCode', { warehouseCode })
+      .andWhere('warehouse.isActive = true AND zone.isActive = true AND shelf.isDeleted = false')
+      .andWhere("slot.status = 'EMPTY' AND slot.lotId IS NULL")
+      .select('slot.code', 'code')
+      .addSelect('zone.type', 'zone')
+      .addSelect('warehouse.code', 'warehouseCode')
+      .addSelect('slot.maxWeightKg - slot.currentWeightKg', 'availableKg')
+      .orderBy('slot.code', 'ASC').getRawMany();
+  }
+
   async findAll(zoneCode?: string): Promise<StorageSlot[]> {
     if (zoneCode) {
       const zone = await this.zoneService.findByCode(zoneCode);

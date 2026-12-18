@@ -1,3 +1,4 @@
+import { InboundQuantities1797500000000 } from './quantities';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -19,6 +20,8 @@ import { InboundOrderItem } from './inbound-order/inbound-order-item.entity';
         password: config.get<string>('DB_PASSWORD', 'postgres'),
         database: config.get<string>('DB_NAME', 'sfwms_inbound'),
         entities: [InboundOrder, InboundOrderItem],
+        migrations: [InboundQuantities1797500000000],
+        migrationsRun: true,
         synchronize: true,
       }),
     }),

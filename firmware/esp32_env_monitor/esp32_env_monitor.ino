@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <WiFi.h>
+#include "wifi_config.h"
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 #include <Wire.h>
@@ -38,9 +39,6 @@
 // =========================================================================
 
 // ================= CẤU HÌNH WIFI & MQTT =================
-const char* WIFI_SSID     = "Bao Hoa";        // WiFi 2.4GHz
-const char* WIFI_PASSWORD = "hoabao8420";     // Mật khẩu WiFi
-
 const char* MQTT_SERVER   = "broker.emqx.io";
 const int   MQTT_PORT     = 1883;
 
@@ -366,7 +364,7 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
 
 // ================= WIFI & MQTT =================
 void connectWiFi() {
-  if (WiFi.status() == WL_CONNECTED) return;
+  if (!WIFI_PASSWORD[0] || WiFi.status() == WL_CONNECTED) return;
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   int tries = 0;

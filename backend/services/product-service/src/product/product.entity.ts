@@ -1,3 +1,4 @@
+import { amountColumn } from '../quantities';
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn } from 'typeorm';
 
 export enum StorageType {
@@ -70,7 +71,7 @@ export class Product {
   @Column({ name: 'sold_count', default: 0 })
   soldCount: number;
 
-  @Column({ default: 0 })
+  @Column({ ...amountColumn, default: 0 })
   stock: number;
 
   @Column({ name: 'is_expired', default: false })

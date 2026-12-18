@@ -91,7 +91,8 @@ $port.RtsEnable = $false
 $port.Open()
 [Console]::Out.WriteLine("[SERIAL_CONNECTED]$portName")
 [Console]::Out.Flush()
-$stdin = [Console]::In
+# Console.In blocks on ReadLineAsync in Windows PowerShell, freezing serial input between commands.
+$stdin = [System.IO.StreamReader]::new([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)
 $readTask = $stdin.ReadLineAsync()
 while ($port.IsOpen) {
   while ($port.BytesToRead -gt 0) {
