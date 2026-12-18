@@ -45,6 +45,11 @@ interface CustomerOrder {
   assignedDriverName?: string;
   assignedDriverPhone?: string;
   assignedDriverPlate?: string;
+  isPaid?: boolean;
+  transactionId?: string;
+  refundStatus?: string;
+  refundAmount?: number | string;
+  refundReference?: string;
   cancelReason?: string;
   cancelledBy?: string;
   cancelledAt?: string;
@@ -169,6 +174,8 @@ export default function OrderHistoryPage() {
               ...o,
               ...(data.order || data),
               status: (data.status || data.order?.status || o.status || "").toUpperCase(),
+              refundStatus: data.refundStatus || o.refundStatus,
+              refundAmount: data.refundAmount ?? o.refundAmount,
               cancelReason: data.cancelReason || o.cancelReason,
               cancelled_at: data.cancelledAt || o.cancelled_at,
             };
@@ -334,7 +341,7 @@ export default function OrderHistoryPage() {
   const canCancelOrder = (status?: string): boolean => {
     if (!status) return false;
     const s = status.toUpperCase();
-    return !["DELIVERING", "COMPLETED", "DELIVERED", "CANCELLED", "FAILED_DELIVERY", "RETURN_TO_WAREHOUSE"].includes(s);
+    return ["PENDING", "PROCESSING", "PICKING", "PACKING", "WAITING_TRANSFER"].includes(s);
   };
 
   // Action: Open Cancel Order Modal
@@ -376,24 +383,10 @@ export default function OrderHistoryPage() {
       });
 
       if (res.ok) {
-        showToast("Đã hủy đơn hàng thành công và cập nhật tới bộ phận kho.");
-        const nowIso = new Date().toISOString();
-        
-        // Cập nhật state cục bộ ngay lập tức (Zero-latency Optimistic UI)
-        setOrders(prev =>
-          prev.map(o =>
-            o.id === cancellingOrder.id
-              ? { ...o, status: "CANCELLED", cancelReason: reasonText, cancelledAt: nowIso, cancelledBy: "CUSTOMER" }
-              : o
-          )
-        );
-
-        if (selectedOrder?.id === cancellingOrder.id) {
-          setSelectedOrder(prev =>
-            prev ? { ...prev, status: "CANCELLED", cancelReason: reasonText, cancelledAt: nowIso, cancelledBy: "CUSTOMER" } : null
-          );
-        }
-
+        const saved: CustomerOrder = await res.json();
+        showToast(saved.refundStatus === 'SIMULATED_REFUNDED' ? 'Đã hủy đơn và hoàn tiền mô phỏng.' : 'Đã hủy đơn hàng.');
+        setOrders(prev => prev.map(o => o.id === saved.id ? { ...o, ...saved } : o));
+        setSelectedOrder(prev => prev?.id === saved.id ? { ...prev, ...saved } : prev);
         setCancellingOrder(null);
         setCancelCustomReason("");
       } else {
@@ -609,6 +602,9 @@ export default function OrderHistoryPage() {
                   })}
                 </div>
 
+                {order.refundStatus && <p className="px-5 py-3 text-sm font-semibold text-emerald-800">
+                  {order.refundStatus === 'SIMULATED_REFUNDED' ? 'Đã hoàn tiền mô phỏng' : 'Chờ hoàn tiền'} · {formatPrice(order.refundAmount || 0)}
+                </p>}
                 {/* Order Bottom Card */}
                 <div className="px-5 py-4 border-t border-slate-100 bg-slate-50/50 flex flex-wrap justify-between items-center gap-4">
                   <div className="text-xs text-slate-500 flex items-center gap-2">
@@ -885,6 +881,10 @@ export default function OrderHistoryPage() {
                     <CreditCard size={14} className="text-emerald-700" /> Thanh toán & Giao hàng
                   </div>
                   <div className="text-xs text-slate-700 space-y-1.5">
+                    {selectedOrder.refundStatus && <p className="font-semibold text-emerald-800">
+                      {selectedOrder.refundStatus === 'SIMULATED_REFUNDED' ? 'Đã hoàn tiền mô phỏng' : 'Chờ hoàn tiền'} · {formatPrice(selectedOrder.refundAmount || 0)}
+                      <br />{selectedOrder.refundReference}
+                    </p>}
                     <div className="flex justify-between">
                       <span className="text-slate-500">Phương thức:</span>
                       <strong className="text-slate-800 uppercase font-mono">{selectedOrder.paymentMethod === 'cod' ? 'Thanh toán khi nhận (COD)' : selectedOrder.paymentMethod || 'COD'}</strong>
@@ -1048,15 +1048,14 @@ export default function OrderHistoryPage() {
 
             {/* Modal Body */}
             <div className="p-6 space-y-4">
-              {/* Alert if order is in processing/picking/packing */}
-              {['PROCESSING', 'PICKING', 'PACKING', 'PACKED', 'CONFIRMED', 'READY_FOR_DELIVERY', 'WAITING_TRANSFER'].includes(cancellingOrder.status?.toUpperCase()) && (
-                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 leading-relaxed flex items-start gap-2.5">
-                  <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5" />
-                  <div>
-                    <strong>Lưu ý:</strong> Đơn hàng đang trong quy trình xử lý tại kho ({cancellingOrder.assignedWarehouseName || 'Kho trung tâm'}). Khi quý khách hủy đơn, hệ thống sẽ tự động gửi lệnh dừng xử lý và hoàn trả các sản phẩm về lại kệ kho.
-                  </div>
-                </div>
-              )}
+              <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 leading-relaxed">
+                Kho sẽ dừng xử lý nếu đơn chưa đóng gói xong.
+                {cancellingOrder.isPaid && cancellingOrder.paymentMethod?.toLowerCase() !== 'cod'
+                  ? <strong className="block mt-1">{/^TXN\d{8}$/.test(cancellingOrder.transactionId || '')
+                    ? 'Hoàn tiền mô phỏng' : 'Ghi nhận yêu cầu hoàn tiền'} · {formatPrice(cancellingOrder.totalAmount)}
+                    {' qua '}{cancellingOrder.paymentMethod?.toUpperCase()}</strong>
+                  : <p>Đơn chưa thu tiền nên không phát sinh hoàn tiền.</p>}
+              </div>
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-2">

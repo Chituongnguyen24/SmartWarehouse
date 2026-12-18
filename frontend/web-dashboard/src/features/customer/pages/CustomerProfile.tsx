@@ -198,7 +198,6 @@ const CustomerProfile: React.FC = () => {
                       setEditName(user?.name || '');
                       setEditEmail(user?.email || '');
                       setEditPhone(user?.phone || '');
-                      setEditPassword('');
                     }}
                     style={{
                       flex: 1, padding: '10px', borderRadius: '6px', border: '1px solid #cbd5e1',

@@ -4,6 +4,15 @@ import { InboundOrderItem } from './inbound-order-item.entity';
 
 @Entity('inbound_orders')
 export class InboundOrder {
+  @Column({ type: 'uuid', nullable: true })
+  purchaseOrderId: string;
+
+  @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
+  history: { at: string; actor: string; actorId: string; role: string; action: string; detail: string }[];
+
+  @Column({ nullable: true })
+  disposalApprovedBy: string;
+
   @Column({ name: 'transaction_type', nullable: true })
   transactionType: string;
 
@@ -66,6 +75,9 @@ export class InboundOrder {
 
   @Column({ name: 'expected_date', type: 'timestamp', nullable: true })
   expectedDate: Date;
+
+  @Column({ name: 'arrived_at', type: 'timestamptz', nullable: true })
+  arrivedAt: Date;
 
   @Column({ name: 'received_date', type: 'timestamp', nullable: true })
   receivedDate: Date;

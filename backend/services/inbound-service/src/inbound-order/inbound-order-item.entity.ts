@@ -4,6 +4,15 @@ import { InboundOrder } from './inbound-order.entity';
 
 @Entity('inbound_order_items')
 export class InboundOrderItem {
+  @Column({ nullable: true })
+  returnCondition: string;
+
+  @Column({ type: 'text', nullable: true })
+  returnReason: string;
+
+  @Column({ nullable: true })
+  scannedSlot: string;
+
   @Column({ ...amountColumn, name: 'accepted_quantity', nullable: true })
   acceptedQuantity: number;
 
@@ -15,6 +24,30 @@ export class InboundOrderItem {
 
   @Column({ name: 'storage_type', nullable: true })
   storageType: string;
+
+  @Column({ type: 'float', nullable: true })
+  minTemp: number;
+
+  @Column({ type: 'float', nullable: true })
+  maxTemp: number;
+
+  @Column({ type: 'int', nullable: true })
+  minShelfLifeDays: number;
+
+  @Column({ type: 'float', nullable: true })
+  measuredTemperature: number;
+
+  @Column({ nullable: true })
+  packageCondition: string;
+
+  @Column({ nullable: true })
+  qcReason: string;
+
+  @Column({ nullable: true })
+  shortageAction: string;
+
+  @Column({ nullable: true })
+  manufacturedDate: string;
 
   @PrimaryGeneratedColumn('uuid')
   id: string;

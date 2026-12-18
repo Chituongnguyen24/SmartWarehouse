@@ -61,6 +61,7 @@ export interface AuditRecord {
 }
 
 export interface EnrichedLot extends ApiLot {
+  zoneMeta?: ReturnType<typeof resolveStorageZone>;
   productName: string;
   category: string;
   categoryIcon: string;

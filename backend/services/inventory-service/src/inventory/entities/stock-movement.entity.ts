@@ -20,6 +20,12 @@ export class StockMovement {
   })
   movementType: MovementType;
 
+  @Column({ type: 'uuid', name: 'reservation_id', nullable: true })
+  reservationId?: string;
+
+  @Column({ type: 'timestamp', name: 'released_at', nullable: true })
+  releasedAt?: Date;
+
   @Column(amountColumn)
   quantity: number;
 

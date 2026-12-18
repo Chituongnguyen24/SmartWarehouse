@@ -125,6 +125,8 @@ interface OutboundOrderItem {
 }
 
 interface OutboundOrder {
+  podPhotoUrl?:string;
+  cancelReason?:string;
   id: string;
   orderCode: string;
   status: string;
@@ -632,36 +634,24 @@ const OutboundOrders: React.FC = () => {
     }
   }, [selectedOrderId, token, showToast]);
 
-  // Optimistic In-Place State Advancement (Zero screen refresh)
-  const advanceState = useCallback(async (orderId: string, action: string, body?: any) => {
-    // Optimistic next status mapping
-    const nextStatus = 
-      action === 'confirm-picking' ? 'PACKING' :
-      action === 'confirm' ? 'CONFIRMED' :
-      action === 'deliver' ? 'DELIVERED' : 'PENDING';
-
-    setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: nextStatus } : o));
-
-    if (action === 'deliver') {
-      showToast('Đã xác nhận Giao Hàng Thành Công! Đơn hàng đã hoàn tất.', 'success');
-    } else if (action === 'confirm') {
-      showToast('Đã xuất kho thành công! Đã trừ tồn kho và giải phóng lô hàng/vị trí kệ trong Database.', 'success');
-    } else {
-      showToast(`Đã chuyển trạng thái: ${STATUS_CONFIG[nextStatus]?.label || nextStatus}`, 'info');
-    }
-
+  const advanceState = useCallback(async (orderId: string, action: string) => {
     try {
       const res = await fetch(`${API_BASE}/outbound-orders/${orderId}/${action}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: body ? JSON.stringify(body) : undefined
+        headers: { Authorization: `Bearer ${token}` },
       });
-      if (res.ok) {
-        const updated = await res.json();
-        setOrders(prev => prev.map(o => o.id === orderId ? updated : o));
+      const updated = await res.json();
+      if (!res.ok) throw new Error(updated.message || 'Không thể cập nhật phiếu xuất.');
+      setOrders(prev => prev.map(o => o.id === orderId ? { ...o, ...updated } : o));
+      if (action === 'deliver') {
+        showToast('Đã xác nhận giao hàng thành công!', 'success');
+      } else if (action === 'confirm') {
+        showToast('Đã xác nhận xuất kho!', 'success');
+      } else {
+        showToast('Đã xác nhận lấy hàng.', 'success');
       }
     } catch (error) {
-      console.error(error);
+      showToast(error instanceof Error ? error.message : 'Không thể cập nhật phiếu xuất.', 'error');
     }
   }, [token, showToast]);
 
@@ -2084,7 +2074,7 @@ const OutboundOrders: React.FC = () => {
                           {canOperateWarehouse && (selectedOrder.status === 'PENDING' || selectedOrder.status === 'PROCESSING' || selectedOrder.status === 'PICKING' || selectedOrder.status === 'PACKING') && (
                             <button
                               type="button"
-                              onClick={() => advanceState(selectedOrder.id, 'confirm', { confirmedBy: user?.id || 'USR-01' })}
+                              onClick={() => advanceState(selectedOrder.id, 'confirm')}
                               style={{
                                 padding: '9px 16px',
                                 borderRadius: '8px',
@@ -2565,7 +2555,7 @@ const OutboundOrders: React.FC = () => {
                     {selectedOrder.status === 'PACKED' && (
                       <button 
                         style={{ padding: '12px 24px', backgroundColor: '#059669', color: '#fff', border: 'none', borderRadius: '10px', fontWeight: 800, fontSize: '1rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', width: '100%', justifyContent: 'center', boxShadow: '0 4px 10px rgba(5,150,105,0.25)' }} 
-                        onClick={() => advanceState(selectedOrder.id, 'confirm', { confirmedBy: user?.id || 'USR-01' })}
+                        onClick={() => advanceState(selectedOrder.id, 'confirm')}
                       >
                         <CheckCircle2 size={22} /> Xác nhận xuất kho & Bàn giao
                       </button>

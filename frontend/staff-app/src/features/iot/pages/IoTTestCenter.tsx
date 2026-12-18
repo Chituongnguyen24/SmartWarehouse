@@ -353,7 +353,7 @@ export const IoTTestCenter: React.FC = () => {
     setActionLoading('test-alarm');
     try {
       await testIotAlarmApi();
-      showFeedback('warning', 'Đã phát tín hiệu thử nghiệm báo động đồng loạt 3 kệ!');
+      showFeedback('info', 'Đã phát tín hiệu thử nghiệm báo động đồng loạt 3 kệ!');
       await refreshAll();
     } finally {
       setActionLoading(null);

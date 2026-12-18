@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ArrowLeftRight, ClipboardCheck, FileSpreadsheet, ListPlus, PackagePlus, PencilLine, Plus, RotateCcw, Search, Store, Trash2, UserRound, X } from 'lucide-react';
 import { useAuth } from '@/features/auth';
 import { getApiHost } from '@/shared/utils/apiConfig';
 import { blankLine, checkLine, downloadTemplate, normalize, readReceiptFile } from './receiptImport';
@@ -15,6 +16,7 @@ export interface InboundItemInput {
   warehouseCode?: string;
 }
 export interface CreateInboundModalProps {
+  initialKind?: keyof typeof types;
   isOpen: boolean;
   onClose: () => void;
   onSuccess: (order: any) => void;
@@ -41,6 +43,12 @@ const types = {
   DIEU_CHUYEN: 'Nhận điều chuyển vào kho',
   KIEM_KE_THUA: 'Điều chỉnh thừa sau kiểm kê',
 };
+const modes = [
+  {key:'NHAP_MUA_NCC', title:'Nhập mua từ NCC', icon:Store},
+  {key:'HANG_TRA_LAI', title:'Khách trả hàng', icon:RotateCcw},
+  {key:'DIEU_CHUYEN', title:'Điều chuyển', icon:ArrowLeftRight},
+  {key:'KIEM_KE_THUA', title:'Kiểm kê thừa', icon:ClipboardCheck},
+] as const;
 const refs = {
   NHAP_MUA_NCC: 'Số hóa đơn',
   HANG_TRA_LAI: 'Mã đơn gốc',
@@ -64,6 +72,7 @@ function NewReceipt({
   onClose,
   onSuccess,
   initialData,
+  initialKind,
   defaultWarehouse,
   user,
   token,
@@ -84,13 +93,13 @@ function NewReceipt({
   const [warehouse, setWarehouse] = useState(
     lockedWarehouse || initialData?.items?.[0]?.warehouseCode || defaultWarehouse || '',
   );
-  const [kind, setKind] = useState<keyof typeof types>('NHAP_MUA_NCC');
+  const [purchaseOnly, setPurchaseOnly] = useState(false);
+  const [kind, setKind] = useState<keyof typeof types>(initialKind || 'NHAP_MUA_NCC');
   const [supplierId, setSupplierId] = useState('');
-  const [partner, setPartner] = useState('');
+  const [partner, setPartner] = useState(initialKind === 'KIEM_KE_THUA' ? 'Tổ kiểm kê' : '');
   const [reference, setReference] = useState('');
   const [invoiceDate, setInvoiceDate] = useState('');
   const [deliveryNote, setDeliveryNote] = useState('');
-  const [expectedDate, setExpectedDate] = useState(today());
   const [deliverer, setDeliverer] = useState('');
   const [notes, setNotes] = useState([initialData?.reason, initialData?.notes].filter(Boolean).join(' · '));
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -118,6 +127,9 @@ function NewReceipt({
   const submitting = useRef(false);
   const purchase = kind === 'NHAP_MUA_NCC';
   const transfer = kind === 'DIEU_CHUYEN';
+  const sourceLookup = transfer || kind === 'HANG_TRA_LAI';
+  const canOrder = purchase && ['ADMIN','WAREHOUSE_MANAGER'].includes(operator?.role);
+  const documentCode = purchaseOnly ? orderCode.replace(/^INB-/, 'PO-') : orderCode;
   const supplier = suppliers.find((s) => s.id === supplierId);
   const bySku = new Map(products.map((p) => [p.sku, p]));
   const previous = (p: CatalogProduct) => history.includes(p.id) || history.includes(p.sku);
@@ -156,6 +168,8 @@ function NewReceipt({
     ])
       .then(([items, sup, wh]) => {
         setProducts(items);
+        if (initialKind === 'KIEM_KE_THUA' && initialData?.items?.length)
+          setRows(current=>current.map(r=>({...r,sku:items.find(p=>p.id===r.sku)?.sku || r.sku})));
         setSuppliers(sup);
         setWarehouses(wh.filter((w: Warehouse) => w.isActive !== false));
         const match = sup.find(
@@ -209,6 +223,47 @@ function NewReceipt({
       setReading(false);
     }
   };
+  const lastSource = useRef('');
+  const sourceRequest = useRef(0);
+  useEffect(()=>{
+    if(kind !== 'HANG_TRA_LAI' || loading) return;
+    const ref=reference.trim().replace(/^#/, '').replace(/^ECOMM-/i,'');
+    if(!/^[a-f0-9]{8}(-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})?$/i.test(ref)) return;
+    if(lastSource.current===reference.trim()+'|'+warehouse) return;
+    const timer=window.setTimeout(()=>{void loadSource(true);},650);
+    return ()=>window.clearTimeout(timer);
+  },[reference,warehouse,kind,loading]);
+  const loadSource = async (automatic = false) => {
+    const request = ++sourceRequest.current;
+    setReading(true);
+    setError('');
+    try {
+      const ref = reference.trim().replace(/^#/, '');
+      const url = transfer ? getApiHost(3007) + '/outbound-orders/' : getApiHost(3004) + '/orders/';
+      const response = await fetch(url + encodeURIComponent(ref), {headers:{Authorization:'Bearer ' + (token ?? auth.token)}});
+      const doc = await response.json();
+      if (!response.ok || !doc?.items?.length) throw Error('Không tìm thấy chứng từ hoặc chứng từ chưa có hàng.');
+      if (transfer) {
+        if (doc.orderCode !== ref || doc.warehouseCode === warehouse || !['CONFIRMED','SHIPPED','DELIVERED','COMPLETED'].includes(doc.status))
+          throw Error('Cần phiếu đã xuất từ kho khác.');
+      } else if (doc.status !== 'COMPLETED' || doc.assignedWarehouseCode !== warehouse ||
+        !doc.id.startsWith(ref.replace(/^ECOMM-/i,'').toLowerCase())) throw Error('Kiểm tra đơn đã giao và kho xuất.');
+      const imported = doc.items.map((i:{sku:string;productId:string;quantity:number;requestedQuantity:number;pickedQuantity:number;price:number;batchNumber?:string;expiryDate?:string})=>{
+        const product = bySku.get(i.sku) || products.find(p=>p.id===i.productId);
+        if (!product) throw Error('Không tìm thấy mặt hàng ' + (i.sku || i.productId));
+        return {...blankLine(),sku:product.sku,quantity:String(transfer ? (i.pickedQuantity || i.requestedQuantity) : i.quantity),price:String(transfer ? 0 : Math.round(Number(i.price || 0))),batchNumber:i.batchNumber || '',expiryDate:i.expiryDate?.slice(0,10) || ''};
+      });
+      if (request !== sourceRequest.current) return;
+      if (!automatic && rows.some(r=>r.sku) && !window.confirm('Thay các dòng đang nhập bằng hàng trên chứng từ?')) return;
+      if (transfer) setSupplierId(doc.warehouseCode);
+      else setPartner(doc.customerName || 'Khách hàng');
+      lastSource.current=ref+'|'+warehouse;
+      setReference(ref);
+      setManual(true); setOnlyPrevious(false); setQuery(''); setFile('');
+      changeRows(imported);
+    } catch(err) {setError(err instanceof Error ? err.message : 'Không tải được chứng từ.');}
+    finally {setReading(false);}
+  };
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting.current || reading) return;
@@ -236,7 +291,8 @@ function NewReceipt({
     setSaving(true);
     try {
       const payload = {
-        orderCode,
+        orderCode: documentCode,
+        purchaseOnly,
         warehouseCode: warehouse,
         transactionType: kind,
         supplierId,
@@ -248,7 +304,7 @@ function NewReceipt({
         delivererName: deliverer.trim(),
         invoiceNumber: reference.trim(),
         invoiceDate: purchase ? invoiceDate : undefined,
-        expectedDate,
+        receiveNow: !purchaseOnly,
         notes: notes.trim(),
         deliveryNote: purchase ? deliveryNote.trim() : undefined,
         items: rows.map((i) => ({
@@ -284,34 +340,32 @@ function NewReceipt({
         className="rc-create"
         role="dialog"
         aria-modal="true"
-        aria-label="Tạo yêu cầu nhập kho"
+        aria-label="Nhận hàng tại kho"
         onSubmit={submit}
       >
         <header>
-          <div>
-            <h2>Tạo yêu cầu nhập kho</h2>
-            <span>{orderCode} · Mẫu 01-VT</span>
+          <div className="rc-title-icon"><PackagePlus size={23}/></div>
+          <div className="rc-heading">
+            <h2>{purchaseOnly ? 'Lập đơn đặt mua' : 'Nhận hàng tại kho'}</h2>
+            <span>{documentCode}{!purchaseOnly && ' · Mẫu 01-VT'}</span>
           </div>
+          <div className="rc-operator"><UserRound size={16}/> Người lập <b>{operator?.name || operator?.email}</b></div>
           <button type="button" aria-label="Đóng" disabled={saving} onClick={onClose}>
-            ×
+            <X size={19}/>
           </button>
         </header>
         <main>
-          <section>
-            <div className="rc-header">
-              <h3>1. Chứng từ và nguồn hàng</h3>
-              <span>Người lập · {operator?.name || operator?.email}</span>
-            </div>
-            <div className="rc-grid">
-              <label>
-                Hình thức nhập
-                <select
-                  disabled={reading}
-                  value={kind}
-                  onChange={(e) => {
-                    setKind(e.target.value as keyof typeof types);
+          <div className="rc-modes" role="group" aria-label="Hình thức nhập">
+            {modes.map(({key,title,icon:Icon})=>(
+              <button key={key} type="button" aria-pressed={kind===key} disabled={reading || saving}
+                onClick={()=>{
+                    if (kind===key) return;
+                    setPurchaseOnly(false);
+                    setKind(key);
                     setSupplierId('');
-                    setPartner('');
+                    setPartner(key === 'KIEM_KE_THUA' ? 'Tổ kiểm kê' : '');
+                    setOnlyPrevious(false);
+                    setQuery('');
                     setDeliverer('');
                     setReference('');
                     setInvoiceDate('');
@@ -319,15 +373,18 @@ function NewReceipt({
                     setNotes('');
                     setConfirmed(false);
                     setError('');
-                  }}
-                >
-                  {Object.entries(types).map(([key, name]) => (
-                    <option key={key} value={key}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                }}>
+                <Icon size={17}/>{title}
+              </button>
+            ))}
+          </div>
+          <section>
+            <div className="rc-header">
+              <h3><b>1</b> Chứng từ và nguồn hàng</h3>
+              {canOrder && <label className="rc-consent rc-order-toggle"><input type="checkbox" checked={purchaseOnly}
+                onChange={e=>setPurchaseOnly(e.target.checked)} />Lập đơn mua nhận nhiều đợt</label>}
+            </div>
+            <div className={'rc-grid' + (purchase && !purchaseOnly ? ' rc-purchase' : '')}>
               <label>
                 Kho nhận *
                 <select
@@ -368,7 +425,7 @@ function NewReceipt({
                       </option>
                     ))}
                   </select>
-                  <small>{supplier?.taxCode && 'MST ' + supplier.taxCode}</small>
+                  {supplier?.taxCode && <small>MST {supplier.taxCode}</small>}
                 </label>
               ) : transfer ? (
                 <label>
@@ -387,24 +444,35 @@ function NewReceipt({
               ) : (
                 <label>
                   {kind === 'HANG_TRA_LAI' ? 'Khách trả hàng' : 'Bộ phận kiểm kê'} *
-                  <input required value={partner} onChange={(e) => setPartner(e.target.value)} />
+                  <input required placeholder={kind==='HANG_TRA_LAI' ? 'Lấy từ đơn gốc hoặc nhập tên' : 'Tên bộ phận'} value={partner} onChange={(e) => setPartner(e.target.value)} />
                 </label>
               )}
-              <label>
-                {refs[kind]} *
-                <input required value={reference} onChange={(e) => setReference(e.target.value)} />
-              </label>
+              {!purchaseOnly && <>
+              <div className="rc-reference">
+                <label htmlFor="rc-document">{refs[kind]} *</label>
+                <div className="rc-inline">
+                  <input id="rc-document" required placeholder={kind === 'HANG_TRA_LAI' ? 'ECOMM-1234ABCD' : transfer ? 'Mã phiếu xuất' : purchase ? 'Nhập số hóa đơn' : 'Nhập số biên bản'}
+
+                    value={reference} onChange={e=>{sourceRequest.current++; setReference(e.target.value); if(kind==='HANG_TRA_LAI'){lastSource.current='';setPartner('');changeRows([blankLine()]);}}}
+                    onKeyDown={e=>{if(sourceLookup && e.key==='Enter'){e.preventDefault();if(reference.trim() && !reading && !loading) void loadSource();}}}/>
+                  {transfer && <button type="button" disabled={!reference.trim() || reading || loading}
+                    onClick={()=>void loadSource()}><Search size={15}/>{reading ? 'Đang tải…' : 'Lấy hàng'}</button>}
+                </div>
+                {kind==='HANG_TRA_LAI' && <small role="status">{reading ? 'Đang lấy thông tin đơn hàng…' : 'Nhập mã đơn để tự điền khách hàng, sản phẩm, số lượng và giá.'}</small>}
+              </div>
               {purchase && (
-                <label>
-                  Ngày hóa đơn *
+                <div className="rc-reference">
+                  <div className="rc-date-label"><label htmlFor="rc-invoice">Ngày hóa đơn *</label>
+                    <button type="button" onClick={()=>setInvoiceDate(today())}>Hôm nay</button>
+                  </div>
                   <input
                     type="date"
                     required
-                    max={today()}
+                    id="rc-invoice" max={today()}
                     value={invoiceDate}
                     onChange={(e) => setInvoiceDate(e.target.value)}
                   />
-                </label>
+                </div>
               )}
               {purchase && (
                 <label>
@@ -416,29 +484,21 @@ function NewReceipt({
                   />
                 </label>
               )}
-              <label>
-                Ngày dự kiến nhận *
-                <input
-                  type="date"
-                  required
-                  value={expectedDate}
-                  onChange={(e) => setExpectedDate(e.target.value)}
-                />
-              </label>
-              <label>
+              </>}
+              {!purchaseOnly && <label>
                 Người giao {purchase ? '*' : ''}
-                <input required={purchase} value={deliverer} onChange={(e) => setDeliverer(e.target.value)} />
-              </label>
-              <label className="rc-wide">
+                <input placeholder="Tên người giao" required={purchase} value={deliverer} onChange={(e) => setDeliverer(e.target.value)} />
+              </label>}
+              <label className={purchaseOnly ? undefined : "rc-wide"}>
                 Ghi chú và lý do nhập
-                <input value={notes} onChange={(e) => setNotes(e.target.value)} />
+                <input placeholder="Nhập ghi chú nếu có" value={notes} onChange={(e) => setNotes(e.target.value)} />
               </label>
             </div>
           </section>
           <section>
             <div className="rc-header">
-              <h3>2. Hàng theo chứng từ</h3>
-              <div className="rc-actions">
+              <h3><b>2</b> {purchaseOnly ? 'Hàng đặt mua' : 'Hàng theo chứng từ'}</h3>
+              <div className="rc-actions rc-method">
                 <button
                   type="button"
                   disabled={reading}
@@ -451,7 +511,7 @@ function NewReceipt({
                     }
                   }}
                 >
-                  Nhập tay
+                  <PencilLine size={14}/> Nhập tay
                 </button>
                 <button
                   type="button"
@@ -465,7 +525,7 @@ function NewReceipt({
                     }
                   }}
                 >
-                  Excel / CSV
+                  <FileSpreadsheet size={15}/> Excel / CSV
                 </button>
               </div>
             </div>
@@ -473,24 +533,35 @@ function NewReceipt({
               <p>Đang tải danh mục…</p>
             ) : manual ? (
               <>
-                <div className="rc-header">
-                  <input
+                <div className="rc-tools">
+                  <div className="rc-search"><Search size={18} aria-hidden="true"/><input
                     aria-label="Tìm sản phẩm"
                     type="search"
-                    placeholder="Tìm theo tên hoặc SKU"
+                    placeholder="Tìm sản phẩm theo tên hoặc SKU"
+                    onKeyDown={e=>{
+                      if(e.key !== 'Enter') return;
+                      e.preventDefault();
+                      const p=products.find(v=>normalize(v.sku)===normalize(query)) || (visible.length===1 ? visible[0] : undefined);
+                      if (!p) {setError('Nhập đúng SKU hoặc tìm một mặt hàng duy nhất.');return;}
+                      const free=rows.findIndex(r=>!r.sku);
+                      const next={...blankLine(),sku:p.sku};
+                      if (free===-1) changeRows([...rows,next]); else edit(free,next);
+                      setQuery('');
+                      requestAnimationFrame(()=>document.getElementById('draft-qty-'+(free<0?rows.length:free))?.focus());
+                    }}
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                  />
+                  /></div>
                   {purchase && history.length > 0 && (
                     <button type="button" onClick={() => setOnlyPrevious(!onlyPrevious)}>
                       {onlyPrevious ? 'Xem cả danh mục' : 'Chỉ hàng từng nhập từ NCC'}
                     </button>
                   )}
                   <button type="button" onClick={() => changeRows([...rows, blankLine()])}>
-                    + Thêm dòng
+                    <Plus size={16}/> Thêm dòng
                   </button>
                 </div>
-                <p>Chọn đúng SKU. Nếu cùng SKU thuộc hai lô sản xuất khác nhau, hãy tách thành hai dòng.</p>
+
               </>
             ) : (
               <>
@@ -526,7 +597,7 @@ function NewReceipt({
                     <tr>
                       <th>Mặt hàng · SKU</th>
                       <th>ĐVT</th>
-                      <th>SL chứng từ *</th>
+                      <th>{purchaseOnly ? 'SL đặt' : 'Số lượng'} *</th>
                       <th>Đơn giá (₫) {purchase ? '*' : ''}</th>
                       <th>Lô nhà sản xuất</th>
                       <th>Hạn dùng</th>
@@ -540,7 +611,7 @@ function NewReceipt({
                       const options = p && !visible.includes(p) ? [p, ...visible] : visible;
                       return (
                         <tr key={index}>
-                          <td>
+                          <td data-label="Mặt hàng · SKU">
                             <select
                               aria-label={'Sản phẩm dòng ' + (index + 1)}
                               value={r.sku}
@@ -554,11 +625,12 @@ function NewReceipt({
                                 </option>
                               ))}
                             </select>
-                            <small>{r.sku || '—'}</small>
+                            {r.sku && <small>{r.sku}</small>}
                           </td>
-                          <td>{p?.unit || '—'}</td>
-                          <td>
+                          <td data-label="ĐVT">{p?.unit || '—'}</td>
+                          <td data-label="Số lượng *">
                             <input
+                              id={'draft-qty-'+index}
                               aria-label="Số lượng"
                               type="number"
                               required
@@ -568,7 +640,7 @@ function NewReceipt({
                               onChange={(e) => edit(index, { quantity: e.target.value })}
                             />
                           </td>
-                          <td>
+                          <td data-label="Đơn giá (₫)">
                             <input
                               aria-label="Đơn giá"
                               type="number"
@@ -579,14 +651,14 @@ function NewReceipt({
                               onChange={(e) => edit(index, { price: e.target.value })}
                             />
                           </td>
-                          <td>
+                          <td data-label="Lô nhà sản xuất">
                             <input
                               aria-label="Số lô"
                               value={r.batchNumber}
                               onChange={(e) => edit(index, { batchNumber: e.target.value })}
                             />
                           </td>
-                          <td>
+                          <td data-label="Hạn dùng">
                             <input
                               aria-label="Hạn dùng"
                               type="date"
@@ -594,14 +666,14 @@ function NewReceipt({
                               onChange={(e) => edit(index, { expiryDate: e.target.value })}
                             />
                           </td>
-                          <td>{r.quantity && r.price ? vnd(Math.round(+r.quantity * +r.price)) : '—'}</td>
-                          <td>
+                          <td data-label="Thành tiền">{r.quantity && r.price ? vnd(Math.round(+r.quantity * +r.price)) : '—'}</td>
+                          <td data-label="">
                             <button
                               type="button"
                               aria-label={'Bỏ dòng ' + (index + 1)}
                               onClick={() => changeRows(rows.filter((_, idx) => idx !== index))}
                             >
-                              ×
+                              <Trash2 size={16}/>
                             </button>
                           </td>
                         </tr>
@@ -622,16 +694,17 @@ function NewReceipt({
                 Tôi đã đối chiếu các SKU chưa có lịch sử với nhà cung cấp này trên chứng từ.
               </label>
             )}
-            <p>
-              Thực nhận, kết quả QC và vị trí sẽ được xác nhận khi hàng đến. Lập yêu cầu chưa làm tăng tồn.
-            </p>
+            <p className="rc-caption">{purchaseOnly ? 'Gộp mỗi SKU thành một dòng. Tách lô khi nhận từng đợt.' :
+              kind==='KIEM_KE_THUA' ? 'Chỉ nhập phần chênh lệch tăng. Mỗi biên bản dùng một lần và cần quản lý duyệt.' :
+              kind==='HANG_TRA_LAI' ? 'Có thể giảm số lượng hoặc bỏ mặt hàng không trả. Giá trị tính theo số lượng trả, chốt sau QC. Lô và HSD đối chiếu trên hàng thực tế.' :
+              'Mỗi lô một dòng. Tồn kho chỉ tăng sau kiểm định và xác nhận cất hàng.'}</p>
           </section>
         </main>
         <footer>
           {error && <p role="alert">{error}</p>}
           <div className="rc-header">
             <div>
-              {manual || file ? rows.length : 0} dòng hàng · Giá trị chứng từ{' '}
+              <span className="rc-count">{manual || file ? rows.filter(r=>r.sku).length : 0} dòng hàng</span> Giá trị {purchaseOnly ? 'đặt mua' : 'chứng từ'}{' '}
               <strong>{vnd(manual || file ? total : 0)}</strong>
             </div>
             <div className="rc-actions">
@@ -643,7 +716,7 @@ function NewReceipt({
                 type="submit"
                 disabled={saving || loading || reading || !rows.length || (!manual && !file)}
               >
-                {saving ? 'Đang tạo…' : 'Tạo yêu cầu nhập'}
+                <ListPlus size={17}/> {saving ? 'Đang tạo…' : purchaseOnly ? 'Lập đơn mua' : 'Nhận hàng và kiểm đếm'}
               </button>
             </div>
           </div>

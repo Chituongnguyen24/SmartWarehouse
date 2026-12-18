@@ -65,7 +65,7 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
   const [destination, setDestination] = useState<string>('18 Quang Trung, Phường 10, Gò Vấp, TP.HCM');
   const [reason, setReason] = useState<string>('Xuất bán hàng thương mại điện tử (E-Commerce)');
   const [notes, setNotes] = useState<string>('');
-  const [issuerName, setIssuerName] = useState<string>(user?.name || 'Nguyễn Hoàng Nam');
+  const operatorName = user?.name?.trim() || user?.email;
 
   // Product Catalog & Live Stock Mapping by Warehouse
   const [productCatalog, setProductCatalog] = useState<ProductCatalogItem[]>([]);
@@ -302,6 +302,7 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
   // Submit Handler with Stock Shortage Verification
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!token || !operatorName) return setValidationError('Vui lòng đăng nhập lại để lập phiếu xuất.');
     setValidationError(null);
 
     const finalItems = activeTab === 'FILE' && fileParsedItems.length > 0 ? fileParsedItems : items;
@@ -336,7 +337,6 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
       const payload = {
         warehouseCode,
         warehouseId: warehouseCode,
-        requestedBy: issuerName,
         requesterName,
         destination: `${destination} (SĐT: ${receiverPhone})`,
         notes: `[Lý do: ${reason}] ${notes ? '- Ghi chú: ' + notes : ''}`,
@@ -602,12 +602,9 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                 <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
                   Người Lập Phiếu
                 </label>
-                <input
-                  type="text"
-                  value={issuerName}
-                  onChange={e => setIssuerName(e.target.value)}
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.9rem' }}
-                />
+                <div style={{ fontSize: '14px', fontWeight: 600, color: '#0f172a' }}>
+                  {operatorName || 'Chưa đăng nhập'}
+                </div>
               </div>
 
               <div>

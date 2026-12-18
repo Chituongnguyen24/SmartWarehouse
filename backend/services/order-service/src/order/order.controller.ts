@@ -27,7 +27,7 @@ function verifyJwtPayload(authHeader?: string): any {
   const parts = token.split('.');
   if (parts.length !== 3) return null;
   const [headerB64, payloadB64, signatureB64] = parts;
-  const secret = process.env.JWT_SECRET || 'ee20b6d5a12b988c1be1ee0d5b7931dd513080f001986f20eeab2df633a8ca5f';
+  const secret = process.env.JWT_SECRET || 'super-secret-jwt-key';
 
   const expectedSig = crypto
     .createHmac('sha256', secret)
@@ -85,7 +85,7 @@ export class OrderController {
       throw new UnauthorizedException('Yêu cầu xác thực tài khoản để truy cập lịch sử đơn hàng cá nhân.');
     }
 
-    const staffRoles = ['ADMIN', 'MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER', 'SUPER_ADMIN'];
+    const staffRoles = ['ADMIN', 'MANAGER', 'WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER', 'SUPER_ADMIN'];
     // Nếu là nhân sự quản lý / điều phối / thủ kho, cho phép tra cứu theo query
     if (user.role && staffRoles.includes(user.role)) {
       return this.orderService.findCustomerOrders(customerId, customerPhone);
@@ -107,7 +107,7 @@ export class OrderController {
   ) {
     if (customerId || customerPhone) {
       const user = verifyJwtPayload(authHeader);
-      const staffRoles = ['ADMIN', 'MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER', 'SUPER_ADMIN'];
+      const staffRoles = ['ADMIN', 'MANAGER', 'WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER', 'SUPER_ADMIN'];
       if (user && !staffRoles.includes(user.role)) {
         // Tài khoản khách hàng thông thường không được xem đơn của người khác
         const effectiveCustomerId = user.sub || user.id;
@@ -196,7 +196,7 @@ export class OrderController {
     if (!order) return null;
 
     const user = verifyJwtPayload(authHeader);
-    const staffRoles = ['ADMIN', 'MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER', 'SUPER_ADMIN'];
+    const staffRoles = ['ADMIN', 'MANAGER', 'WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER', 'SUPER_ADMIN'];
     if (user && !staffRoles.includes(user.role)) {
       const isOwner =
         (user.sub && order.customerId === user.sub) ||
@@ -214,6 +214,7 @@ export class OrderController {
     @Param('id') id: string,
     @Body('status') status: OrderStatus,
   ) {
+    if (status === OrderStatus.CANCELLED) throw new ForbiddenException('Dùng chức năng hủy đơn.');
     return this.orderService.updateStatus(id, status);
   }
 
@@ -225,19 +226,22 @@ export class OrderController {
     @Headers('authorization') authHeader?: string,
   ) {
     const user = verifyJwtPayload(authHeader);
-    const staffRoles = ['ADMIN', 'MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER', 'SUPER_ADMIN'];
-    if (user && !staffRoles.includes(user.role)) {
-      const order = await this.orderService.findOne(id);
-      if (order) {
-        const isOwner =
-          (user.sub && order.customerId === user.sub) ||
-          (user.phone && order.customerPhone === user.phone);
-        if (!isOwner) {
-          throw new ForbiddenException('Bạn không có quyền hủy đơn hàng của người khác.');
-        }
-      }
-    }
-    return this.orderService.cancelOrder(id, body);
+    if (!user) throw new UnauthorizedException('Vui lòng đăng nhập lại để hủy đơn.');
+    const staff = ['ADMIN', 'MANAGER', 'WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER', 'SUPER_ADMIN'].includes(user.role);
+    const order = await this.orderService.findOne(id);
+    if (!staff && (order.customerId ? order.customerId !== user.sub : !user.phone || order.customerPhone !== user.phone))
+      throw new ForbiddenException('Bạn không có quyền hủy đơn hàng này.');
+    if (staff && user.warehouseCode && user.role !== 'ADMIN' && user.warehouseCode !== order.assignedWarehouseCode)
+      throw new ForbiddenException('Đơn hàng thuộc kho khác.');
+    return this.orderService.cancelOrder(order.id, { reason: body?.reason, cancelledBy: staff ? 'STAFF' : 'CUSTOMER' });
+  }
+
+  @Post(':id/confirm-restock')
+  confirmRestock(@Param('id') id: string, @Headers('authorization') authHeader?: string) {
+    const user = verifyJwtPayload(authHeader);
+    if (!user?.sub || !['ADMIN', 'WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'].includes(user.role))
+      throw new ForbiddenException('Cần tài khoản kho để xác nhận trả kệ.');
+    return this.orderService.finishRestock(id, user.sub, user.role === 'ADMIN' ? undefined : user.warehouseCode);
   }
 
   @Put('sync-status/:id')
@@ -248,7 +252,7 @@ export class OrderController {
   ) {
     const status = body?.status as OrderStatus;
     if (status === OrderStatus.CANCELLED) {
-      return this.orderService.cancelOrder(id, body);
+      throw new ForbiddenException('Dùng chức năng hủy đơn.');
     }
     return this.orderService.updateStatus(id, status, body);
   }

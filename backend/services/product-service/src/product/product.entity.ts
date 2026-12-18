@@ -28,6 +28,9 @@ export class Product {
   })
   storageType: StorageType;
 
+  @Column({ name: 'min_shelf_life_days', type: 'int', default: 1 })
+  minShelfLifeDays: number;
+
   @Column({ type: 'float', name: 'min_temp', nullable: true })
   minTemp: number;
 

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -92,7 +94,7 @@ export class OrderService {
     for (const itemDto of items) {
       const sku = itemDto.sku || itemDto.productId;
       const rawQty = Number(itemDto.quantity);
-      if (!Number.isFinite(rawQty) || rawQty < 1) {
+      if (!Number.isSafeInteger(rawQty) || rawQty < 1) {
         throw new BadRequestException('Số lượng đặt hàng phải lớn hơn hoặc bằng 1');
       }
       const requestedQty = rawQty;
@@ -148,60 +150,6 @@ export class OrderService {
         }
         warehouseAllocations.get(primaryWarehouse)!.push({ sku, quantity: remainingToAllocate, itemDto });
       }
-    }
-
-    // Thực hiện giữ tồn kho (Reserve) trên từng kho đã phân bổ
-    const completedReservations: Array<{ warehouseId: string; items: any[] }> = [];
-    try {
-      for (const [whCode, whItems] of warehouseAllocations.entries()) {
-        const reserveItems = whItems.map(i => ({ sku: i.sku, quantity: i.quantity }));
-        const reserveRes = await fetch(this.inventoryApi, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            items: reserveItems,
-            warehouseId: whCode,
-          }),
-        });
-
-        if (!reserveRes.ok) {
-          const errJson = await reserveRes.json().catch(() => ({}));
-          const rawMsg = errJson.message || '';
-          let userFriendlyMsg = 'Số lượng sản phẩm trong kho hoặc suất ưu đãi Flash Sale không đủ.';
-          if (rawMsg.includes('Out of stock for SKU')) {
-            const skuMatch = rawMsg.match(/Out of stock for SKU ([^.]+)/);
-            const matchedSku = skuMatch ? skuMatch[1] : '';
-            const failedItem = items.find((i) => (i.sku || i.productId) === matchedSku);
-            const prodName = failedItem ? failedItem.productName : matchedSku;
-            userFriendlyMsg = `Sản phẩm "${prodName}" hiện không đủ số lượng trong kho hoặc vừa có khách hàng khác đặt mua trước đó. Quý khách vui lòng điều chỉnh lại số lượng giỏ hàng!`;
-          } else if (rawMsg) {
-            userFriendlyMsg = rawMsg;
-          }
-
-          // Hoàn tác các kho đã giữ hàng trước đó
-          for (const rollback of completedReservations) {
-            await fetch('http://localhost:3011/internal/inventory/release', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                items: rollback.items,
-                warehouseId: rollback.warehouseId,
-                reason: 'Hủy giữ hàng do lỗi thanh toán',
-              }),
-            }).catch(() => {});
-          }
-
-          this.logger.warn(`[Inventory Reserve Failed for ${whCode}] ${rawMsg}`);
-          throw new BadRequestException(userFriendlyMsg);
-        }
-
-        completedReservations.push({ warehouseId: whCode, items: reserveItems });
-      }
-    } catch (err) {
-      if (err instanceof BadRequestException) {
-        throw err;
-      }
-      this.logger.warn(`Could not connect to inventory-service: ${err.message}`);
     }
 
     // 3. XÁC THỰC GIÁ TỪ MÁY CHỦ & TÍNH TOÁN DANH SÁCH ORDER ITEM (CHỐNG SỬA GIÁ TỪ CLIENT / PRICE TAMPERING)
@@ -297,8 +245,16 @@ export class OrderService {
       finalNote = finalNote ? `${transferNotice} - ${finalNote}` : transferNotice;
     }
 
+    const reservationId = randomUUID();
     const order = this.orderRepository.create({
       ...orderData,
+      id: reservationId,
+      reservationId,
+      refundStatus: null,
+      restockStatus: null,
+      refundAmount: null,
+      refundReference: null,
+      refundedAt: null,
       note: finalNote,
       idempotencyKey: createOrderDto.idempotencyKey || null,
       transactionId: createOrderDto.transactionId || null,
@@ -319,7 +275,27 @@ export class OrderService {
       items: orderItems,
     });
 
-    const savedOrder = await this.orderRepository.save(order);
+    let savedOrder: Order;
+    let held = false;
+    try {
+      for (const [warehouseId, lines] of warehouseAllocations) {
+        const res = await fetch(this.inventoryApi, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reservationId, warehouseId, items: lines.map(({ sku, quantity }) => ({ sku, quantity })) }),
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!res.ok) throw new BadRequestException(`Kho ${warehouseId} không đủ hàng còn hạn hoặc không thể giữ hàng.`);
+        held = true;
+      }
+      savedOrder = await this.orderRepository.save(order);
+    } catch (error) {
+      if (held || !(error instanceof BadRequestException)) {
+        await this.releaseReservation(reservationId, 'CHECKOUT_ROLLBACK').catch(err =>
+          this.logger.error(`Cần đối chiếu giữ hàng ${reservationId}: ${err.message}`));
+      }
+      throw error;
+    }
 
     try {
       this.orderGateway.emitNewOrder(savedOrder);
@@ -412,13 +388,12 @@ export class OrderService {
               expectedQuantity: i.quantity,
               unit: 'Cái',
               unitPrice: Number(i.itemDto.price || 0),
-              expiryDate: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000),
             })),
           };
 
           await fetch('http://localhost:3006/inbound-orders', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'x-warehouse-key': process.env.WAREHOUSE_INTERNAL_KEY || 'local-service', 'Content-Type': 'application/json' },
             body: JSON.stringify(trfInboundPayload),
           }).catch((err) => {
             this.logger.warn(`[OrderService -> InboundService] Lỗi tạo phiếu nhập điều chuyển: ${err.message}`);
@@ -536,7 +511,10 @@ export class OrderService {
     if (!order) {
       const clean = (id || '').toLowerCase().replace(/^ecomm-/, '').replace(/^out-/, '').replace(/^ob-/, '');
       const orders = await this.orderRepository.find({ relations: ['items'] }).catch(() => []);
-      order = orders.find(o => {
+      const matches = orders.filter(o => o.id.toLowerCase().startsWith(clean));
+      if (/^[0-9a-f]{8}$/.test(clean) && matches.length > 1)
+        throw new ConflictException('Mã đơn bị trùng. Dùng ID đầy đủ.');
+      order = matches[0] || orders.find(o => {
         const oId = (o.id || '').toLowerCase();
         const oNote = (o.note || '').toLowerCase();
         return (
@@ -557,105 +535,78 @@ export class OrderService {
     return order;
   }
 
-  /**
-   * HỦY ĐƠN HÀNG DOANH NGHIỆP (ĐỒNG BỘ KHÁCH HÀNG & BỘ PHẬN KHO)
-   * Quy tắc nghiệp vụ: Chỉ khi đơn hàng đang trong trạng thái DELIVERING mới không cho hủy nữa.
-   * Các trạng thái trước đó (PENDING, PROCESSING, PICKING, PACKING, PACKED, CONFIRMED, READY_FOR_DELIVERY)
-   * đều được phép hủy và tự động hoàn trả tồn kho về kho xuất tương ứng.
-   */
-  async cancelOrder(id: string, body?: { reason?: string; cancelledBy?: string }): Promise<Order> {
+  private async releaseReservation(reservationId: string, actor: string) {
+    const response = await fetch('http://localhost:3011/internal/inventory/release-reservation', {
+      method: 'POST', headers: { 'x-warehouse-key': process.env.WAREHOUSE_INTERNAL_KEY || 'local-service', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reservationId, actor }), signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) throw new ConflictException('Cần đối chiếu với lô gốc trước khi hoàn kho.');
+  }
+
+  async finishRestock(id: string, actor: string, warehouse?: string) {
     const order = await this.findOne(id);
-    if (!order) {
-      throw new NotFoundException(`Không tìm thấy đơn hàng với mã: ${id}`);
-    }
+    if (warehouse && warehouse !== order.assignedWarehouseCode)
+      throw new BadRequestException('Đơn không thuộc kho được phân công.');
+    if (order.restockStatus === 'RESTORED') return order;
+    if (order.status !== OrderStatus.CANCELLED || !order.reservationId ||
+        !['PENDING_RELEASE', 'WAITING_PUTAWAY'].includes(order.restockStatus))
+      throw new BadRequestException('Cần đối chiếu phân bổ của đơn trước khi hoàn kho.');
+    await this.releaseReservation(order.reservationId, actor);
+    await this.orderRepository.update(order.id, { restockStatus: 'RESTORED' });
+    return this.findOne(order.id);
+  }
 
-    // 1. Kiểm tra quy tắc nghiệp vụ: Khách hàng không thể tự hủy khi đang giao hàng hoặc đã hoàn tất
-    const isStaffOrRestock = body?.cancelledBy === 'STAFF' || order.status === OrderStatus.RETURN_TO_WAREHOUSE || order.status === OrderStatus.FAILED_DELIVERY;
-    if (order.status === OrderStatus.DELIVERING && !isStaffOrRestock) {
-      throw new BadRequestException(
-        'Đơn hàng đang trong trạng thái đang giao hàng, không thể hủy đơn lúc này. Quý khách vui lòng nhận hàng hoặc liên hệ trực tiếp tài xế khi giao đến!',
-      );
-    }
-    if (order.status === OrderStatus.COMPLETED) {
-      throw new BadRequestException('Đơn hàng đã được giao thành công, không thể hủy đơn.');
-    }
-    if (order.status === OrderStatus.CANCELLED) {
-      throw new BadRequestException('Đơn hàng này đã được hủy trước đó.');
-    }
-
-    const previousStatus = order.status;
-    const rawCancelReason = body?.reason || 'Khách hàng yêu cầu hủy đơn';
-    const needsReversePutaway = ['PICKING', 'PACKING', 'PACKED', 'READY_FOR_DELIVERY'].includes(previousStatus) && body?.cancelledBy !== 'STAFF';
-    const cancelReason = needsReversePutaway && !rawCancelReason.includes('[CẦN TRẢ HÀNG LÊN KỆ]')
-      ? `[CẦN TRẢ HÀNG LÊN KỆ] (Hủy lúc ${previousStatus}) ${rawCancelReason}`
-      : rawCancelReason;
-    const cancelledBy = body?.cancelledBy || 'CUSTOMER';
-
-    order.status = OrderStatus.CANCELLED;
-    order.cancelReason = cancelReason;
-    order.cancelledBy = cancelledBy;
-    order.cancelledAt = new Date();
-
-    // 2. Cập nhật cơ sở dữ liệu
-    await this.orderRepository.query(
-      `
-      UPDATE orders 
-      SET status = $1, cancel_reason = $2, cancelled_by = $3, cancelled_at = $4
-      WHERE id = $5
-      `,
-      [order.status, order.cancelReason, order.cancelledBy, order.cancelledAt, order.id],
-    ).catch(() => {});
-
-    const saved = await this.orderRepository.save(order);
-
-    // 3. Hoàn tồn kho (Release reserved inventory) về kho xuất
-    if (saved.items && saved.items.length > 0) {
-      const releaseItems = saved.items.map((item) => ({
-        sku: item.sku || item.productId,
-        quantity: Number(item.quantity || 1),
-      }));
-
+  async cancelOrder(id: string, body?: { reason?: string; cancelledBy?: string }): Promise<Order> {
+    const target = await this.findOne(id);
+    const cancelledBy = body?.cancelledBy === 'STAFF' ? 'STAFF' : 'CUSTOMER';
+    const previousStatus = target.status;
+    let saved = await this.orderRepository.manager.transaction(async manager => {
+      const order = await manager.findOne(Order, {
+        where: { id: target.id }, lock: { mode: 'pessimistic_write' }, loadEagerRelations: false,
+      });
+      if (!order) throw new NotFoundException('Không tìm thấy đơn hàng.');
+      if (order.status === OrderStatus.CANCELLED) return order;
+      const returned = [OrderStatus.FAILED_DELIVERY, OrderStatus.RETURN_TO_WAREHOUSE].includes(order.status);
+      if (returned && cancelledBy !== 'STAFF')
+        throw new BadRequestException('Đơn đang xử lý hàng hoàn tại kho.');
+      if (!returned && !['PENDING', 'PROCESSING', 'WAITING_TRANSFER', 'PICKING', 'PACKING'].includes(order.status))
+        throw new BadRequestException('Đơn đã đóng gói hoặc đã bàn giao. Vui lòng liên hệ bộ phận hỗ trợ.');
+      const code = 'ECOMM-' + order.id.slice(0, 8).toUpperCase();
+      const stop = await fetch(`http://localhost:3007/outbound-orders/${code}/stop-fulfillment`, {
+        method: 'POST', headers: { 'x-warehouse-key': process.env.WAREHOUSE_INTERNAL_KEY || 'local-service', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ returned }), signal: AbortSignal.timeout(10000),
+      }).catch(() => null);
+      if (!stop?.ok) {
+        if (stop?.status === 409) throw new ConflictException('Kho đã đóng gói hoặc đang điều chuyển. Cần liên hệ kho.');
+        throw new ServiceUnavailableException('Chưa xác nhận được việc dừng xuất kho. Hãy thử lại.');
+      }
+      const { picked } = await stop.json();
+      const needsPutaway = picked || ['PICKING', 'PACKING'].includes(order.status);
+      order.restockStatus = returned ? 'RETURN_QC' : !order.reservationId ? 'REVIEW' :
+        needsPutaway ? 'WAITING_PUTAWAY' : 'PENDING_RELEASE';
+      order.cancelReason = body?.reason?.trim() || 'Hủy đơn hàng';
+      order.cancelledAt = new Date();
+      order.cancelledBy = cancelledBy;
+      order.status = OrderStatus.CANCELLED;
+      if (order.isPaid && Number(order.totalAmount) > 0 && order.paymentMethod?.toLowerCase() !== 'cod') {
+        const simulated = /^TXN\d{8}$/.test(order.transactionId || '');
+        order.refundAmount = order.totalAmount;
+        order.refundReference = 'REF-' + order.id;
+        order.refundStatus = simulated ? 'SIMULATED_REFUNDED' : 'PENDING';
+        if (simulated) order.refundedAt = new Date();
+      }
+      return manager.save(Order, order);
+    });
+    if (saved.restockStatus === 'PENDING_RELEASE') {
       try {
-        const releaseApi = 'http://localhost:3011/internal/inventory/release';
-        const res = await fetch(releaseApi, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            items: releaseItems,
-            warehouseId: 'ALL',
-            orderId: saved.id,
-            reason: cancelReason,
-          }),
-        });
-
-        if (res.ok) {
-          this.logger.log(`[Cancel Order] Đã hoàn trả tồn kho thành công cho ${releaseItems.length} sản phẩm của đơn #${saved.id}`);
-        } else {
-          const errText = await res.text().catch(() => '');
-          this.logger.warn(`[Cancel Order] Lỗi từ inventory-service khi hoàn tồn kho: ${errText}`);
-        }
-      } catch (err: any) {
-        this.logger.warn(`[Cancel Order] Không thể kết nối tới inventory-service để hoàn kho: ${err.message}`);
+        await this.finishRestock(saved.id, 'ORDER_CANCEL');
+      } catch (error) {
+        this.logger.warn(`Đơn ${saved.id} chờ hoàn giữ hàng: ${error.message}`);
       }
     }
-
-    // 3.5. Đồng bộ hủy đơn xuất kho tương ứng sang outbound-service (port 3007)
-    try {
-      const outboundCode = `ECOMM-${saved.id.slice(0, 8).toUpperCase()}`;
-      await fetch(`http://localhost:3007/outbound-orders/${outboundCode}/cancel`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-      }).catch(async () => {
-        await fetch(`http://localhost:3007/outbound-orders/${saved.id}/cancel`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-        }).catch(() => {});
-      });
-      this.logger.log(`[Cancel Order] Đã đồng bộ hủy đơn xuất kho ${outboundCode} sang outbound-service (:3007)`);
-    } catch (err: any) {
-      this.logger.warn(`[Cancel Order] Không thể đồng bộ hủy sang outbound-service: ${err.message}`);
-    }
-
+    saved = await this.findOne(saved.id);
+    if (previousStatus === OrderStatus.CANCELLED) return saved;
+    const cancelReason = saved.cancelReason;
     // 4. Phát sóng WebSocket đồng bộ thời gian thực cho Kho & Khách hàng
     try {
       this.orderGateway.emitOrderStatusUpdated(saved);
@@ -667,11 +618,14 @@ export class OrderService {
         cancelReason,
         cancelledBy,
         cancelledAt: saved.cancelledAt,
+        restockStatus: saved.restockStatus,
+        refundStatus: saved.refundStatus,
+        refundAmount: saved.refundAmount,
         warehouseCode: saved.assignedWarehouseCode || 'WH-006',
       });
       this.orderGateway.broadcastEvent('all_alerts', {
         channel: 'order_cancelled',
-        message: `Đơn hàng ECOMM-${saved.id.slice(0, 8).toUpperCase()} đã bị hủy (${cancelReason}). Đã dừng xử lý và hoàn trả tồn kho!`,
+        message: `Đơn hàng ECOMM-${saved.id.slice(0, 8).toUpperCase()} đã bị hủy (${cancelReason}). Đã dừng xử lý xuất kho.`,
         data: saved,
         timestamp: new Date().toISOString(),
       });
@@ -726,6 +680,7 @@ export class OrderService {
         });
       }
 
+      if (order.status === OrderStatus.CANCELLED) throw new ConflictException("Đơn đã hủy, không thể tiếp tục xử lý.");
       // Tiếp nhận đơn hàng điều chuyển liên kho: Giữ ở trạng thái WAITING_TRANSFER (Chờ nhập điều chuyển)
       if (status === OrderStatus.PROCESSING || status === OrderStatus.PICKING) {
         const isTransferOrder = (order.note || '').includes('[CHỜ HÀNG ĐIỀU CHUYỂN]');
@@ -777,29 +732,13 @@ export class OrderService {
         }
       }
 
-      await this.orderRepository.query(
-        `
-        UPDATE orders 
-        SET "assignedDriverId" = $1, "assignedDriverName" = $2, "assignedDriverPhone" = $3, "assignedDriverPlate" = $4,
-            status = $5, "failureReason" = $6, "failurePhotoUrl" = $7, "podPhotoUrl" = $8, "podSignature" = $9, "currentTemperature" = $10
-        WHERE id = $11
-      `,
-        [
-          order.assignedDriverId || null,
-          order.assignedDriverName || null,
-          order.assignedDriverPhone || null,
-          order.assignedDriverPlate || null,
-          order.status,
-          order.failureReason || null,
-          order.failurePhotoUrl || null,
-          order.podPhotoUrl || null,
-          order.podSignature || null,
-          order.currentTemperature || null,
-          order.id,
-        ],
-      ).catch(() => {});
-
-      const saved = await this.orderRepository.save(order);
+      const saved = await this.orderRepository.manager.transaction(async manager => {
+        const current = await manager.findOne(Order, {
+          where: { id: order.id }, lock: { mode: 'pessimistic_write' }, loadEagerRelations: false,
+        });
+        if (!current || current.status === OrderStatus.CANCELLED) throw new ConflictException('Đơn đã hủy.');
+        return manager.save(Order, order);
+      });
       try {
         this.orderGateway.emitOrderStatusUpdated(saved);
       } catch (e) {}
@@ -949,7 +888,7 @@ export class OrderService {
     );
 
     // Đồng bộ sang outbound-service (:3007)
-    fetch(`http://localhost:3007/outbound-orders/${updated.id}/status`, {
+    fetch(`http://localhost:3007/outbound-orders/ECOMM-${updated.id.slice(0, 8).toUpperCase()}/status`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -958,33 +897,6 @@ export class OrderService {
         failurePhotoUrl: dto.photoUrl,
       }),
     }).catch(() => {});
-
-    // Tự động tạo phiếu nhập hàng hoàn trong inbound-service (:3006)
-    try {
-      const returnCode = `RET-ECOMM-${updated.id.slice(0, 8).toUpperCase()}`;
-      fetch(`http://localhost:3006/inbound-orders`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          orderCode: returnCode,
-          supplierId: 'CUSTOMER_RETURN',
-          supplierName: `Khách hàng trả lại (${updated.customerName || 'Khách hàng'})`,
-          invoiceNumber: `ECOMM-${updated.id.slice(0, 8).toUpperCase()}`,
-          delivererName: 'Tài xế giao hàng',
-          warehouseCode: (updated as any).warehouseCode || 'WH-006',
-          status: 'PENDING',
-          packingNote: `[HÀNG HOÀN] Lý do: ${dto.reason || 'Giao không thành công - Nhập lại kho lạnh'}`,
-          destinationStation: 'STORAGE_SHELF',
-          items: (updated.items || []).map((it: any) => ({
-            sku: it.sku,
-            productName: it.productName || it.sku,
-            expectedQuantity: Number(it.quantity) || 1,
-            unit: 'Cái',
-            unitPrice: Number(it.unitPrice) || 0,
-          })),
-        }),
-      }).catch(err => this.logger.warn(`Could not create return inbound order: ${err.message}`));
-    } catch (e) {}
 
     // Kích hoạt thông báo tới Control Tower Dashboard
     try {

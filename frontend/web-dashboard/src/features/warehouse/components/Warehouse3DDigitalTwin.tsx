@@ -522,6 +522,7 @@ const DEFAULT_RACKS: ShelfRack[] = [
 
 export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ warehouseCode: propWhCode }) => {
   const { user, token } = useAuth();
+  const operatorName = user?.name?.trim() || user?.email;
   const isAdmin = user?.role === 'ADMIN';
   const myWarehouseCode = user?.warehouseCode || (
     user?.email?.includes('001') || user?.email?.includes('q12') ? 'WH-001' :
@@ -536,7 +537,14 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
   const effectiveWhCode = !isAdmin ? myWarehouseCode : (propWhCode || selectedWarehouseCode || 'WH-006');
 
   const [racks, setRacks] = useState<ShelfRack[]>(DEFAULT_RACKS);
+  const requestedSlot = new URLSearchParams(window.location.search).get('slot') || '';
+  const binCode = requestedSlot.startsWith(effectiveWhCode + '_') ? resolveRackCode(requestedSlot) : null;
   const [selectedRackId, setSelectedRackId] = useState<string>('RACK-COOL-01');
+  useEffect(()=>{
+    if (!binCode) return;
+    const target = racks.find(r=>resolveRackCode(r.name,r.zone)===binCode);
+    if (target) {setSelectedRackId(target.id); setZoneFilter(target.zone);}
+  }, [binCode, racks.length]);
   const [zoneFilter, setZoneFilter] = useState<'COOL' | 'FROZEN' | 'DRY'>('COOL');
   const [displayMode, setDisplayMode] = useState<'3D_SCENE' | 'ISOMETRIC'>('3D_SCENE');
   const [fefoFilter, setFefoFilter] = useState<'ALL' | 'NEAR_EXPIRY' | 'MEDIUM_RISK' | 'SAFE'>('ALL');
@@ -617,7 +625,6 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
     item?: ShelfItem;
     items?: ShelfItem[];
     destination: string;
-    requesterName: string;
     quantity: number;
     notes: string;
   } | null>(null);
@@ -1217,7 +1224,7 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
         body: JSON.stringify({
           actualQuantity: adjustModal.newQty,
           reason: `${adjustModal.reason}${adjustModal.note ? ` - ${adjustModal.note}` : ''}`,
-          performedBy: user?.name || user?.email || 'Quản lý kho (3D Twin)'
+          performedBy: operatorName
         })
       });
 
@@ -1517,7 +1524,6 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
       rack,
       item,
       destination: dest,
-      requesterName: user?.name || 'Quản lý kho',
       quantity: item.qty > 0 ? item.qty : 1,
       notes: `${notePrefix} Lô ${item.lotCode} (${item.name}), Kệ ${rack.name}, HSD: ${item.expiryDate} (Còn ${item.daysRemaining} ngày)`
     });
@@ -1545,7 +1551,6 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
       rack,
       items: itemsToExport,
       destination: `Xuất FEFO Tự Động - Kệ ${rack.name} (${rack.id})`,
-      requesterName: user?.name || 'Quản lý kho',
       quantity: itemsToExport.reduce((s, i) => s + (i.qty || 1), 0),
       notes: `[XUẤT FEFO TỰ ĐỘNG 3D] Đề xuất xuất ${itemsToExport.length} lô hàng cận hạn/ưu tiên tại Kệ ${rack.name}`
     });
@@ -1554,7 +1559,8 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
   // Execute export API after confirmation
   const handleConfirmExportSubmit = async () => {
     if (!confirmExportModal) return;
-    const { isBatch, rack, item, items, destination, requesterName, quantity, notes } = confirmExportModal;
+    if (!token || !operatorName) return alert('Vui lòng đăng nhập lại để lập phiếu xuất.');
+    const { isBatch, rack, item, items, destination, quantity, notes } = confirmExportModal;
 
     try {
       setIsCreatingOutbound(true);
@@ -1577,8 +1583,6 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
 
       // 1. Tạo đơn xuất kho bên outbound-service (:3007) ở trạng thái Tạo Yêu Cầu (PENDING)
       const payload = {
-        requestedBy: user?.name || user?.email || 'Quản lý kho (3D Twin)',
-        requesterName: requesterName || 'Quản lý kho',
         destination: destination || `Xuất FEFO - Kệ ${rack.name}`,
         warehouseCode: item?.warehouseCode || effectiveWhCode || 'WH-006',
         notes: notes || `[XUẤT FEFO 3D] Kệ ${rack.name}`,
@@ -1631,6 +1635,7 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', paddingBottom: '32px' }}>
+      {binCode && <strong role="status">Cất hàng · {effectiveWhCode} · Kệ {binCode} · Ô {requestedSlot} · Quét QR tại ô để xác nhận</strong>}
       {/* 1. Compact Zone & Search Toolbar */}
       <div
         style={{
@@ -2818,14 +2823,11 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
 
               <div>
                 <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>
-                  Người tạo phiếu / Yêu cầu:
+                  Người lập yêu cầu xuất:
                 </label>
-                <input
-                  type="text"
-                  value={confirmExportModal.requesterName}
-                  onChange={e => setConfirmExportModal({ ...confirmExportModal, requesterName: e.target.value })}
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px', color: '#0f172a' }}
-                />
+                <div style={{ fontSize: '14px', fontWeight: 600, color: '#0f172a' }}>
+                  {operatorName || 'Chưa đăng nhập'}
+                </div>
               </div>
 
               <div>

@@ -57,7 +57,7 @@ const NAV_SHORTCUTS: NavShortcut[] = [
 
 export const GlobalSearch: React.FC = () => {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, token } = useAuth();
   const { selectedWarehouseCode, selectedWarehouse } = useWarehouse();
 
   const isAdmin = user?.role === 'ADMIN';
@@ -147,7 +147,7 @@ export const GlobalSearch: React.FC = () => {
       const whParam = activeWhCode ? `&warehouseCode=${encodeURIComponent(activeWhCode)}` : '';
       const [prodRes, inbRes, orderRes, obRes, lotRes] = await Promise.allSettled([
         fetch(`${getApiHost(3010)}/products?limit=500`).then(r => r.ok ? r.json() : null),
-        fetch(`${getApiHost(3006)}/inbound-orders?limit=300${whParam}`).then(r => r.ok ? r.json() : null),
+        fetch(`${getApiHost(3006)}/inbound-orders?limit=300${whParam}`, {headers:{Authorization:'Bearer '+token}}).then(r => r.ok ? r.json() : null),
         fetch(`${getApiHost(3004)}/orders?limit=300${whParam}`).then(r => r.ok ? r.json() : null),
         fetch(`${getApiHost(3007)}/outbound-orders?limit=300${whParam}`).then(r => r.ok ? r.json() : null),
         fetch(`${getApiHost(3011)}/inventory/lots?limit=1000${whParam}`).then(r => r.ok ? r.json() : null),
@@ -196,7 +196,7 @@ export const GlobalSearch: React.FC = () => {
             if (p.id) prodMap.set(p.id, p);
             if (p.sku) prodMap.set(p.sku.toLowerCase(), p);
           });
-          const enriched = lList.map(l => {
+          const enriched = lList.map((l: {productId:string;sku?:string;productName?:string}) => {
             const p = prodMap.get(l.productId) || (l.sku ? prodMap.get(l.sku.toLowerCase()) : null);
             return {
               ...l,

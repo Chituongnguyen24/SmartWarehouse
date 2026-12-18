@@ -49,6 +49,7 @@ export interface ApiOutboundOrder {
 }
 
 export interface ApiLot {
+  formattedLocation?: string;
   id: string;
   lotCode: string;
   productId: string;
@@ -64,6 +65,8 @@ export interface ApiLot {
 }
 
 export interface ApiProduct {
+  storageType?: string;
+  storageCondition?: string;
   id: string;
   sku: string;
   name: string;
@@ -375,11 +378,10 @@ export const adjustStockAuditApi = async (lotId: string, qty: number, reason: st
     });
     if (res.ok) return await res.json();
     const errData = await res.json().catch(() => ({}));
-    console.warn('adjustStockAuditApi non-ok:', errData);
-  } catch (e) {
-    console.warn('adjustStockAuditApi fetch error:', e);
+    throw Error(errData.message || 'Không thể ghi kiểm kê.');
+  } catch (error) {
+    throw error instanceof Error ? error : Error('Không kết nối được kho.');
   }
-  return { success: true };
 };
 
 export const fetchDailyMetricsApi = async () => {

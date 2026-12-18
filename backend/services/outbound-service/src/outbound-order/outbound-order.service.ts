@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException, ConflictException, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
+import { Repository, In, Like } from 'typeorm';
 import { OutboundOrder } from './outbound-order.entity';
 import { OutboundOrderItem } from './outbound-order-item.entity';
 import * as amqp from 'amqp-connection-manager';
@@ -114,7 +114,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
   }
 
   // Bước 1: Bộ phận bán hàng yêu cầu xuất sản phẩm
-  async create(dto: CreateOutboundOrderDto): Promise<OutboundOrder> {
+  async create(dto: CreateOutboundOrderDto, inventoryAuth?: string): Promise<OutboundOrder> {
     const orderCode = dto.orderCode || await this.generateOrderCode();
 
     // Check if an outbound order with this orderCode already exists (Idempotency)
@@ -254,34 +254,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       }));
     }
 
-    // Auto deduct inventory stock in inventory-service for this warehouse
-    // If this is a disposal order (xuất tiêu hủy) or has lots specified, immediately deduct/export the lots from inventory-service!
-    if (isDisposal) {
-      try {
-        const token = await this.getAuthToken();
-        for (const item of dto.items) {
-          const targetLot = item.lotCode || item.lotId;
-          const qty = item.requestedQuantity || 1;
-          if (targetLot) {
-            await fetch('http://localhost:3011/inventory/lots/export', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-              body: JSON.stringify({
-                lotId: item.lotId,
-                lotCode: item.lotCode,
-                quantity: qty,
-                reason: `XUẤT_TIÊU_HỦY_LẬP_ĐƠN_${savedOrder.orderCode}`,
-                performedBy: dto.requesterName || 'Quản lý kho (Lập đơn tiêu hủy)',
-              }),
-            }).catch(e => console.warn(`[OUTBOUND] Disposal export lot error:`, e.message));
-          }
-        }
-        this.deductInventoryStock(savedOrder.warehouseCode, dto.items.map(i => ({ sku: i.sku, quantity: i.requestedQuantity })));
-      } catch (err: any) {
-        console.warn(`[OUTBOUND] Error executing disposal inventory export: ${err.message}`);
-      }
-    }
-
+    // A request is not a stock movement. Deduct only when the warehouse confirms.
     const createdOrder = await this.findOne(savedOrder.id);
     
     // Save to Transactional Outbox for 100% Guaranteed Delivery
@@ -642,6 +615,58 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     return order;
   }
 
+  private async saveActive(order: OutboundOrder) {
+    return this.orderRepository.manager.transaction(async manager => {
+      const current = await manager.findOne(OutboundOrder, {
+        where: { id: order.id }, lock: { mode: 'pessimistic_write' },
+      });
+      if (!current || current.status === 'CANCELLED') throw new ConflictException('Đơn đã hủy. Dừng xử lý hàng.');
+      if (current.confirmedAt && order.status === 'CONFIRMED')
+        throw new ConflictException('Phiếu đã xác nhận xuất kho.');
+      return manager.save(OutboundOrder, order);
+    });
+  }
+
+  async stopFulfillment(code: string, returned: boolean) {
+    if (!/^ECOMM-[0-9A-F]{8}$/.test(code)) throw new BadRequestException('Mã đơn không hợp lệ.');
+    const key = code.slice(6);
+    const result = await this.orderRepository.manager.transaction(async manager => {
+      const jobs = await manager.find(OutboundOrder, {
+        where: [{ orderCode: code }, { orderCode: Like('TRF-EXP-' + key + '-%') }],
+        lock: { mode: 'pessimistic_write' }, order: { orderCode: 'ASC' },
+      });
+      const primary = jobs.find(j => j.orderCode === code);
+      if (!primary) throw new NotFoundException('Chưa tìm thấy phiếu xuất của đơn hàng.');
+      if (primary.status === 'CANCELLED') return { picked: primary.notes?.includes('[PUTAWAY]'), jobs };
+      const picked = ['PICKING', 'PACKING', 'PICKED'].includes(primary.status);
+      if (returned) {
+        primary.items = await manager.findBy(OutboundOrderItem, { outboundOrderId: primary.id });
+        if (!await this.createReturnInboundOrder(primary)) throw new ConflictException('Không tạo được phiếu hàng hoàn.');
+      } else {
+        if (!picked && !['PENDING', 'PROCESSING', 'WAITING_TRANSFER'].includes(primary.status))
+          throw new ConflictException('Phiếu xuất đã đóng gói hoặc bàn giao.');
+        const transfers = jobs.filter(j => j !== primary);
+        if (transfers.some(j => !['PENDING','PROCESSING','CANCELLED'].includes(j.status)))
+          throw new ConflictException('Kho nguồn đã bắt đầu điều chuyển.');
+        if (transfers.length) {
+          const response = await fetch('http://localhost:3006/inbound-orders/stop-transfer/' + key,
+            { method: 'POST', headers: { 'x-warehouse-key': process.env.WAREHOUSE_INTERNAL_KEY || 'local-service' }, signal: AbortSignal.timeout(5000) });
+          if (!response.ok) throw new ConflictException('Cần đối chiếu nhập điều chuyển.');
+        }
+      }
+      for (const job of jobs) {
+        if (returned && job !== primary) continue;
+        if (picked && job === primary) job.notes = '[PUTAWAY] ' + (job.notes || '');
+        job.status = 'CANCELLED';
+        await manager.save(OutboundOrder, job);
+      }
+      return { picked, jobs };
+    });
+    for (const order of result.jobs.filter(j => j.status === 'CANCELLED'))
+      this.broadcastOrderEvent('order_status_updated', { orderId: order.id, status: 'CANCELLED', order });
+    return { picked: Boolean(result.picked) };
+  }
+
   async assignDriver(id: string, body: { 
     driverId?: string; 
     assignedDriverId?: string; 
@@ -671,7 +696,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     if (dPlate !== undefined) order.assignedDriverPlate = dPlate;
     if (body.status !== undefined) order.status = body.status;
 
-    const saved = await this.orderRepository.save(order);
+    const saved = await this.saveActive(order);
 
     // Broadcast live event to Redis/RabbitMQ/Notification
     this.broadcastOrderEvent('order_status_updated', saved);
@@ -728,7 +753,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     }
 
     order.status = 'PICKING';
-    return this.orderRepository.save(order);
+    return this.saveActive(order);
   }
 
   // Quản lý kho tiếp nhận & duyệt đơn hàng giao việc cho nhân viên kho lấy hàng
@@ -749,7 +774,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
 
     if (hasTransferPending) {
       order.status = 'WAITING_TRANSFER';
-      const saved = await this.orderRepository.save(order);
+      const saved = await this.saveActive(order);
       await this.syncStatusToOrderService(order, 'WAITING_TRANSFER');
       this.broadcastOrderEvent('order_status_updated', { orderId: order.id, status: 'WAITING_TRANSFER', order: saved });
 
@@ -778,7 +803,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    const saved = await this.orderRepository.save(order);
+    const saved = await this.saveActive(order);
     await this.syncStatusToOrderService(order, 'PICKING');
     this.broadcastOrderEvent('order_status_updated', { orderId: order.id, status: 'PICKING', order: saved });
 
@@ -806,6 +831,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       return order;
     }
 
+    if (order.status === 'CANCELLED') throw new ConflictException('Đơn đã hủy.');
     // Mark all items as picked
     for (const item of order.items) {
       item.status = 'PICKED';
@@ -816,7 +842,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     }
 
     order.status = 'PACKING';
-    const savedOrder = await this.orderRepository.save(order);
+    const savedOrder = await this.saveActive(order);
 
     // Call Webhook to sync status with order-service (CustomerOrder) & broadcast WebSocket
     await this.syncStatusToOrderService(savedOrder, 'PACKING');
@@ -840,12 +866,13 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
   }
 
   // Bước 5: Xác nhận xuất kho
-  async confirm(orderId: string, confirmedBy: string): Promise<OutboundOrder> {
+  async confirm(orderId: string, confirmedBy: string, inventoryAuth?: string): Promise<OutboundOrder> {
     const order = await this.findOne(orderId);
     if (!order) {
       throw new NotFoundException(`Order ${orderId} not found`);
     }
 
+    if (order.status === 'CANCELLED') throw new ConflictException('Đơn đã hủy.');
     // Auto mark items as confirmed / picked if needed
     for (const item of order.items) {
       if (!item.pickedQuantity || item.pickedQuantity === 0) {
@@ -856,15 +883,15 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     }
 
     order.status = 'CONFIRMED';
-    order.confirmedBy = confirmedBy || 'Quản lý kho';
+    order.confirmedBy = confirmedBy;
     order.confirmedAt = new Date();
 
-    const confirmed = await this.orderRepository.save(order);
+    const confirmed = await this.saveActive(order);
 
     console.log(`[OUTBOUND] Order ${order.orderCode} CONFIRMED. Deducting and clearing inventory lots from database...`);
 
     // Call Inventory Service to deduct and delete lots from DB
-    await this.processOrderInventoryDeduction(confirmed);
+    await this.processOrderInventoryDeduction(confirmed, inventoryAuth);
 
     // Publish outbound.confirmed event to RabbitMQ
     try {
@@ -910,13 +937,15 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     return confirmed;
   }
 
-  private async processOrderInventoryDeduction(order: OutboundOrder) {
+  private async processOrderInventoryDeduction(order: OutboundOrder, inventoryAuth?: string) {
+    // Checkout has already allocated these lots, including the source warehouses of transfers.
+    if (/^(ECOMM-|TRF-EXP-)/.test(order.orderCode)) return;
     // Rejected inbound goods never entered sellable stock. Do not use the SKU fallback for them.
     if (order.requestedBy === 'QC_DEPARTMENT' || order.requestedBy === 'VENDOR_RETURN' ||
         /^(RTV-|DISP-)/.test(order.orderCode) && order.items.every(i =>
           ['shelf-Q1', 'QUARANTINE_SHELF'].includes(i.slotId))) return;
     try {
-      const token = await this.getAuthToken();
+      const authorization = inventoryAuth || `Bearer ${await this.getAuthToken()}`;
       const unassignedItems: { sku: string; quantity: number }[] = [];
 
       for (const item of order.items) {
@@ -935,7 +964,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
+              Authorization: authorization,
             },
             body: JSON.stringify(deductPayload),
           });
@@ -949,26 +978,6 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
           }
         } else if (qtyToExport > 0) {
           unassignedItems.push({ sku: item.sku, quantity: qtyToExport });
-        }
-      }
-
-      // Also check notes for any disposal/FEFO lot code specified directly (e.g. Lô: LOT-...)
-      if (order.notes && order.notes.includes('Lô:')) {
-        const match = order.notes.match(/Lô:\s*([A-Za-z0-9-_]+)/);
-        if (match && match[1]) {
-          const noteLotCode = match[1].trim();
-          await fetch('http://localhost:3011/inventory/lots/export', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              lotCode: noteLotCode,
-              quantity: 999999, // Force clear entire lot
-              reason: `DISPOSAL_EXPORT_${order.orderCode}`,
-            }),
-          }).catch(() => {});
         }
       }
 
@@ -1050,7 +1059,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       order.confirmedAt = new Date();
       order.confirmedBy = order.confirmedBy || 'Shipper';
     }
-    const saved = await this.orderRepository.save(order);
+    const saved = await this.saveActive(order);
     if (prevStatus !== 'CONFIRMED' && prevStatus !== 'SHIPPED' && prevStatus !== 'DELIVERED') {
       await this.processOrderInventoryDeduction(saved);
     }
@@ -1062,6 +1071,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
   async updateStatus(orderId: string, status: string, extraBody?: any): Promise<OutboundOrder> {
     const order = await this.findOne(orderId);
     const prevStatus = order.status;
+    if (status === 'CANCELLED' && order.orderCode.startsWith('ECOMM-')) return this.cancel(orderId);
     if (status === 'PICKED') {
       status = 'PACKING';
     }
@@ -1091,10 +1101,10 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       if (dPlate) order.assignedDriverPlate = dPlate;
     }
 
-    const saved = await this.orderRepository.save(order);
+    const saved = await this.saveActive(order);
     
     // If transitioning to CONFIRMED or DELIVERED, ensure inventory lots are deducted
-    if ((status === 'CONFIRMED' || status === 'DELIVERED') && prevStatus !== 'CONFIRMED' && prevStatus !== 'DELIVERED') {
+    if ((status === 'CONFIRMED' || status === 'DELIVERED') && !['CONFIRMED','SHIPPED','DELIVERED'].includes(prevStatus)) {
       await this.processOrderInventoryDeduction(saved);
     }
 
@@ -1150,18 +1160,6 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
         }),
       }).catch(() => {});
 
-      // Auto-create Return Inbound Order in inbound-service (:3006)
-      this.createReturnInboundOrder(saved).catch(e => console.warn('[ReverseLogistics] Auto-create inbound return failed:', e));
-    }
-
-    if (
-      status === 'CANCELLED' &&
-      (prevStatus === 'RETURN_TO_WAREHOUSE' ||
-        prevStatus === 'FAILED_DELIVERY' ||
-        extraBody?.notes?.includes('Restock') ||
-        extraBody?.note?.includes('Restock'))
-    ) {
-      this.createReturnInboundOrder(saved).catch(e => console.warn('[ReverseLogistics] Auto-create inbound return on restock failed:', e));
     }
 
     return saved;
@@ -1183,7 +1181,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
         items: (order.items || []).map(item => ({
           sku: item.sku,
           productName: item.productName || item.sku,
-          expectedQuantity: Number(item.requestedQuantity) || 1,
+          expectedQuantity: Number(item.requestedQuantity),
           unit: 'Cái',
           unitPrice: 0,
         })),
@@ -1191,7 +1189,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
 
       const res = await fetch(`http://localhost:3006/inbound-orders`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'x-warehouse-key': process.env.WAREHOUSE_INTERNAL_KEY || 'local-service', 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
 
@@ -1255,19 +1253,26 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     return saved;
   }
 
-  async cancel(orderId: string): Promise<OutboundOrder> {
+  async cancel(orderId: string, authorization?: string): Promise<OutboundOrder> {
     const order = await this.findOne(orderId);
+    if (order.status === 'CANCELLED') return order;
+    if (order.orderCode.startsWith('ECOMM-')) {
+      const res = await fetch('http://localhost:3004/orders/' + order.orderCode + '/cancel', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: authorization || '' },
+        body: JSON.stringify({ status: 'CANCELLED', cancelledBy: 'STAFF' }),
+      });
+      if (!res.ok) throw new ConflictException('Chưa thể hủy đơn bán.');
+      return this.findOne(order.id);
+    }
     if (order.status === 'CONFIRMED') {
       throw new BadRequestException(`Cannot cancel a confirmed order`);
     }
-    const prevStatus = order.status;
+    if (['RETURN_TO_WAREHOUSE', 'FAILED_DELIVERY'].includes(order.status) &&
+        !await this.createReturnInboundOrder(order))
+      throw new ConflictException('Chưa tạo được phiếu nhập hàng hoàn.');
     order.status = 'CANCELLED';
-    const saved = await this.orderRepository.save(order);
-    await this.syncStatusToOrderService(order, 'CANCELLED');
+    const saved = await this.saveActive(order);
     this.broadcastOrderEvent('order_status_updated', { orderId: order.id, status: 'CANCELLED', order: saved });
-    if (prevStatus === 'RETURN_TO_WAREHOUSE' || prevStatus === 'FAILED_DELIVERY') {
-      this.createReturnInboundOrder(saved).catch(e => console.warn('[ReverseLogistics] Auto-create inbound return on cancel failed:', e));
-    }
     return saved;
   }
 
@@ -1336,7 +1341,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       order.totalQuantity = refreshedItems.reduce((s, i) => s + (Number(i.requestedQuantity) || 0), 0);
     }
 
-    await this.orderRepository.save(order);
+    await this.saveActive(order);
     const updated = await this.findOne(order.id);
     this.broadcastOrderEvent('outbound_order_updated', updated || order);
     return updated || order;
