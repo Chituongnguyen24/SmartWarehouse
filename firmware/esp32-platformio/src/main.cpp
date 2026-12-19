@@ -1,6 +1,6 @@
 #include <Arduino.h>
 #include <WiFi.h>
-#include <WiFiMulti.h>
+#include "../../esp32_env_monitor/wifi_config.h"
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 #include <Wire.h>
@@ -41,12 +41,6 @@
 // =========================================================================
 
 // ================= CẤU HÌNH WIFI & MQTT =================
-// Tự động kết nối đa mạng WiFi 2.4GHz (Bao Hoa & BELAND lau 2)
-const char* WIFI_SSID_1     = "Bao Hoa";
-const char* WIFI_PASSWORD_1 = "hoabao8420";
-const char* WIFI_SSID_2     = "BELAND lau 2";
-const char* WIFI_PASSWORD_2 = "0919237655";
-
 const char* MQTT_SERVER   = "broker.emqx.io";
 const int   MQTT_PORT     = 1883;
 
@@ -144,13 +138,34 @@ unsigned long lastReadTime      = 0;
 unsigned long lastMqttTime      = 0;
 unsigned long lastOledTime      = 0;
 unsigned long lastBuzzTime      = 0;
-unsigned long lastWifiCheckTime = 0;
-unsigned long lastMqttRetryTime = 0;
 bool          buzzPhase         = false;
 
-WiFiMulti    wifiMulti;
 WiFiClient   espClient;
 PubSubClient client(espClient);
+
+// Chỉ tác vụ MQTT truy cập client. Vòng lặp chính xử lý nút, USB và OLED.
+struct CloudCommand {
+  byte payload[768];
+  unsigned int length;
+};
+struct CloudMessage {
+  char payload[512];
+  bool shelfEvent;
+  unsigned long createdAt;
+};
+QueueHandle_t cloudCommands = nullptr;
+QueueHandle_t cloudMessages = nullptr;
+
+void sendToCloud(const char* json, bool shelfEvent) {
+  if (!cloudMessages || WiFi.status() != WL_CONNECTED) return;
+  CloudMessage msg{};
+  msg.shelfEvent = shelfEvent;
+  msg.createdAt = millis();
+  strlcpy(msg.payload, json, sizeof(msg.payload));
+  if (xQueueSend(cloudMessages, &msg, 0) != pdTRUE) {
+    Serial.println("[MQTT] Hang doi gui da day");
+  }
+}
 
 // ================= HELPER: TẮT TẤT CẢ 3 GIÀN =================
 void allOff() {
@@ -266,18 +281,12 @@ void publishShelfEvent(const char* eventName, int idx, const char* note, const c
   doc["message"]       = note;
   doc["timestamp"]     = millis();
 
-  char buf[320];
-  serializeJson(doc, buf);
+  char buf[512];
+  serializeJson(doc, buf, sizeof(buf));
 
-  // 1. Luôn gửi trực tiếp qua USB Serial (COM11) với độ trễ < 5ms (không phụ thuộc WiFi 2.4GHz/5GHz)
+  // Gửi ngay qua USB, không chờ mạng.
   Serial.printf("[IOT_EVENT]%s\n", buf);
-
-  // 2. Đồng thời gửi qua MQTT nếu đang có kết nối
-  if (client.connected()) {
-    client.publish(TOPIC_EVT_SHELF, buf);
-    client.publish(TOPIC_EVT_LEGACY, buf);
-    client.publish(TOPIC_EVT_GV, buf);
-  }
+  sendToCloud(buf, true);
 }
 
 // ================= BẬT / TẮT CHẾ ĐỘ CÒI (CHỈ SÁNG ĐÈN KHI LẤY HÀNG) =================
@@ -434,8 +443,8 @@ void updateOLED() {
 }
 
 // ================= XỬ LÝ LỆNH MQTT =================
-void mqttCallback(char* topic, byte* payload, unsigned int length) {
-  DynamicJsonDocument doc(512);
+void handleCommand(const char* topic, byte* payload, unsigned int length) {
+  DynamicJsonDocument doc(1024);
   if (deserializeJson(doc, payload, length)) return;
 
   String action = doc["action"] | "";
@@ -557,32 +566,74 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
 
 // ================= WIFI & MQTT =================
 void connectWiFi() {
-  if (WiFi.status() == WL_CONNECTED) return;
-  WiFi.mode(WIFI_STA);
-  wifiMulti.addAP(WIFI_SSID_1, WIFI_PASSWORD_1);
-  wifiMulti.addAP(WIFI_SSID_2, WIFI_PASSWORD_2);
-  Serial.println("[WIFI] Dang ket noi WiFi (Bao Hoa / BELAND lau 2)...");
-  int tries = 0;
-  while (wifiMulti.run() != WL_CONNECTED && tries < 12) {
-    delay(250);
-    tries++;
+  if (!WIFI_PASSWORD[0]) {
+    Serial.println("[WIFI] Thieu wifi_secrets.h, chi dung USB.");
+    return;
   }
-  if (WiFi.status() == WL_CONNECTED) {
+  WiFi.onEvent([](WiFiEvent_t event) {
     Serial.printf("[WIFI] Da ket noi: %s | IP: %s\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
+  }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  Serial.printf("[WIFI] Dang ket noi WiFi %s...\n", WIFI_SSID);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+}
+
+void mqttCallback(char*, byte* payload, unsigned int length) {
+  // Backend gửi cùng một lệnh qua các topic mới và cũ.
+  static CloudCommand last{};
+  static unsigned long receivedAt = 0;
+  if (!length || length >= sizeof(last.payload)) return;
+  if (length == last.length && millis() - receivedAt < 1000 &&
+      memcmp(payload, last.payload, length) == 0) return;
+  memcpy(last.payload, payload, length);
+  last.payload[length] = 0;
+  last.length = length;
+  if (xQueueSend(cloudCommands, &last, 0) == pdTRUE) {
+    receivedAt = millis();
   } else {
-    Serial.println("[WIFI] Chua ket noi duoc WiFi, se tiep tuc thu trong loop...");
+    last.length = 0;
+    Serial.println("[MQTT] Hang doi lenh da day");
   }
 }
 
-void connectMQTT() {
-  if (WiFi.status() != WL_CONNECTED || client.connected()) return;
-  String cid = "CityMart-WH006-" + String(random(0xffff), HEX);
-  if (client.connect(cid.c_str())) {
-    client.subscribe(TOPIC_CMD_SHELF);
-    client.subscribe(TOPIC_CMD_SYSTEM);
-    client.subscribe(TOPIC_CMD_LEGACY);
-    client.subscribe(TOPIC_CMD_GV);
-    Serial.printf("[MQTT] Da ket noi %s:%d (clientId=%s)\n", MQTT_SERVER, MQTT_PORT, cid.c_str());
+void mqttTask(void*) {
+  espClient.setConnectionTimeout(3000);
+  client.setServer(MQTT_SERVER, MQTT_PORT);
+  client.setCallback(mqttCallback);
+  client.setSocketTimeout(3);
+  client.setBufferSize(1024);  // Lệnh LOCATE và sự kiện CONFIRMED có thể vượt 256 byte.
+  const String cid = "CityMart-WH006-" + String(esp_random(), HEX);
+  for (;;) {
+    if (WiFi.status() != WL_CONNECTED) {
+      if (client.connected()) client.disconnect();
+      vTaskDelay(pdMS_TO_TICKS(250));
+      continue;
+    }
+    if (!client.connected()) {
+      if (!client.connect(cid.c_str()) ||
+          !client.subscribe(TOPIC_CMD_SHELF) || !client.subscribe(TOPIC_CMD_SYSTEM) ||
+          !client.subscribe(TOPIC_CMD_LEGACY) || !client.subscribe(TOPIC_CMD_GV)) {
+        Serial.printf("[MQTT] Loi %d, thu lai sau 3s\n", client.state());
+        if (client.connected()) client.disconnect();
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        continue;
+      }
+      Serial.printf("[MQTT] Da ket noi %s:%d\n", MQTT_SERVER, MQTT_PORT);
+    }
+    if (!client.loop()) continue;
+    CloudMessage msg;
+    if (xQueueReceive(cloudMessages, &msg, pdMS_TO_TICKS(10)) == pdTRUE &&
+        millis() - msg.createdAt < 10000) {
+      if (msg.shelfEvent) {
+        client.publish(TOPIC_EVT_SHELF, msg.payload);
+        client.publish(TOPIC_EVT_LEGACY, msg.payload);
+        client.publish(TOPIC_EVT_GV, msg.payload);
+      } else {
+        client.publish(TOPIC_ENV, msg.payload);
+        client.publish("citymart/warehouse/GV/environment/telemetry", msg.payload);
+      }
+    }
   }
 }
 
@@ -594,9 +645,6 @@ void setup() {
   Serial.begin(115200);
   Serial.setTimeout(25);
   delay(250);
-
-  // Tắt WiFi radio mặc định để tiết kiệm dòng USB và không bị nghẽn khi mạng là 5GHz
-  WiFi.mode(WIFI_OFF);
 
   // 1. Cấu hình 3 Nút STOP (Module 3 chân VCC/GND/OUT có mạch đệm riêng -> dùng INPUT chuẩn)
   for (int i = 0; i < 3; i++) {
@@ -633,15 +681,31 @@ void setup() {
   // Khởi động ở trạng thái SẴN SÀNG (Tất cả đèn và còi đều TẮT, chỉ bật khi có lệnh từ App)
   allOff();
   updateOLED();
+  connectWiFi();  // Kết nối nền để USB và nút STOP vẫn hoạt động khi chưa có mạng.
+  if (WIFI_PASSWORD[0]) {
+    cloudCommands = xQueueCreate(6, sizeof(CloudCommand));
+    cloudMessages = xQueueCreate(8, sizeof(CloudMessage));
+    if (!cloudCommands || !cloudMessages ||
+        xTaskCreate(mqttTask, "mqtt", 6144, nullptr, 1, nullptr) != pdPASS) {
+      if (cloudCommands) vQueueDelete(cloudCommands);
+      if (cloudMessages) vQueueDelete(cloudMessages);
+      cloudCommands = nullptr;
+      cloudMessages = nullptr;
+      Serial.println("[MQTT] Khong khoi dong duoc, chi dung USB");
+    }
+  }
   Serial.printf("[READY] BTN states: A1(GPIO%d)=%d, A2(GPIO%d)=%d, A3(GPIO%d)=%d\n",
                 BTN_PINS[0], lastBtnState[0], BTN_PINS[1], lastBtnState[1], BTN_PINS[2], lastBtnState[2]);
 }
 
 // ================= LOOP =================
 void loop() {
-  unsigned long now = millis();
+  CloudCommand command;
+  if (cloudCommands && xQueueReceive(cloudCommands, &command, 0) == pdTRUE) {
+    handleCommand("mqtt", command.payload, command.length);
+  }
 
-  // Nhận lệnh JSON trực tiếp qua cổng USB Serial (COM11) với độ trễ < 5ms
+  // Nhận lệnh JSON trực tiếp qua cổng USB Serial
   while (Serial.available()) {
     String line = Serial.readStringUntil('\n');
     line.trim();
@@ -649,10 +713,11 @@ void loop() {
     int endIdx   = line.lastIndexOf('}');
     if (startIdx >= 0 && endIdx > startIdx) {
       String jsonStr = line.substring(startIdx, endIdx + 1);
-      mqttCallback((char*)"serial/command", (byte*)jsonStr.c_str(), jsonStr.length());
+      handleCommand("serial/command", (byte*)jsonStr.c_str(), jsonStr.length());
     }
   }
 
+  unsigned long now = millis();
   // 1. QUÉT 3 NÚT STOP VẬT LÝ TẠI 3 GIÀN KỆ (TỰ THÍCH ỨNG CẢ ACTIVE HIGH / ACTIVE LOW / LATCHING)
   //    Khi kệ đang waitingCheckin và nhân viên bấm nút STOP -> TẮT NGAY đèn & còi, gửi CONFIRMED để App nhảy sang món tiếp theo!
   for (int i = 0; i < 3; i++) {
@@ -730,10 +795,7 @@ void loop() {
     serializeJson(doc, buf);
     Serial.printf("[IOT_ENV]%s\n", buf);
 
-    if (client.connected() && isSensorOK) {
-      client.publish(TOPIC_ENV, buf);
-      client.publish("citymart/warehouse/GV/environment/telemetry", buf);
-    }
+    if (isSensorOK) sendToCloud(buf, false);
   }
 
   // 5. CẬP NHẬT MÀN HÌNH OLED (MỖI 200ms)

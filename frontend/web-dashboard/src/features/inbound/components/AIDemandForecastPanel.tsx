@@ -1225,7 +1225,7 @@ export const AIDemandForecastPanel: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    handleOpenCreateModal(viewTimelineSku);
+                    handleOpenCreateModalForSku(viewTimelineSku);
                     setViewTimelineSku(null);
                   }}
                   className="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-xs font-bold shadow-sm transition-colors flex items-center gap-1.5"

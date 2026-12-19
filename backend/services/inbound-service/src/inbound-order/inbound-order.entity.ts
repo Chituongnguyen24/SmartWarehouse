@@ -1,8 +1,45 @@
+import { amountColumn } from '../quantities';
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, OneToMany } from 'typeorm';
 import { InboundOrderItem } from './inbound-order-item.entity';
 
 @Entity('inbound_orders')
 export class InboundOrder {
+  @Column({ name: 'transaction_type', nullable: true })
+  transactionType: string;
+
+  @Column({ name: 'invoice_date', type: 'date', nullable: true })
+  invoiceDate: string;
+
+  @Column({ name: 'supplier_tax_code', nullable: true })
+  supplierTaxCode: string;
+
+  @Column({ name: 'requested_by', nullable: true })
+  requestedBy: string;
+
+  @Column({ type: 'text', nullable: true })
+  notes: string;
+
+  @Column({ name: 'accepted_amount', type: 'numeric', nullable: true })
+  acceptedAmount: number;
+
+  @Column({ name: 'request_hash', nullable: true })
+  requestHash: string;
+
+  @Column({ name: 'delivery_note', nullable: true })
+  deliveryNote: string;
+
+  @Column({ name: 'document_key', nullable: true, unique: true })
+  documentKey: string;
+
+  @Column({ name: 'counted_by', nullable: true })
+  countedBy: string;
+
+  @Column({ name: 'checked_by', nullable: true })
+  checkedBy: string;
+
+  @Column({ name: 'revision', default: 0 })
+  revision: number;
+
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
@@ -36,7 +73,7 @@ export class InboundOrder {
   @Column({ name: 'total_items', default: 0 })
   totalItems: number;
 
-  @Column({ name: 'total_quantity', default: 0 })
+  @Column({ ...amountColumn, name: 'total_quantity', default: 0 })
   totalQuantity: number;
 
   @Column({ name: 'quality_check_passed', default: false })

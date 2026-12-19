@@ -107,39 +107,33 @@ export const InboundReceiptModal: React.FC<InboundReceiptModalProps> = ({ order,
     URL.revokeObjectURL(url);
   };
 
-  const today = new Date(order.createdAt || Date.now());
+  const today = new Date(order.receivedDate || order.createdAt || Date.now());
   const day = String(today.getDate()).padStart(2, '0');
   const month = String(today.getMonth() + 1).padStart(2, '0');
   const year = today.getFullYear();
 
-  const isGoVap = !order.warehouseCode || order.warehouseCode === 'WH-006' || (order.warehouseName && order.warehouseName.includes('Gò Vấp'));
-  const warehouseTitle = isGoVap 
-    ? 'Kho Tổng Gò Vấp (WH-006) - 350 Quang Trung, P.10, Gò Vấp, TP.HCM'
-    : (order.warehouseName || 'Kho Phân Phối Hàng Hóa - TP.HCM');
-
-  const isTransfer = (order.orderCode || '').toUpperCase().includes('TRF') || 
-                     (order.invoiceNumber || '').toUpperCase().includes('TRF') || 
-                     (order.delivererName || '').includes('Trung Chuyển') ||
-                     (order.notes || '').toLowerCase().includes('điều chuyển') ||
-                     (order.supplierName || '').toLowerCase().includes('kho tổng') ||
-                     (order.supplierName || '').toLowerCase().includes('wh-');
-
-  const supplier = order.supplierName || (isTransfer ? 'Kho Tổng C.T Mart' : 'CÔNG TY TNHH THỰC PHẨM & NÔNG SẢN VIỆT');
-  const invoiceNum = order.invoiceNumber || (isTransfer ? 'TRF-EXP-DEFAULT' : 'HĐ-8921/2026');
-
-  const items = order.items || [
-    { sku: 'MILK-DALAT-1L', productName: 'Sữa tươi Đà Lạt True Milk 1L', expectedQuantity: 100, receivedQuantity: 100, unit: 'Hộp', unitPrice: 38000 },
-    { sku: 'BEV-KNOR-500ML', productName: 'Nước mắm Knorr chai 500ml', expectedQuantity: 50, receivedQuantity: 50, unit: 'Chai', unitPrice: 27500 }
-  ];
-
-  const totalQuantityExpected = items.reduce((sum: number, it: any) => sum + (Number(it.expectedQuantity) || Number(it.requestedQuantity) || 1), 0);
-  const totalQuantityReceived = items.reduce((sum: number, it: any) => sum + (Number(it.receivedQuantity) || Number(it.pickedQuantity) || Number(it.expectedQuantity) || 1), 0);
-  
-  const totalPrice = items.reduce((sum: number, it: any) => {
-    const qty = Number(it.receivedQuantity) || Number(it.expectedQuantity) || 1;
-    const price = Number(it.unitPrice) || (it.sku?.includes('TULIP') ? 115200 : it.sku?.includes('KNOR') ? 27500 : it.sku?.includes('MILK') ? 38000 : 45000);
-    return sum + (qty * price);
-  }, 0);
+  const warehouseTitle = order.warehouseName || order.warehouseCode || '—';
+  const isTransfer = order.transactionType === 'DIEU_CHUYEN' || order.orderCode?.startsWith('TRF-IMP-');
+  const supplier = order.supplierName || '—';
+  const invoiceNum = order.invoiceNumber || '—';
+  const receiptStatus = order.status === 'REJECTED' ? 'Đã từ chối' :
+    order.status === 'REJECTION_PENDING' ? (order.receivedDate ? 'Đã ghi phần đạt, chờ trả/hủy' : 'Chờ trả/hủy') :
+    order.orderCode?.startsWith('TRF-IMP-') && order.receivedDate ? 'Chuyển thẳng đến bàn đóng gói' :
+    ['STORED','COMPLETED'].includes(order.status) ? 'Đã ghi sổ' : 'Bản nháp, chưa ghi sổ';
+  const items = order.items || [];
+  const recorded = (item: any) => Number(item.acceptedQuantity ?? (
+    ['STORED','COMPLETED'].includes(order.status) ? item.receivedQuantity ?? 0 : 0));
+  const sumByUnit = (accepted:boolean) => {
+    const totals = new Map<string,number>();
+    for (const item of items) {
+      const unit = item.unit || '';
+      totals.set(unit,(totals.get(unit)||0) + (accepted ? recorded(item) : Number(item.expectedQuantity ?? 0)));
+    }
+    return [...totals].map(([u,q]) => q.toLocaleString('vi-VN') + ' ' + u).join(' · ');
+  };
+  const totalQuantityExpected = sumByUnit(false);
+  const totalQuantityReceived = sumByUnit(true);
+  const totalPrice = items.reduce((sum: number, it: any) => sum + Math.round(recorded(it) * Number(it.unitPrice ?? 0)), 0);
 
   return (
     <div
@@ -242,13 +236,13 @@ export const InboundReceiptModal: React.FC<InboundReceiptModalProps> = ({ order,
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '14px' }}>
               <div style={{ width: '58%' }}>
                 <p style={{ margin: 0, fontWeight: 'bold', fontSize: '13px', textTransform: 'uppercase' }}>
-                  CÔNG TY CỔ PHẦN ĐẦU TƯ VÀ CÔNG NGHỆ SMART LOGISTICS
+                  {warehouseTitle}
                 </p>
                 <p style={{ margin: '3px 0 0 0', fontSize: '12px' }}>
-                  Địa chỉ: Tòa nhà Innovation, Công viên Phần mềm Quang Trung, Q.12, TP.HCM
+                  {order.warehouseCode} · Bộ phận kho
                 </p>
                 <p style={{ margin: '2px 0 0 0', fontSize: '12px' }}>
-                  Mã số thuế: 0317894562 - Bộ phận: Quản trị Cung ứng & Kho vận
+                  {order.supplierTaxCode && 'MST bên giao ' + order.supplierTaxCode}
                 </p>
               </div>
 
@@ -272,25 +266,28 @@ export const InboundReceiptModal: React.FC<InboundReceiptModalProps> = ({ order,
               </p>
               <div style={{ display: 'flex', justifyContent: 'space-between', width: '380px', margin: '6px auto 0' }}>
                 <span>Số: <b>{order.orderCode || order.id?.slice(0, 10).toUpperCase()}</b></span>
-                <span>Nợ: <b>1561</b></span>
-                <span>Có: <b>{isTransfer ? '1561 (Kho xuất)' : '331'}</b></span>
+                <span>Nợ ……………</span>
+                <span>Có ……………</span>
               </div>
             </div>
 
             {/* Inbound Metadata Fields */}
             <div style={{ marginBottom: '16px', fontSize: '13.5px' }}>
               <p style={{ margin: '4px 0' }}>
-                - Họ và tên người giao: <b>{order.delivererName || order.requestedBy || (isTransfer ? 'Đội Vận Chuyển Liên Kho' : 'Nguyễn Văn Giao (Đại diện NCC)')}</b> - Đơn vị: <b>{supplier}</b>
+                Người giao <b>{order.delivererName || '—'}</b> · Đơn vị <b>{supplier}</b>
               </p>
               <p style={{ margin: '4px 0' }}>
-                - {isTransfer ? 'Theo lệnh xuất điều chuyển số' : 'Theo hóa đơn số'}: <b>{invoiceNum}</b> ngày {day}/{month}/{year} của <b>{supplier}</b>
+                {isTransfer ? 'Lệnh điều chuyển' : 'Chứng từ'} <b>{invoiceNum}</b> {order.invoiceDate && 'ngày ' + order.invoiceDate}
+                {order.deliveryNote && ' · Phiếu giao hàng ' + order.deliveryNote}
               </p>
               <p style={{ margin: '4px 0' }}>
                 - Nhập tại kho: <b>{warehouseTitle}</b>
               </p>
               <p style={{ margin: '4px 0' }}>
-                - Lý do nhập kho: <b>{order.notes || (isTransfer ? 'Nhập hàng điều chuyển chi nhánh phục vụ hoàn tất đơn hàng liên kho' : 'Nhập mua hàng hóa lưu kho phục vụ bán lẻ & E-Commerce')}</b>
+                Ghi chú <b>{order.notes || '—'}</b> · Trạng thái <b>{receiptStatus}</b>
               </p>
+              {order.countedBy && <p style={{ margin: '4px 0' }}>Kiểm đếm · {order.countedBy} {order.checkedBy && ' · Kiểm định · ' + order.checkedBy}</p>}
+              {order.rejectionReason && <p style={{ margin: '4px 0' }}>Lý do loại hàng · {order.rejectionReason} {order.disposalOrderCode && ' · ' + order.disposalOrderCode}</p>}
             </div>
 
             {/* Items Table (Standard BTC 01-VT) */}
@@ -309,7 +306,7 @@ export const InboundReceiptModal: React.FC<InboundReceiptModalProps> = ({ order,
                 </tr>
                 <tr style={{ textAlign: 'center', backgroundColor: '#f5f5f5' }}>
                   <th style={{ border: '1px solid #000', padding: '4px 4px', width: '65px' }}>Theo CT</th>
-                  <th style={{ border: '1px solid #000', padding: '4px 4px', width: '65px' }}>Thực nhập</th>
+                  <th style={{ border: '1px solid #000', padding: '4px 4px', width: '65px' }}>SL đạt</th>
                 </tr>
                 <tr style={{ textAlign: 'center', fontSize: '11px', backgroundColor: '#fafafa', fontStyle: 'italic' }}>
                   <td style={{ border: '1px solid #000' }}>A</td>
@@ -324,19 +321,26 @@ export const InboundReceiptModal: React.FC<InboundReceiptModalProps> = ({ order,
               </thead>
               <tbody>
                 {items.map((item: any, idx: number) => {
-                  const qtyExpected = Number(item.expectedQuantity) || Number(item.requestedQuantity) || 1;
-                  const qtyReceived = Number(item.receivedQuantity) || Number(item.pickedQuantity) || qtyExpected;
-                  const price = Number(item.unitPrice) || (item.sku?.includes('TULIP') ? 115200 : item.sku?.includes('KNOR') ? 27500 : item.sku?.includes('MILK') ? 38000 : 45000);
-                  const lineTotal = qtyReceived * price;
+                  const qtyExpected = Number(item.expectedQuantity ?? 0);
+                  const qtyReceived = recorded(item);
+                  const price = Number(item.unitPrice ?? 0);
+                  const lineTotal = Math.round(qtyReceived * price);
 
                   return (
                     <tr key={idx}>
                       <td style={{ border: '1px solid #000', padding: '6px 4px', textAlign: 'center' }}>{idx + 1}</td>
                       <td style={{ border: '1px solid #000', padding: '6px 8px', fontWeight: 'bold' }}>
                         {item.productName || item.name || 'Sản phẩm ' + item.sku}
+                        {item.batchNumber && <div style={{fontSize: '11px', fontWeight:'normal'}}>Lô NCC {item.batchNumber} {item.expiryDate && ' · HSD ' + item.expiryDate.slice(0,10)}</div>}
+                        {item.receivedQuantity != null && <div style={{fontSize: '11px', fontWeight:'normal'}}>
+                          Thực nhận {item.receivedQuantity} {item.unit}
+                          {item.acceptedQuantity != null && item.receivedQuantity > item.acceptedQuantity &&
+                            ' · Loại ' + (item.receivedQuantity - item.acceptedQuantity).toLocaleString('vi-VN') + ' ' + item.unit}
+                          {item.varianceReason && ' · ' + item.varianceReason}
+                        </div>}
                         {item.lotCode && (
                           <div style={{ fontSize: '11px', fontWeight: 'normal', color: '#0f766e' }}>
-                            Lô: {item.lotCode} {item.assignedSlotId ? `(Vị trí: ${item.assignedSlotId})` : ''}
+                            Lô nội bộ {item.lotCode} {item.assignedSlotId && ' · Ô ' + item.assignedSlotId}
                           </div>
                         )}
                       </td>
@@ -387,7 +391,7 @@ export const InboundReceiptModal: React.FC<InboundReceiptModalProps> = ({ order,
                 - Tổng số tiền (Viết bằng chữ): <b style={{ fontStyle: 'italic' }}>{numberToVietnameseWords(totalPrice)}</b>
               </p>
               <p style={{ margin: '4px 0' }}>
-                - Số chứng từ gốc kèm theo: <b>01 Hóa đơn GTGT, 01 Biên bản kiểm định chất lượng (QC Passed).</b>
+                - Chứng từ kèm theo <b>{invoiceNum || '……………………'}</b>
               </p>
             </div>
 
@@ -397,35 +401,35 @@ export const InboundReceiptModal: React.FC<InboundReceiptModalProps> = ({ order,
                 <p style={{ margin: 0, fontWeight: 'bold' }}>Người lập phiếu</p>
                 <p style={{ margin: '2px 0 0 0', fontSize: '11.5px', fontStyle: 'italic' }}>(Ký, họ tên)</p>
                 <div style={{ height: '65px' }}></div>
-                <p style={{ margin: 0, fontWeight: 'bold' }}>{order.requestedBy || 'Nguyễn Hoàng Nam'}</p>
+                <p style={{ margin: 0, fontWeight: 'bold' }}>{order.requestedBy || '—'}</p>
               </div>
 
               <div style={{ width: '18%' }}>
                 <p style={{ margin: 0, fontWeight: 'bold' }}>Người giao hàng</p>
                 <p style={{ margin: '2px 0 0 0', fontSize: '11.5px', fontStyle: 'italic' }}>(Ký, họ tên)</p>
                 <div style={{ height: '65px' }}></div>
-                <p style={{ margin: 0, fontWeight: 'bold' }}>{order.delivererName || 'Nguyễn Văn Giao'}</p>
+                <p style={{ margin: 0, fontWeight: 'bold' }}>{order.delivererName || '—'}</p>
               </div>
 
               <div style={{ width: '18%' }}>
                 <p style={{ margin: 0, fontWeight: 'bold' }}>Thủ kho</p>
                 <p style={{ margin: '2px 0 0 0', fontSize: '11.5px', fontStyle: 'italic' }}>(Ký, họ tên)</p>
                 <div style={{ height: '65px' }}></div>
-                <p style={{ margin: 0, fontWeight: 'bold' }}>Lê Văn Kho</p>
+                <p style={{ margin: 0, fontWeight: 'bold' }}></p>
               </div>
 
               <div style={{ width: '22%' }}>
                 <p style={{ margin: 0, fontWeight: 'bold' }}>Kế toán trưởng</p>
                 <p style={{ margin: '2px 0 0 0', fontSize: '11.5px', fontStyle: 'italic' }}>(Hoặc bộ phận có nhu cầu)</p>
                 <div style={{ height: '65px' }}></div>
-                <p style={{ margin: 0, fontWeight: 'bold' }}>Trần Thị Thu</p>
+                <p style={{ margin: 0, fontWeight: 'bold' }}></p>
               </div>
 
               <div style={{ width: '18%' }}>
                 <p style={{ margin: 0, fontWeight: 'bold' }}>Giám đốc</p>
                 <p style={{ margin: '2px 0 0 0', fontSize: '11.5px', fontStyle: 'italic' }}>(Ký, họ tên, đóng dấu)</p>
                 <div style={{ height: '65px' }}></div>
-                <p style={{ margin: 0, fontWeight: 'bold' }}>Lê Công Chung</p>
+                <p style={{ margin: 0, fontWeight: 'bold' }}></p>
               </div>
             </div>
           </div>

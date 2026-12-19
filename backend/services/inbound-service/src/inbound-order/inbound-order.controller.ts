@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Patch, Body, Param, NotFoundException, Query } from '@nestjs/common';
+import { Controller, Headers, Get, Post, Patch, Body, Param, NotFoundException, Query } from '@nestjs/common';
 import { InboundOrderService } from './inbound-order.service';
 import { MLDemandForecastingService } from './ml-demand-forecasting.service';
 import { ExternalMarketIntelligenceService } from './external-market-intelligence.service';
@@ -65,37 +65,16 @@ export class InboundOrderController {
   }
 
   @Post()
-  async create(@Body() createDto: any) {
-    return this.inboundOrderService.create(createDto);
+  async create(@Body() createDto: any, @Headers('authorization') authorization: string) {
+    return this.inboundOrderService.create(createDto, authorization);
   }
 
   @Patch(':id/status')
   async updateStatus(
     @Param('id') id: string,
-    @Body() body: {
-      status: string;
-      qualityCheckPassed?: boolean;
-      packageCondition?: string;
-      destinationStation?: string;
-      packingNote?: string;
-      rejectionReason?: string;
-      rejectionLiability?: string;
-      measuredTemperature?: number;
-      evidencePhotoUrl?: string;
-    }
+    @Headers('authorization') authorization: string,
+    @Body() body: any,
   ) {
-    return this.inboundOrderService.updateStatus(id, body.status, body);
-  }
-
-  @Patch('items/:itemId')
-  async updateItem(
-    @Param('itemId') itemId: string,
-    @Body() body: { receivedQuantity?: number, assignedZone?: string, assignedSlotId?: string, lotCode?: string, expiryDate?: string, status?: string }
-  ) {
-    const data: any = { ...body };
-    if (body.expiryDate) {
-      data.expiryDate = new Date(body.expiryDate);
-    }
-    return this.inboundOrderService.updateItem(itemId, data);
+    return this.inboundOrderService.updateStatus(id, body.status, body, authorization);
   }
 }

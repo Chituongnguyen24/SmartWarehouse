@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Delete, Body, Query, Param, UseGuards, Request, BadRequestException } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Body, Query, Param, UseGuards, Request, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { InventoryService } from './inventory.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
@@ -75,6 +75,20 @@ export class InventoryController {
       limit: limit ? Number(limit) : undefined,
       search,
     });
+  }
+
+  @Get('receiving-slots')
+  receivingSlots(@Query('warehouseCode') warehouse: string) {
+    return this.inventoryService.receivingSlots(warehouse);
+  }
+
+  @Post('receipts')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.WAREHOUSE_STAFF, UserRole.WAREHOUSE_MANAGER, UserRole.ADMIN)
+  postReceipt(@Body() body: any, @Request() req: any) {
+    if (req.user.role !== UserRole.ADMIN && req.user.warehouseCode && req.user.warehouseCode !== body?.warehouseCode)
+      throw new ForbiddenException('Bạn không có quyền nhập hàng vào kho này.');
+    return this.inventoryService.postReceipt(body, req.user.id);
   }
 
   @Post('lots/import')

@@ -1,3 +1,5 @@
+import { InventoryQuantities1797500000000 } from './quantities';
+import { PostedReceipt } from './inventory/entities/posted-receipt.entity';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -22,7 +24,9 @@ import { AuthModule } from './auth/auth.module';
         username: config.get<string>('DB_USER', 'postgres'),
         password: config.get<string>('DB_PASSWORD', 'postgres'),
         database: config.get<string>('DB_NAME', 'sfwms_inventory'),
-        entities: [Lot, Supplier, StockMovement, InventoryOutboxEvent],
+        entities: [Lot, Supplier, StockMovement, InventoryOutboxEvent, PostedReceipt],
+        migrations: [InventoryQuantities1797500000000],
+        migrationsRun: true,
         synchronize: true,
       }),
     }),

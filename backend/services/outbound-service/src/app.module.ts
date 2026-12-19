@@ -1,3 +1,4 @@
+import { OutboundQuantities1797500000000 } from './quantities';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -22,6 +23,8 @@ import { SagaModule } from './saga/saga.module';
         password: config.get<string>('DB_PASSWORD', 'postgres'),
         database: config.get<string>('DB_NAME', 'sfwms_outbound'),
         entities: [OutboundOrder, OutboundOrderItem, OutboxEvent],
+        migrations: [OutboundQuantities1797500000000],
+        migrationsRun: true,
         synchronize: true,
       }),
     }),

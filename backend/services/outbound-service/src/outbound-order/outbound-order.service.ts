@@ -911,6 +911,10 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async processOrderInventoryDeduction(order: OutboundOrder) {
+    // Rejected inbound goods never entered sellable stock. Do not use the SKU fallback for them.
+    if (order.requestedBy === 'QC_DEPARTMENT' || order.requestedBy === 'VENDOR_RETURN' ||
+        /^(RTV-|DISP-)/.test(order.orderCode) && order.items.every(i =>
+          ['shelf-Q1', 'QUARANTINE_SHELF'].includes(i.slotId))) return;
     try {
       const token = await this.getAuthToken();
       const unassignedItems: { sku: string; quantity: number }[] = [];
@@ -1206,100 +1210,49 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
   }
 
   async createDisposalFromRejectedInbound(body: any): Promise<OutboundOrder> {
-    const rawCode = body.orderCode || `INB-${Date.now()}`;
-    const cleanCode = rawCode.replace(/^RET-/, '').replace(/^ECOMM-/, '').replace(/^OB-/, '');
-    const disposalCode = `DISP-${cleanCode}`;
-
-    // Kiểm tra nếu phiếu xuất hủy đã tồn tại thì trả về
-    const existing = await this.orderRepository.findOne({ where: { orderCode: disposalCode }, relations: ['items'] });
-    if (existing) {
-      return existing;
-    }
-
-    const order = this.orderRepository.create({
-      orderCode: disposalCode,
-      requestedBy: 'QC_DEPARTMENT',
-      requesterName: 'Ban Kiểm Định Chất Lượng Kho (QC)',
-      destination: 'Khu Liên Hợp Xử Lý Môi Trường Đa Phước, Xã Đa Phước, Huyện Bình Chánh, TP.HCM',
-      warehouseCode: body.warehouseCode || 'WH-006',
-      latitude: 10.6654,
-      longitude: 106.6712,
-      notes: `[XUẤT HỦY DO LỖI QC] Hàng hoàn #${body.invoiceNumber || rawCode} bị từ chối nhập kho. Lý do: ${body.rejectionReason || 'Không đạt chuẩn QC'}. Trách nhiệm: ${body.rejectionLiability || 'Chưa xác định'}. Ghi chú: ${body.packingNote || 'Không có'}`,
-      status: 'PENDING',
-      assignedDriverId: 'NV-TK01',
-      assignedDriverName: 'Đặng Hoàng Phúc (Tài xế Xe Tải Lạnh)',
-      assignedDriverPhone: '0944 778 899',
-      assignedDriverPlate: '51D-892.45',
-      totalItems: body.items?.length || 0,
-      totalQuantity: body.items?.reduce((sum: number, it: any) => sum + (Number(it.requestedQuantity) || 1), 0) || 0,
-    });
-
-    const saved = await this.orderRepository.save(order);
-
-    if (body.items && body.items.length > 0) {
-      const items = body.items.map((it: any) => this.itemRepository.create({
-        outboundOrder: saved,
-        sku: it.sku,
-        productName: it.productName || it.sku,
-        requestedQuantity: Number(it.requestedQuantity) || 1,
-        slotId: 'QUARANTINE_SHELF',
-        status: 'PENDING',
-      }));
-      await this.itemRepository.save(items);
-    }
-
-    console.log(`[ReverseLogistics] Auto-created disposal order ${disposalCode} for rejected inbound ${rawCode}`);
-    this.broadcastOrderEvent('order_created', { orderId: saved.id, order: saved });
-    return this.findOne(saved.id);
+    return this.createQuarantineOrder(body, true);
   }
 
-  // Tự động tạo lệnh xuất trả Nhà Cung Cấp (Return to Vendor - RTV) khi hàng nhập NCC bị từ chối QC nhưng lưu kho cách ly
   async createRtvFromRejectedInbound(body: any): Promise<OutboundOrder> {
-    const rawCode = body.orderCode || `INB-${Date.now()}`;
-    const cleanCode = rawCode.replace(/^INB-/, '').replace(/^RET-/, '').replace(/^ECOMM-/, '').replace(/^OB-/, '');
-    const rtvCode = `RTV-${cleanCode}`;
+    return this.createQuarantineOrder(body, false);
+  }
 
-    // Kiểm tra nếu phiếu xuất trả RTV đã tồn tại thì trả về
-    const existing = await this.orderRepository.findOne({ where: { orderCode: rtvCode }, relations: ['items'] });
-    if (existing) {
-      return existing;
+  // Hàng bị QC loại chưa vào tồn bán được. Chỉ lập lệnh cho phần thực sự cách ly.
+  private async createQuarantineOrder(body: any, disposal: boolean): Promise<OutboundOrder> {
+    if (!body?.orderCode || !body.warehouseCode || !Array.isArray(body.items) || !body.items.length ||
+        body.items.some((i:any) => !i?.sku || !Number.isFinite(i.requestedQuantity) ||
+          i.requestedQuantity <= 0 || +i.requestedQuantity.toFixed(3) !== i.requestedQuantity)) {
+      throw new BadRequestException('Kiểm tra phiếu nhập và số lượng hàng cách ly.');
     }
-
-    const order = this.orderRepository.create({
-      orderCode: rtvCode,
-      requestedBy: 'VENDOR_RETURN',
-      requesterName: 'Bộ phận Tiếp Nhận & Đổi Trả NCC',
-      destination: `Kho / Nhà máy ${body.supplierName || 'Nhà Cung Cấp'} (Bàn giao tại Cửa Dock)`,
-      warehouseCode: body.warehouseCode || 'WH-006',
-      latitude: 10.7769,
-      longitude: 106.7009,
-      notes: `[XUẤT TRẢ NHÀ CUNG CẤP (RTV)] Đơn nhập #${body.invoiceNumber || rawCode} của NCC ${body.supplierName || ''} không đạt QC. Lý do: ${body.rejectionReason || 'Không đạt chuẩn kiểm định'}. NCC điều xe đến nhận lại hàng tại Dock trong 24-48h.`,
-      status: 'PENDING',
-      assignedDriverId: 'NCC-PICKUP',
-      assignedDriverName: `Đại diện xe ${body.supplierName || 'Nhà Cung Cấp'}`,
-      assignedDriverPhone: '0900000000',
-      assignedDriverPlate: 'Xe tải NCC',
-      totalItems: body.items?.length || 0,
-      totalQuantity: body.items?.reduce((sum: number, it: any) => sum + (Number(it.requestedQuantity) || 1), 0) || 0,
-    });
-
-    const saved = await this.orderRepository.save(order);
-
-    if (body.items && body.items.length > 0) {
-      const items = body.items.map((it: any) => this.itemRepository.create({
-        outboundOrder: saved,
-        sku: it.sku,
-        productName: it.productName || it.sku,
-        requestedQuantity: Number(it.requestedQuantity) || 1,
-        slotId: 'shelf-Q1',
-        status: 'PENDING',
+    const reference = body.orderCode.replace(/^RET-/, '').replace(/^ECOMM-/, '').replace(/^OB-/, '');
+    const orderCode = disposal ? 'DISP-' + reference : 'RTV-' + reference.replace(/^INB-/, '');
+    const supplier = body.supplierName || 'đơn vị giao';
+    let created = false;
+    const saved = await this.orderRepository.manager.transaction(async manager => {
+      const orders = manager.getRepository(OutboundOrder);
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [orderCode]);
+      const existing = await orders.findOne({ where: { orderCode }, relations:['items'] });
+      if (existing) return existing;
+      const order = await orders.save(orders.create({
+        orderCode, warehouseCode:body.warehouseCode, status:'PENDING',
+        requestedBy: disposal ? 'QC_DEPARTMENT' : 'VENDOR_RETURN',
+        requesterName: 'Bộ phận kiểm định chất lượng kho',
+        destination: disposal ? 'Chờ chỉ định đơn vị xử lý' : 'Trả tại cửa kho cho ' + supplier,
+        notes: `[${disposal ? 'HỦY' : 'TRẢ HÀNG'}] Phiếu ${body.orderCode} · ${supplier} · ${body.rejectionReason || 'Không đạt QC'}`,
+        totalItems: body.items.length,
+        totalQuantity: +body.items.reduce((sum:number,i:any) => sum+i.requestedQuantity,0).toFixed(3),
       }));
-      await this.itemRepository.save(items);
-    }
-
-    console.log(`[RTV] Auto-created Return-to-Vendor order ${rtvCode} for rejected supplier inbound ${rawCode}`);
-    this.broadcastOrderEvent('order_created', { orderId: saved.id, order: saved });
-    return this.findOne(saved.id);
+      const lines = manager.getRepository(OutboundOrderItem);
+      order.items = await lines.save(body.items.map((i:any) => lines.create({
+        outboundOrderId: order.id, sku:i.sku, productName:i.productName || i.sku,
+        requestedQuantity:i.requestedQuantity, slotId:'QUARANTINE_SHELF', status:'PENDING',
+        lotCode:i.batchNumber || null, unit: i.unit || null,
+      })));
+      created = true;
+      return order;
+    });
+    if (created) this.broadcastOrderEvent('order_created', { orderId:saved.id, order:saved });
+    return saved;
   }
 
   async cancel(orderId: string): Promise<OutboundOrder> {

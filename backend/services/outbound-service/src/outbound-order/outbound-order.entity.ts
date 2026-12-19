@@ -1,3 +1,4 @@
+import { amountColumn } from '../quantities';
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, OneToMany } from 'typeorm';
 import { OutboundOrderItem } from './outbound-order-item.entity';
 
@@ -28,7 +29,7 @@ export class OutboundOrder {
   @Column({ name: 'total_items', type: 'int', default: 0 })
   totalItems: number;
 
-  @Column({ name: 'total_quantity', type: 'int', default: 0 })
+  @Column({ name: 'total_quantity', ...amountColumn, default: 0 })
   totalQuantity: number;
 
   @Column({ name: 'warehouse_id', nullable: true })

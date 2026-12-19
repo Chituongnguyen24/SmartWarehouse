@@ -77,9 +77,8 @@ export class InventoryOutboxService implements OnModuleInit, OnModuleDestroy {
 
       for (const event of pendingEvents) {
         try {
-          if (this.redisClient && this.redisClient.status === 'ready') {
-            await this.redisClient.publish(event.eventType, JSON.stringify(event.payload));
-          }
+          if (this.redisClient?.status !== 'ready') break;
+          await this.redisClient.publish(event.eventType, JSON.stringify(event.payload));
           event.status = OutboxStatus.PROCESSED;
           event.processedAt = new Date();
           await this.outboxRepository.save(event);

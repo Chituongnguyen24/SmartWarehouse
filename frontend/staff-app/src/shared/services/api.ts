@@ -322,22 +322,16 @@ export const confirmPackingApi = async (orderId: string, performedBy?: string, t
 };
 
 export const fetchInboundOrdersApi = async (warehouseCode?: string, token?: string | null) => {
-  try {
-    let url = `${API_URLS.INBOUND}/inbound-orders?limit=100`;
-    if (warehouseCode && warehouseCode !== 'ALL') {
-      url += `&warehouseCode=${encodeURIComponent(warehouseCode)}`;
-    }
-    const res = await fetch(url, {
-      headers: (token || currentAuthToken) ? { Authorization: `Bearer ${token || currentAuthToken}` } : {},
-    });
-    if (res.ok) {
-      const data = await res.json();
-      return Array.isArray(data) ? data : data.data || [];
-    }
-  } catch (e) {
-    console.warn('fetchInboundOrdersApi error:', e);
-  }
-  return [];
+  let url = `${API_URLS.INBOUND}/inbound-orders?limit=100`;
+  if (warehouseCode && warehouseCode !== 'ALL') url += '&warehouseCode=' + encodeURIComponent(warehouseCode);
+  const res = await fetch(url, {
+    headers: (token || currentAuthToken) ? { Authorization: `Bearer ${token || currentAuthToken}` } : {},
+  });
+  if (!res.ok) throw Error('Không tải được phiếu nhập. Kiểm tra kết nối và thử lại.');
+  const data = await res.json();
+  const orders = Array.isArray(data) ? data : data?.data;
+  if (!Array.isArray(orders)) throw Error('Dữ liệu phiếu nhập không hợp lệ.');
+  return orders;
 };
 
 export const updateInboundStatusApi = async (
@@ -345,42 +339,19 @@ export const updateInboundStatusApi = async (
   status: string,
   qualityCheckPassed?: boolean,
   token?: string | null,
-  extraData?: {
-    packageCondition?: string;
-    destinationStation?: string;
-    packingNote?: string;
-    rejectionReason?: string;
-    rejectionLiability?: string;
-    rejectionAction?: string;
-    measuredTemperature?: number;
-    evidencePhotoUrl?: string;
-  }
+  extraData?: Record<string, unknown>,
 ) => {
-  try {
-    const res = await fetch(`${API_URLS.INBOUND}/inbound-orders/${orderId}/status`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token || currentAuthToken ? { Authorization: `Bearer ${token || currentAuthToken}` } : {}),
-      },
-      body: JSON.stringify({
-        status,
-        qualityCheckPassed: qualityCheckPassed !== undefined ? qualityCheckPassed : status === 'STORED',
-        packageCondition: extraData?.packageCondition,
-        destinationStation: extraData?.destinationStation,
-        packingNote: extraData?.packingNote,
-        rejectionReason: extraData?.rejectionReason,
-        rejectionLiability: extraData?.rejectionLiability,
-        rejectionAction: extraData?.rejectionAction,
-        measuredTemperature: extraData?.measuredTemperature,
-        evidencePhotoUrl: extraData?.evidencePhotoUrl,
-      }),
-    });
-    if (res.ok) return await res.json();
-  } catch (e) {
-    console.warn('updateInboundStatusApi error:', e);
-  }
-  return { success: true };
+  const res = await fetch(`${API_URLS.INBOUND}/inbound-orders/${orderId}/status`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token || currentAuthToken ? { Authorization: `Bearer ${token || currentAuthToken}` } : {}),
+    },
+    body: JSON.stringify({ ...extraData, status, qualityCheckPassed }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || data?.id !== orderId) throw new Error(data?.message || 'Máy chủ chưa xác nhận phiếu nhập.');
+  return data;
 };
 
 export const lookupStockApi = async (warehouseCode?: string, query?: string) => {
@@ -484,7 +455,7 @@ export const locateShelfIotApi = async (data: {
   } catch (e) {
     console.warn('locateShelfIotApi network error:', e);
   }
-  return { success: true };
+  return { success: false, message: 'Không gửi được lệnh định vị kệ.' };
 };
 
 // IoT Pick-to-Light: Bóp còi Smartkey tìm kệ (như Smartkey ô tô / xe máy)
@@ -510,7 +481,7 @@ export const chirpShelfIotApi = async (data: { warehouseCode?: string; shelfCode
   } catch (e) {
     console.warn('chirpShelfIotApi network error:', e);
   }
-  return { success: true };
+  return { success: false, message: 'Không gửi được lệnh báo còi.' };
 };
 
 // IoT Pick-to-Light: Tắt đèn và còi kệ (Chuyển trạng thái ARRIVED)

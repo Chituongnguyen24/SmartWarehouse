@@ -10,7 +10,8 @@ export class StorageSlotController {
   @Get()
   @ApiOperation({ summary: 'Lấy danh sách tất cả ô chứa hàng' })
   @ApiQuery({ name: 'zone', required: false, example: 'COLD' })
-  findAll(@Query('zone') zone?: string) {
+  findAll(@Query('zone') zone?: string, @Query('warehouseCode') warehouseCode?: string) {
+    if (warehouseCode) return this.slotService.receivingSlots(warehouseCode);
     return this.slotService.findAll(zone);
   }
 

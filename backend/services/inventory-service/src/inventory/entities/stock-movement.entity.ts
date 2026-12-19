@@ -1,3 +1,4 @@
+import { amountColumn } from '../../quantities';
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn } from 'typeorm';
 
 export enum MovementType {
@@ -19,7 +20,7 @@ export class StockMovement {
   })
   movementType: MovementType;
 
-  @Column({ type: 'int' })
+  @Column(amountColumn)
   quantity: number;
 
   @Column()

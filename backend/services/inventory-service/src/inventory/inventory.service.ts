@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto';
+import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
+import { PostedReceipt } from './entities/posted-receipt.entity';
+import { checkReceipt, verifyInbound, InventoryReceipt, ReceivingSlot } from './receipt';
 import { Injectable, OnModuleInit, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, LessThanOrEqual, In, MoreThan } from 'typeorm';
@@ -248,8 +252,11 @@ export class InventoryService implements OnModuleInit {
       where: { supplierId: supplier.id },
     });
 
+    const previous = await this.lotRepository.createQueryBuilder('lot')
+      .select('DISTINCT lot.productId', 'productId').where('lot.supplierId = :id', { id }).getRawMany();
     return {
       ...supplier,
+      productIds: previous.map(r => r.productId),
       stats: {
         activeLotsCount,
         totalLotsCount,
@@ -391,6 +398,92 @@ export class InventoryService implements OnModuleInit {
     return this.lotRepository.findBy({ productId });
   }
 
+  async receivingSlots(warehouseCode: string): Promise<ReceivingSlot[]> {
+    if (!warehouseCode) throw new BadRequestException('Thiếu mã kho');
+    const base = process.env.WAREHOUSE_SERVICE_URL || 'http://localhost:3005';
+    const result = await fetch(`${base}/storage-slots?warehouseCode=${encodeURIComponent(warehouseCode)}`,
+      { signal: AbortSignal.timeout(6000) }).catch(() => null);
+    if (!result?.ok) throw new ServiceUnavailableException('Chưa lấy được danh sách ô kệ từ dịch vụ kho.');
+    const slots: ReceivingSlot[] = await result.json();
+    const lots = await this.lotRepository.find({ where: { warehouseCode, remainingQty: MoreThan(0) }, select: ['location'] });
+    const occupied = new Set(lots.map(l => l.location));
+    return slots.filter(s => s.warehouseCode === warehouseCode && s.availableKg > 0 && !occupied.has(s.code));
+  }
+
+  async postReceipt(input: InventoryReceipt, operator: string) {
+    checkReceipt(input);
+    const { id, warehouseCode, supplierId, orderCode, transactionType } = input;
+    const items = input.items.slice().sort((a, b) => a.itemId.localeCompare(b.itemId));
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify({ warehouseCode, supplierId, orderCode, transactionType, items })).digest('hex');
+    const replay = (previous: PostedReceipt) => {
+      if (previous.fingerprint !== fingerprint) throw new ConflictException('Phiếu đã được ghi sổ với nội dung khác.');
+      return previous;
+    };
+    // A retry must also work when a shelf has since been sold out or reassigned.
+    const receipts = this.lotRepository.manager.getRepository(PostedReceipt);
+    const existing = await receipts.findOneBy({ id });
+    if (existing) return replay(existing);
+
+    const base = process.env.INBOUND_SERVICE_URL || 'http://localhost:3006';
+    const source = await fetch(base + '/inbound-orders/' + id, {signal:AbortSignal.timeout(5000)}).catch(()=>null);
+    if (!source?.ok) throw new ServiceUnavailableException('Chưa đối chiếu được phiếu nhập gốc.');
+    const order = await source.json();
+    if (order.status !== 'POSTING') {
+      const committed = await receipts.findOneBy({id});
+      if (committed) return replay(committed);
+    }
+    verifyInbound(input,order);
+    const slots = await this.receivingSlots(warehouseCode);
+    const products = await Promise.all(items.map(i => this.productService.findOneBySku(i.sku)));
+    const result = await this.lotRepository.manager.transaction(async manager => {
+      // Serialize receipts for this warehouse and recheck occupancy after the lock.
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['receipt:' + warehouseCode]);
+      const previous = await manager.findOneBy(PostedReceipt, { id });
+      if (previous) return replay(previous);
+      if (transactionType === 'NHAP_MUA_NCC') {
+        const supplier = await manager.findOneBy(Supplier, { id: supplierId, status: SupplierStatus.ACTIVE });
+        if (!supplier) throw new BadRequestException('Nhà cung cấp không hợp lệ hoặc đã ngừng hoạt động.');
+      }
+      const lines: PostedReceipt['lines'] = [];
+      for (const [index, line] of items.entries()) {
+        const p = products[index];
+        if (!p || p.sku !== line.sku || p.unit !== line.unit)
+          throw new BadRequestException(`Kiểm tra SKU và đơn vị tính của ${line.sku}.`);
+        const slot = slots.find(s => s.code === line.location);
+        const weight = /^kg$/i.test(line.unit) ? line.quantity : /^g$/i.test(line.unit) ? line.quantity / 1000 : 0;
+        if (!slot || slot.zone !== p.storageType || weight > slot.availableKg ||
+            await manager.findOneBy(Lot, { warehouseCode, location: line.location, remainingQty: MoreThan(0) }))
+          throw new BadRequestException(`Ô ${line.location} đã có hàng, sai vùng hoặc không đủ sức chứa.`);
+
+        const expiry = new Date(line.expiryDate);
+        if (!Number.isFinite(expiry.getTime()) || expiry.getTime() <= Date.now())
+          throw new BadRequestException(`Hạn sử dụng không hợp lệ cho ${line.sku}.`);
+        const lotCode = 'LOT-' + line.itemId;
+        const lot = await manager.save(Lot, manager.create(Lot, {
+          lotCode, batchNumber: line.batchNumber, productId: p.id, supplierId, warehouseCode,
+          quantity: line.quantity, remainingQty: line.quantity, expiryDate: expiry,
+          importDate: new Date(), location: line.location, zone: slot.zone === 'COLD' ? 'COOL' : slot.zone,
+          status: LotStatus.NORMAL, riskScore: 0, createdBy: operator,
+        }));
+        await manager.save(StockMovement, manager.create(StockMovement, {
+          lotId: lot.id, movementType: MovementType.IN, quantity: line.quantity,
+          reason: `IMPORT ${orderCode} / ${line.sku} / ${line.batchNumber} / ${lotCode}`, performedBy: operator,
+        }));
+        const entry = { itemId: line.itemId, lotCode, lotId: lot.id, quantity: line.quantity };
+        await this.outboxService.recordEvent('INVENTORY_LOT', lot.id, 'lot_imported', {
+          ...entry, eventId: line.itemId, receiptId: id, sku: p.sku, zone: lot.zone, warehouseCode,
+          timestamp: new Date().toISOString(),
+        }, manager);
+        lines.push(entry);
+      }
+      return manager.save(PostedReceipt, manager.create(PostedReceipt, { id, fingerprint, lines }));
+    });
+    await this.invalidateLotsCache();
+    for (const sku of new Set(items.map(i => i.sku))) this.syncProductServiceStock(sku).catch(() => {});
+    return result;
+  }
+
   async importLot(dto: {
     lotCode: string;
     sku: string;
@@ -423,19 +516,13 @@ export class InventoryService implements OnModuleInit {
       }
     }
 
-    // Check if lot with this lotCode already exists -> Update instead of duplicate key error
-    let existingLot = await this.lotRepository.findOneBy({ lotCode: dto.lotCode });
-    if (existingLot) {
-      existingLot.remainingQty += dto.quantity;
-      existingLot.quantity += dto.quantity;
-      if (dto.location) existingLot.location = dto.location;
-      if (dto.zone) existingLot.zone = dto.zone;
-      if (dto.warehouseCode) existingLot.warehouseCode = dto.warehouseCode;
-      return this.lotRepository.save(existingLot);
-    }
-
-    // Default expiry 90 days if missing
-    const expDate = dto.expiryDate ? new Date(dto.expiryDate) : new Date(Date.now() + 90 * 86400000);
+    if (!dto.lotCode?.trim() || !canonicalSku || !Number.isFinite(dto.quantity) || dto.quantity <= 0)
+      throw new BadRequestException('Mã lô, SKU và số lượng dương là bắt buộc.');
+    if (await this.lotRepository.findOneBy({ lotCode: dto.lotCode }))
+      throw new ConflictException('Mã lô nội bộ đã tồn tại. Hãy lập phiếu nhận bổ sung.');
+    const expDate = new Date(dto.expiryDate);
+    if (!Number.isFinite(expDate.getTime()) || expDate.getTime() <= Date.now())
+      throw new BadRequestException('Hạn sử dụng không hợp lệ.');
 
     // Create lot record
     const lot = this.lotRepository.create({
@@ -455,41 +542,20 @@ export class InventoryService implements OnModuleInit {
       warehouseCode: dto.warehouseCode || 'WH-006',
     });
 
-    const savedLot = await this.lotRepository.save(lot);
-
-    // Save Stock Movement
-    const movement = this.movementRepository.create({
-      lotId: savedLot.id,
-      movementType: MovementType.IN,
-      quantity: dto.quantity,
-      reason: 'IMPORT',
-      performedBy: dto.createdBy || 'system-staff',
+    const savedLot = await this.lotRepository.manager.transaction(async manager => {
+      const saved = await manager.save(Lot, lot);
+      await manager.save(StockMovement, manager.create(StockMovement, {
+        lotId: saved.id, movementType: MovementType.IN, quantity: dto.quantity,
+        reason: 'IMPORT', performedBy: saved.createdBy,
+      }));
+      await this.outboxService.recordEvent('INVENTORY_LOT', saved.id, 'lot_imported', {
+        eventId: saved.id, timestamp: new Date().toISOString(), lotId: saved.id,
+        sku: canonicalSku, zone: saved.zone, quantity: saved.quantity,
+      }, manager);
+      return saved;
     });
-    await this.movementRepository.save(movement);
-
-    // Publish event to Redis
-    const eventPayload = {
-      eventId: Math.random().toString(36).substring(7),
-      timestamp: new Date().toISOString(),
-      lotId: savedLot.id,
-      sku: canonicalSku,
-      zone: savedLot.zone,
-      quantity: savedLot.quantity,
-    };
-    try {
-      if (this.redisClient && this.redisClient.status === 'ready') {
-        await this.redisClient.publish('lot_imported', JSON.stringify(eventPayload));
-      }
-    } catch (e) {
-      console.warn('[INVENTORY SERVICE] Failed to publish lot_imported event:', e.message);
-    }
-
-    // Save to Transactional Outbox
-    await this.outboxService.recordEvent('INVENTORY_LOT', savedLot.id, 'lot_imported', eventPayload);
-
-    this.invalidateLotsCache();
-    this.syncProductServiceStock(canonicalSku);
-
+    await this.invalidateLotsCache();
+    this.syncProductServiceStock(canonicalSku).catch(() => {});
     return savedLot;
   }
 
@@ -895,7 +961,7 @@ export class InventoryService implements OnModuleInit {
 
     // Get all lots with remaining stock for this product that are not expired
     const qb = this.lotRepository.createQueryBuilder('lot')
-      .where('lot.product_id = :productId', { productId: product.id })
+      .where('lot.product_id IN (:...ids)', { ids: [product.id, product.sku] })
       .andWhere('lot.remaining_qty > 0')
       .andWhere('lot.expiry_date > :now', { now: new Date() });
 
@@ -1213,10 +1279,7 @@ export class InventoryService implements OnModuleInit {
 
       const lots = await this.lotRepository
         .createQueryBuilder('lot')
-        .where('(lot.productId IN (:...targetIds) OR lot.lotCode ILIKE :lotPrefix)', {
-          targetIds,
-          lotPrefix: `%${product?.sku || skuOrProductId}%`,
-        })
+        .where('lot.productId IN (:...targetIds)', { targetIds })
         .getMany();
 
       const now = new Date();
@@ -1231,11 +1294,12 @@ export class InventoryService implements OnModuleInit {
       const isExpired = hasLots && totalRemaining === 0 && lots.some(l => new Date(l.expiryDate) <= now || l.status === LotStatus.EXPIRED);
 
       const skuToSync = product?.sku || skuOrProductId;
-      await fetch('http://localhost:3010/products/sync-stock', {
+      const synced = await fetch((process.env.PRODUCT_SERVICE_URL || 'http://localhost:3010') + '/products/sync-stock', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sku: skuToSync, productId: product?.id, stock: totalRemaining, isExpired })
+        body: JSON.stringify({ sku: skuToSync, productId: product?.id, stock: +totalRemaining.toFixed(3), isExpired })
       });
+      if (!synced.ok) console.warn('Không đồng bộ được tồn sản phẩm', skuToSync, synced.status);
       console.log(`[INVENTORY SERVICE] 🔄 Synced unexpired stock for ${skuToSync} (${product?.id || 'no-id'}) to product-service: ${totalRemaining} (isExpired: ${isExpired})`);
     } catch (e: any) {
       console.warn(`[INVENTORY SERVICE] Failed to sync stock to product-service: ${e.message}`);

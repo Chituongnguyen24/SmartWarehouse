@@ -1,3 +1,4 @@
+import { amountColumn } from '../quantities';
 import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn } from 'typeorm';
 import { OutboundOrder } from './outbound-order.entity';
 
@@ -19,10 +20,13 @@ export class OutboundOrderItem {
   @Column({ name: 'product_name', nullable: true })
   productName: string;
 
-  @Column({ name: 'requested_quantity', type: 'int', default: 0 })
+  @Column({ nullable: true })
+  unit?: string;
+
+  @Column({ name: 'requested_quantity', ...amountColumn, default: 0 })
   requestedQuantity: number;
 
-  @Column({ name: 'picked_quantity', type: 'int', default: 0 })
+  @Column({ name: 'picked_quantity', ...amountColumn, default: 0 })
   pickedQuantity: number;
 
   @Column({ type: 'varchar', default: 'PENDING' })

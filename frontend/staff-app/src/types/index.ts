@@ -37,7 +37,7 @@ export interface InboundReceipt {
   orderCode: string;
   supplierName: string;
   expectedDate: string;
-  status: 'PENDING' | 'RECEIVING' | 'QC_CHECKING' | 'STORED' | 'COMPLETED' | 'REJECTED';
+  status: 'PENDING' | 'RECEIVING' | 'QC_CHECKING' | 'QUALITY_CHECK' | 'STORING' | 'POSTING' | 'REJECTION_PENDING' | 'STORED' | 'COMPLETED' | 'REJECTED';
   itemsCount: number;
   totalQuantity: number;
   temperatureRequired: string;

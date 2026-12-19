@@ -1,8 +1,21 @@
+import { amountColumn } from '../quantities';
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, JoinColumn } from 'typeorm';
 import { InboundOrder } from './inbound-order.entity';
 
 @Entity('inbound_order_items')
 export class InboundOrderItem {
+  @Column({ ...amountColumn, name: 'accepted_quantity', nullable: true })
+  acceptedQuantity: number;
+
+  @Column({ name: 'variance_reason', nullable: true })
+  varianceReason: string;
+
+  @Column({ name: 'batch_number', nullable: true })
+  batchNumber: string;
+
+  @Column({ name: 'storage_type', nullable: true })
+  storageType: string;
+
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
@@ -16,7 +29,7 @@ export class InboundOrderItem {
   @Column({ name: 'product_name' })
   productName: string;
 
-  @Column({ name: 'expected_quantity' })
+  @Column({ ...amountColumn, name: 'expected_quantity' })
   expectedQuantity: number;
 
   @Column({ nullable: true })
@@ -25,7 +38,7 @@ export class InboundOrderItem {
   @Column({ name: 'unit_price', type: 'numeric', nullable: true })
   unitPrice: number;
 
-  @Column({ name: 'received_quantity', default: 0 })
+  @Column({ ...amountColumn, name: 'received_quantity', nullable: true })
   receivedQuantity: number;
 
   @Column({ name: 'expiry_date', type: 'timestamp', nullable: true })
