@@ -1,3 +1,4 @@
+import { ImportOrdersCsv } from './ImportOrdersCsv';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -708,6 +709,39 @@ export default function OrderDispatch() {
       setIsRefreshing(false);
     }
   }, [activeWh, warehouses]);
+
+  const [receivingDemo, setReceivingDemo] = useState(false);
+  const demoRequest = React.useRef<{ warehouse: string; id: string } | null>(null);
+  const receiveDemoOrder = async () => {
+    if (receivingDemo) return;
+    const warehouse = activeWh || 'ALL';
+    if (demoRequest.current?.warehouse !== warehouse) {
+      demoRequest.current = { warehouse, id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-') };
+    }
+    setReceivingDemo(true);
+    try {
+      const response = await fetch(`${ORDER_API}/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ warehouseCode: warehouse === 'ALL' ? undefined : warehouse, requestId: demoRequest.current.id }),
+        signal: AbortSignal.timeout(45000),
+      });
+      const data = await response.json();
+      if (!response.ok || !data?.id) throw new Error(data?.message || 'Không nhận được đơn mẫu.');
+      demoRequest.current = null;
+      const code = `ECOMM-${data.id.slice(0, 8).toUpperCase()}`;
+      setSearchQuery('');
+      setActivePipelineStep('ALL');
+      setClassificationFilter('ALL');
+      setCurrentPage(1);
+      showToast(`Đã nhận ${code} · ${data.assignedWarehouseCode} · ${Number(data.totalAmount).toLocaleString('vi-VN')} ₫`);
+      await fetchAllData();
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Không thể nhận đơn mẫu.', 'error');
+    } finally {
+      setReceivingDemo(false);
+    }
+  };
 
   useEffect(() => {
     fetchAllData();
@@ -2383,6 +2417,20 @@ export default function OrderDispatch() {
 
           {canOperateWarehouse ? (
             <>
+              <ImportOrdersCsv api={ORDER_API} token={token} refresh={() => void fetchAllData()} />
+              <button
+                type="button"
+                onClick={receiveDemoOrder}
+                disabled={receivingDemo}
+                title="Tạo một đơn COD mẫu và giữ tồn kho để soạn hàng"
+                style={{
+                  background: '#0f766e', color: '#fff', border: 0, padding: '7px 12px',
+                  fontSize: 12, fontWeight: 600, borderRadius: 6, minHeight: 32,
+                  cursor: receivingDemo ? 'wait' : 'pointer', opacity: receivingDemo ? 0.65 : 1,
+                }}
+              >
+                {receivingDemo ? 'Đang nhận…' : '+ Nhận đơn mẫu'}
+              </button>
               <button
                 onClick={handleAutoFEFOPicking}
                 disabled={autoPickingLoading}

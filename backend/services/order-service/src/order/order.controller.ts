@@ -57,6 +57,32 @@ export class OrderController {
     private readonly orderGateway: OrderGateway,
   ) {}
 
+  @Post('import-csv')
+  importCsv(@Body() body: Parameters<OrderService['importCsvOrder']>[0],
+    @Query('preview') preview: string, @Headers('authorization') auth?: string) {
+    const user = verifyJwtPayload(auth);
+    if (!user?.sub) throw new UnauthorizedException('Vui lòng đăng nhập lại.');
+    if (!['ADMIN', 'WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'].includes(user.role) ||
+      (user.role !== 'ADMIN' && (!user.warehouseCode || user.warehouseCode !== body?.warehouseCode)))
+      throw new ForbiddenException('Bạn không có quyền nhận đơn tại kho này.');
+    return this.orderService.importCsvOrder(body, user.sub, preview !== 'false');
+  }
+
+  @Post('generate')
+  @ApiOperation({ summary: 'Nhận một đơn COD mẫu cho kho có tồn khả dụng' })
+  generate(@Body() body: { warehouseCode?: string; requestId?: string }, @Headers('authorization') auth?: string) {
+    const user = verifyJwtPayload(auth);
+    if (!user?.sub) throw new UnauthorizedException('Vui lòng đăng nhập lại.');
+    if (!['ADMIN', 'WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'].includes(user.role))
+      throw new ForbiddenException('Bạn không có quyền nhận đơn.');
+    if (process.env.NODE_ENV === 'production' && process.env.ENABLE_DEMO_ORDERS !== 'true')
+      throw new ForbiddenException('Đơn mẫu đang tắt trên hệ thống sản xuất.');
+    const code = body?.warehouseCode;
+    if (user.role !== 'ADMIN' && (!user.warehouseCode || (code && code !== user.warehouseCode)))
+      throw new ForbiddenException('Chỉ được nhận đơn cho kho được phân công.');
+    return this.orderService.generateOrder(user.sub, user.role === 'ADMIN' ? code : user.warehouseCode, body?.requestId);
+  }
+
   @Post('broadcast')
   @ApiOperation({ summary: 'Phát sóng sự kiện WebSocket qua Gateway (realtime)' })
   broadcast(@Body() body: any) {

@@ -36,7 +36,117 @@ export class OrderService {
     private readonly s3StorageService: S3StorageService,
   ) {}
 
-  async create(createOrderDto: CreateOrderDto): Promise<Order> {
+  private readonly generating = new Map<string, Promise<Order>>();
+
+  generateOrder(actor: string, code?: string, requestId?: string): Promise<Order> {
+    if (requestId !== undefined && (typeof requestId !== 'string' || !/^[a-zA-Z0-9-]{8,64}$/.test(requestId)))
+      throw new BadRequestException('Mã yêu cầu không hợp lệ.');
+    if (code !== undefined && (typeof code !== 'string' || !/^[a-zA-Z0-9_-]{1,48}$/.test(code)))
+      throw new BadRequestException('Mã kho không hợp lệ.');
+    const key = `demo:${actor}:${code || "all"}:${requestId || randomUUID()}`;
+    const pending = this.generating.get(key);
+    if (pending) return pending;
+    const task = this.buildDemoOrder(actor, key, code).finally(() => this.generating.delete(key));
+    this.generating.set(key, task);
+    return task;
+  }
+
+  private async buildDemoOrder(actor: string, key: string, code?: string): Promise<Order> {
+    const previous = await this.orderRepository.findOne({ where: { idempotencyKey: key } });
+    if (previous) return previous;
+    const load = async (url: string) => {
+      try {
+        const response = await fetch(url, { signal: AbortSignal.timeout(6000) });
+        if (response.ok) return await response.json();
+      } catch (error) {
+        this.logger.warn(String(error));
+      }
+      throw new ServiceUnavailableException('Không tải được danh mục hoặc tồn kho. Vui lòng thử lại.');
+    };
+    const [catalog, warehouses] = await Promise.all([
+      load(`${this.productApi}/products?limit=500`),
+      load('http://localhost:3005/warehouses'),
+    ]);
+    type Product = { sku: string; id: string; name: string; price: number; isActive?: boolean };
+    const products: Product[] = catalog.items.filter((p: Product) =>
+      p.isActive !== false && p.sku && p.id && p.name && Number(p.price) > 0);
+    if (!products.length) throw new BadRequestException('Chưa có sản phẩm có giá bán.');
+    const skus = encodeURIComponent(products.map(p => p.sku).join(','));
+    const stock = await load(`http://localhost:3011/internal/inventory/warehouse-stock?skus=${skus}`);
+    const warehouse = warehouses.find((w: { code: string; isActive: boolean }) =>
+      w.isActive && (!code || w.code === code) && products.some(p => stock[w.code]?.[p.sku] >= 1));
+    if (!warehouse) throw new BadRequestException('Kho chưa có hàng khả dụng để tạo đơn mẫu.');
+    const available = products.filter(p => stock[warehouse.code][p.sku] >= 1);
+    const items: CreateOrderDto['items'] = [];
+    const count = Math.min(available.length, 1 + Math.floor(Math.random() * 3));
+    while (items.length < count) {
+      const [product] = available.splice(Math.floor(Math.random() * available.length), 1);
+      const limit = Math.min(3, Math.floor(stock[warehouse.code][product.sku]));
+      items.push({ productId: product.id, sku: product.sku, productName: product.name,
+        price: Number(product.price), quantity: 1 + Math.floor(Math.random() * limit) });
+    }
+    const stops = ['12 Nguyễn Oanh, Gò Vấp, TP.HCM', '35 Phan Văn Trị, Bình Thạnh, TP.HCM',
+      '82 Hoàng Văn Thụ, Phú Nhuận, TP.HCM', '18 Quang Trung, Gò Vấp, TP.HCM'];
+    const stop = Math.floor(Math.random() * stops.length);
+    return this.create({
+      customerName: ['Nguyễn', 'Trần', 'Phạm', 'Lâm', 'Võ'][Math.floor(Math.random()*5)] + ' ' + ['Minh Anh', 'Thanh Tâm', 'Quốc Bảo', 'Ngọc Hà', 'Tuấn Kiệt', 'Khánh Linh'][Math.floor(Math.random()*6)], customerPhone: `000000000${stop + 1}`,
+      customerAddress: stops[stop], note: '[DEMO] Đơn mẫu từ API · Không giao thực tế',
+      deliveryMethod: 'delivery', paymentMethod: 'cod', idempotencyKey: key,
+      assignedWarehouseCode: warehouse.code, assignedWarehouseId: warehouse.id,
+      assignedWarehouseName: warehouse.name, items,
+    }, actor);
+  }
+
+  async importCsvOrder(body: { source: string; reference: string; name: string; phone: string;
+    address: string; warehouseCode: string; cod: number; items: { sku: string; quantity: number }[] },
+    actor: string, preview: boolean) {
+    if (!body || typeof body !== 'object' ||
+      ![body.source, body.reference, body.warehouseCode].every(value =>
+      typeof value === 'string' && /^[A-Za-z0-9_.-]{1,60}$/.test(value)) ||
+      ![body.name, body.address].every(value => typeof value === 'string' && value.trim() && value.length <= 250) ||
+      typeof body.phone !== 'string' || !/^0[0-9]{9}$/.test(body.phone) ||
+      !Number.isSafeInteger(body.cod) || body.cod < 0 || body.cod > 999999999 ||
+      !Array.isArray(body.items) || !body.items.length || body.items.length > 100 ||
+      body.items.some(item => !item || typeof item.sku !== 'string' || !item.sku.trim() || item.sku.length > 100 ||
+        !Number.isSafeInteger(item.quantity) || item.quantity < 1) ||
+      new Set(body.items.map(item => item.sku)).size !== body.items.length)
+      throw new BadRequestException('Kiểm tra thông tin giao hàng, COD và số lượng theo SKU.');
+    const key = 'csv:' + body.source.toUpperCase() + ':' + body.reference.toUpperCase();
+    const existing = () => this.orderRepository.findOneBy({ idempotencyKey: key });
+    if (await existing()) return { status: 'duplicate' };
+    const load = async (url: string) => {
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (!res.ok) throw new BadRequestException('Không tra được dữ liệu: ' + decodeURIComponent(url.split('/').pop() || ''));
+      return res.json();
+    };
+    const warehouse = (await load('http://localhost:3005/warehouses')).find(
+      (w: { code: string; isActive: boolean }) => w.code === body.warehouseCode && w.isActive);
+    if (!warehouse) throw new BadRequestException('Kho không hoạt động hoặc sai mã kho.');
+    const stock = await load('http://localhost:3011/internal/inventory/warehouse-stock?skus=' +
+      encodeURIComponent(body.items.map(i => i.sku).join(',')));
+    const items = await Promise.all(body.items.map(async item => {
+      const product = await load(this.productApi + '/products/' + encodeURIComponent(item.sku));
+      if (product.sku !== item.sku || !product.id) throw new BadRequestException('SKU không hợp lệ: ' + item.sku);
+      const available = Number(stock[warehouse.code]?.[item.sku] || 0);
+      if (available < item.quantity) throw new BadRequestException(item.sku + ': còn ' + available + ', cần ' + item.quantity);
+      return { ...item, productId: product.id, productName: product.name, price: Number(product.price) };
+    }));
+    if (preview) return { status: 'ready' };
+    return this.orderRepository.manager.transaction(async manager => {
+      const [lock] = await manager.query('SELECT pg_try_advisory_xact_lock(hashtext($1)) AS acquired', [key]);
+      if (!lock.acquired) throw new ConflictException('Đơn đang được nhập. Hãy xem trước lại.');
+      if (await existing()) return { status: 'duplicate' };
+      const order = await this.create({ customerName: body.name, customerPhone: body.phone, customerAddress: body.address,
+        note: body.source + ' · ' + body.reference, paymentMethod: body.cod ? 'cod' : 'source_prepaid',
+        deliveryMethod: 'delivery', assignedWarehouseCode: warehouse.code, assignedWarehouseId: warehouse.id,
+        assignedWarehouseName: warehouse.name, idempotencyKey: key, items }, actor, body.cod);
+      return { status: 'created', id: order.id };
+    });
+  }
+
+  async create(createOrderDto: CreateOrderDto, demoActor?: string, sourceCod?: number): Promise<Order> {
+    if (createOrderDto.idempotencyKey?.startsWith('csv:') && sourceCod === undefined)
+      throw new BadRequestException('Mã nhập CSV dành riêng cho chức năng nhận đơn.');
     const { items, ...orderData } = createOrderDto;
 
     // 0. IDEMPOTENCY KEY CHECK (CHỐNG TẠO ĐƠN TRÙNG LẶP DO DOUBLE-CLICK HOẶC RETRY MẠNG)
@@ -124,6 +234,9 @@ export class OrderService {
         warehouseStockMap[primaryWarehouse][sku] -= takeQty;
         remainingToAllocate -= takeQty;
       }
+
+      if (demoActor && remainingToAllocate > 0)
+        throw new BadRequestException('Tồn kho vừa thay đổi. Vui lòng nhận lại đơn mẫu.');
 
       // 2. Nếu kho chính thiếu hàng, tự động lấy thêm từ các kho khác còn hàng
       if (remainingToAllocate > 0) {
@@ -225,14 +338,14 @@ export class OrderService {
 
     // 5. TÍNH TOÁN TỔNG TIỀN & XÁC THỰC TRẠNG THÁI THANH TOÁN AN TOÀN
     const fee = Number(orderData.shippingFee || 0);
-    const finalTotalAmount = Math.max(0, calculatedSubtotal + fee - verifiedDiscount);
+    const finalTotalAmount = sourceCod || Math.max(0, calculatedSubtotal + fee - verifiedDiscount);
 
     const paymentMethodLower = (orderData.paymentMethod || 'cod').toLowerCase();
     const isOnlineMethod = ['vnpay', 'momo', 'card', 'bank_transfer', 'zalopay'].includes(paymentMethodLower);
 
     // Giao dịch Online chỉ xem là đã trả tiền khi có mã giao dịch hợp lệ
     const hasTransaction = Boolean(createOrderDto.transactionId || (orderData as any).transactionId);
-    const isPaid = isOnlineMethod && hasTransaction;
+    const isPaid = sourceCod === 0 || (isOnlineMethod && hasTransaction);
 
     const primaryAllocWh = assignedWarehouseCode || assignedWarehouseId || 'WH-006';
     const otherWarehousesInvolved = Array.from(warehouseAllocations.keys()).filter(k => k !== primaryAllocWh);
@@ -276,6 +389,8 @@ export class OrderService {
     });
 
     let savedOrder: Order;
+    const heldLots = new Map<string, {sku:string; lotId:string; lotCode:string; slotId:string;
+      expiryDate:string; requestedQuantity:number; productName:string}[]>();
     let held = false;
     try {
       for (const [warehouseId, lines] of warehouseAllocations) {
@@ -287,6 +402,12 @@ export class OrderService {
         });
         if (!res.ok) throw new BadRequestException(`Kho ${warehouseId} không đủ hàng còn hạn hoặc không thể giữ hàng.`);
         held = true;
+        const {allocations} = await res.json();
+        if (!Array.isArray(allocations) || !allocations.length)
+          throw new BadRequestException('Kho chưa trả về phân bổ theo lô.');
+        heldLots.set(warehouseId, allocations.map(lot => ({
+          ...lot, productName:lines.find(line => line.sku === lot.sku)?.itemDto.productName || lot.sku,
+        })));
       }
       savedOrder = await this.orderRepository.save(order);
     } catch (error) {
@@ -309,7 +430,7 @@ export class OrderService {
       // 1. Luôn tạo đơn xuất kho chính tại kho phục vụ đích (WH-006)
       const outboundPayload = {
         orderCode: `ECOMM-${cleanId}`,
-        requestedBy: savedOrder.customerId || 'customer-web',
+        requestedBy: demoActor || savedOrder.customerId || 'order-service',
         requesterName: savedOrder.customerName || 'Khách hàng',
         customerPhone: savedOrder.customerPhone || '0909000111',
         destination: savedOrder.customerAddress || 'TP.HCM',
@@ -318,14 +439,10 @@ export class OrderService {
         warehouseCode: primaryAllocWh,
         warehouseId: primaryAllocWh,
         status: isTransferRequired ? 'PROCESSING' : 'PENDING',
-        notes: `[ORDER_ID:${savedOrder.id}] ${isTransferRequired ? '[CHỜ HÀNG ĐIỀU CHUYỂN TỪ ' + otherWarehousesInvolved.join(', ') + '] ' : ''}Đơn hàng TMĐT C.T Mart #${cleanId}${savedOrder.note ? ' - ' + savedOrder.note : ''}`,
+        notes: `[ORDER_ID:${savedOrder.id}] ${isTransferRequired ? '[CHỜ HÀNG ĐIỀU CHUYỂN TỪ ' + otherWarehousesInvolved.join(', ') + '] ' : ''}Đơn giao hàng #${cleanId}${savedOrder.note ? ' - ' + savedOrder.note : ''}`,
         totalAmount: Number(savedOrder.totalAmount || 0),
-        items: (savedOrder.items || []).map((item) => ({
-          sku: item.sku || item.productId,
-          productName: item.productName,
-          requestedQuantity: item.quantity,
-          price: Number(item.price || 0),
-        })),
+        items: [...heldLots].flatMap(([warehouse, lots]) => warehouse === primaryAllocWh ? lots :
+          lots.map(lot => ({...lot, slotId:'TRANSFER_DOCK'}))),
       };
 
       await fetch('http://localhost:3007/outbound-orders', {
@@ -354,12 +471,7 @@ export class OrderService {
             status: 'PROCESSING',
             notes: `[LỆNH XUẤT ĐIỀU CHUYỂN] Chuyển hàng sang kho ${primaryAllocWh} phục vụ đơn TMĐT #${cleanId}`,
             totalAmount: transferItems.reduce((sum, i) => sum + (Number(i.itemDto.price || 0) * i.quantity), 0),
-            items: transferItems.map((i) => ({
-              sku: i.sku,
-              productName: i.itemDto.productName,
-              requestedQuantity: i.quantity,
-              price: Number(i.itemDto.price || 0),
-            })),
+            items: heldLots.get(sourceWh),
           };
 
           await fetch('http://localhost:3007/outbound-orders', {
@@ -726,7 +838,7 @@ export class OrderService {
       if (body?.temperature) order.currentTemperature = body.temperature;
       if (status === OrderStatus.COMPLETED) {
         order.isPaid = true;
-        order.codCollectedAmount = Number(order.totalAmount || 0);
+        order.codCollectedAmount = order.paymentMethod === 'source_prepaid' ? 0 : Number(order.totalAmount || 0);
         if (!order.codSettledStatus) {
           order.codSettledStatus = 'UNSETTLED';
         }

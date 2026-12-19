@@ -4,7 +4,7 @@ import { PostedReceipt } from './entities/posted-receipt.entity';
 import { checkReceipt, verifyInbound, InventoryReceipt, ReceivingSlot } from './receipt';
 import { Injectable, OnModuleInit, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In, MoreThan } from 'typeorm';
+import { Repository, In, Like, MoreThan } from 'typeorm';
 import { Lot, LotStatus } from './entities/lot.entity';
 import { Supplier, SupplierStatus, SupplierCategory } from './entities/supplier.entity';
 import { StockMovement, MovementType } from './entities/stock-movement.entity';
@@ -565,6 +565,61 @@ export class InventoryService implements OnModuleInit {
     return savedLot;
   }
 
+  async postOutbound(input: {
+    id: string; orderCode: string; warehouseCode: string; actor: string; disposal?: boolean;
+    lines: { sku: string; lotId?: string; lotCode?: string; quantity: number }[];
+  }) {
+    if (!/^[a-f0-9-]{36}$/i.test(input?.id) || !input.orderCode || !input.warehouseCode ||
+        !input.actor || !Array.isArray(input.lines) || !input.lines.length)
+      throw new BadRequestException('Thiếu thông tin phiếu xuất.');
+    for (const line of input.lines) {
+      if (!line?.sku || !(line.lotId || line.lotCode) || !Number.isFinite(line.quantity) ||
+          line.quantity <= 0 || +line.quantity.toFixed(3) !== line.quantity)
+        throw new BadRequestException('Cần chọn đúng lô và số lượng cho từng dòng xuất.');
+    }
+    const lines = [...input.lines].sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    const prefix = 'OUT:' + input.id + ':';
+    const hash = createHash('sha256').update(JSON.stringify([input.warehouseCode, input.disposal, lines])).digest('hex');
+    const reason = prefix + hash + ' ' + input.orderCode;
+    const products = new Map<string, string>();
+    for (const {sku} of lines) {
+      if (!products.has(sku)) products.set(sku, (await this.productService.findOneBySku(sku))?.id);
+    }
+    const result = await this.lotRepository.manager.transaction(async manager => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [prefix]);
+      const previous = await manager.findOneBy(StockMovement, {reason: Like(prefix + '%')});
+      if (previous) {
+        if (previous.reason !== reason) throw new ConflictException('Phiếu đã ghi tồn với nội dung khác. Cần đối chiếu kho.');
+        return { posted: true, replay: true };
+      }
+      const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0,10);
+      for (const line of lines) {
+        const lot = await manager.findOne(Lot, {
+          where: line.lotCode ? {lotCode: line.lotCode} : {id: line.lotId},
+          lock: {mode:'pessimistic_write'},
+        });
+        if (!lot || (line.lotId && line.lotId !== lot.id) || lot.warehouseCode !== input.warehouseCode ||
+            ![line.sku, products.get(line.sku)].includes(lot.productId))
+          throw new ConflictException(line.sku + ': lô không khớp sản phẩm hoặc kho xuất.');
+        if (!input.disposal && (lot.status === LotStatus.EXPIRED || !lot.expiryDate ||
+            new Date(lot.expiryDate).toISOString().slice(0,10) <= today))
+          throw new ConflictException(lot.lotCode + ': không đủ hạn sử dụng để xuất.');
+        if (lot.remainingQty < line.quantity)
+          throw new ConflictException(lot.lotCode + ': còn ' + lot.remainingQty + ', cần ' + line.quantity + '. Kiểm tra lại lô.');
+        lot.remainingQty = +(lot.remainingQty - line.quantity).toFixed(3);
+        await manager.save(Lot, lot);
+        await manager.save(StockMovement, manager.create(StockMovement, {
+          lotId: lot.id, movementType: MovementType.OUT, quantity: line.quantity,
+          reason, performedBy: input.actor,
+        }));
+      }
+      return { posted: true, replay: false };
+    });
+    await this.invalidateLotsCache();
+    for (const sku of products.keys()) this.syncProductServiceStock(sku).catch(() => {});
+    return result;
+  }
+
   async exportStock(dto: {
     lotId?: string;
     lotCode?: string;
@@ -753,7 +808,8 @@ export class InventoryService implements OnModuleInit {
     return updatedLot;
   }
 
-  async reserveInventory(items: { sku: string; quantity: number }[], warehouseId?: string, reservationId?: string): Promise<boolean> {
+  async reserveInventory(items: { sku: string; quantity: number }[], warehouseId?: string, reservationId?: string) {
+    const allocations: {sku:string; lotId:string; lotCode:string; slotId:string; expiryDate:Date; requestedQuantity:number}[] = [];
     const queryRunner = this.lotRepository.manager.connection.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -809,8 +865,10 @@ export class InventoryService implements OnModuleInit {
           if (qtyToFulfill <= 0) break;
 
           const deduction = Math.min(lot.remainingQty, qtyToFulfill);
-          lot.remainingQty -= deduction;
-          qtyToFulfill -= deduction;
+          allocations.push({sku:item.sku, lotId:lot.id, lotCode:lot.lotCode, slotId:lot.location,
+            expiryDate:lot.expiryDate, requestedQuantity:deduction});
+          lot.remainingQty = +(lot.remainingQty - deduction).toFixed(3);
+          qtyToFulfill = +(qtyToFulfill - deduction).toFixed(3);
 
           // Lưu vết đối soát kế toán: Không bao giờ thất thoát (Liên kết mã lô, SKU, số lượng, lý do)
           const movement = queryRunner.manager.create(StockMovement, {
@@ -832,7 +890,7 @@ export class InventoryService implements OnModuleInit {
       for (const item of items) {
         this.syncProductServiceStock(item.sku).catch(() => {});
       }
-      return true;
+      return allocations;
     } catch (err) {
       await queryRunner.rollbackTransaction();
       throw err;
@@ -884,7 +942,8 @@ export class InventoryService implements OnModuleInit {
     const qb = this.lotRepository.createQueryBuilder('lot')
       .where('lot.product_id IN (:...ids)', { ids: [product.id, product.sku] })
       .andWhere('lot.remaining_qty > 0')
-      .andWhere('lot.expiry_date > :now', { now: new Date() });
+      .andWhere("lot.status <> 'EXPIRED'")
+      .andWhere("lot.expiry_date::date > (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date");
 
     if (warehouseId) {
       qb.andWhere('(lot.warehouse_id = :warehouseId OR lot.warehouse_code = :warehouseId)', { warehouseId });
@@ -907,8 +966,9 @@ export class InventoryService implements OnModuleInit {
       };
     });
 
-    // Sort descending by priorityScore
-    scoredLots.sort((a, b) => b.priorityScore - a.priorityScore);
+    // FEFO first, then risk for lots with the same expiry.
+    scoredLots.sort((a,b) => +new Date(a.expiryDate) - +new Date(b.expiryDate) ||
+      b.priorityScore - a.priorityScore || a.id.localeCompare(b.id));
 
     // Compute the collection list needed to satisfy the required quantity
     let allocatedQty = 0;
@@ -917,7 +977,7 @@ export class InventoryService implements OnModuleInit {
     for (const lot of scoredLots) {
       if (allocatedQty >= requiredQty) break;
 
-      const qtyToTake = Math.min(lot.remainingQty, requiredQty - allocatedQty);
+      const qtyToTake = +Math.min(lot.remainingQty, requiredQty - allocatedQty).toFixed(3);
       suggestionList.push({
         lotId: lot.id,
         lotCode: lot.lotCode,
@@ -932,7 +992,7 @@ export class InventoryService implements OnModuleInit {
         priorityScore: lot.priorityScore,
       });
 
-      allocatedQty += qtyToTake;
+      allocatedQty = +(allocatedQty + qtyToTake).toFixed(3);
     }
 
     return {

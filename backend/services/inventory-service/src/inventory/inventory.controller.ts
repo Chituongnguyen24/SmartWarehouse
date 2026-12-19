@@ -123,7 +123,7 @@ export class InventoryController {
     if (!sku || !quantity) {
       throw new BadRequestException('sku and quantity parameters are required');
     }
-    return this.inventoryService.getSmartFefoSuggestions(sku, parseInt(quantity), warehouseId);
+    return this.inventoryService.getSmartFefoSuggestions(sku, Number(quantity), warehouseId);
   }
 
   @Get('warehouse-stock')

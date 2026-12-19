@@ -13,19 +13,30 @@ export class InventoryInternalController {
     if (!body.items || body.items.length === 0) {
       throw new BadRequestException('Items array is required');
     }
-    await this.inventoryService.reserveInventory(body.items, body.warehouseId, body.reservationId);
-    return { message: 'Inventory reserved successfully' };
+    const allocations = await this.inventoryService.reserveInventory(body.items, body.warehouseId, body.reservationId);
+    return { message: 'Inventory reserved successfully', allocations };
   }
 
   @Post('release-reservation')
   releaseReservation(@Body() body: { reservationId: string; actor?: string }, @Ip() ip: string,
     @Headers('x-warehouse-key') key: string, @Headers('origin') origin?: string) {
+    this.checkInternal(ip, key, origin);
+    return this.inventoryService.releaseReservation(body.reservationId, body.actor);
+  }
+
+  @Post('post-outbound')
+  postOutbound(@Body() body: Parameters<InventoryService['postOutbound']>[0], @Ip() ip: string,
+    @Headers('x-warehouse-key') key: string, @Headers('origin') origin?: string) {
+    this.checkInternal(ip, key, origin);
+    return this.inventoryService.postOutbound(body);
+  }
+
+  private checkInternal(ip: string, key: string, origin?: string) {
     const secret = process.env.WAREHOUSE_INTERNAL_KEY;
     const localDev = process.env.NODE_ENV !== 'production' && !origin &&
       ['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(ip);
     if (secret ? key !== secret : !localDev || key !== 'local-service')
       throw new ForbiddenException('Chỉ cho phép dịch vụ nội bộ.');
-    return this.inventoryService.releaseReservation(body.reservationId, body.actor);
   }
 
   @Get('warehouse-stock')

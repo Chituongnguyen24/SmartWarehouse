@@ -29,7 +29,7 @@ export function quantity(value: unknown, unit: string, label: string, verifyUnit
     numeric &&
       Number.isFinite(n) &&
       n >= 0 &&
-      n < 1e12 &&
+      n <= 999999999999 &&
       (weighed ? +n.toFixed(3) === n : Number.isInteger(n)),
     `${label} phải là số không âm${weighed ? ', tối đa 3 số lẻ' : ', không có phần lẻ'}.`,
   );

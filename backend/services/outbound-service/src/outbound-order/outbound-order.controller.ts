@@ -26,7 +26,15 @@ export class OutboundOrderController {
       throw new ForbiddenException('Tài khoản không thể xử lý phiếu xuất.');
     }
     const canExport = ['ADMIN', 'WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'].includes(user.role);
-    return { name, inventoryAuth: canExport ? authorization : undefined };
+    if (!canExport) throw new ForbiddenException('Chỉ nhân sự kho được xử lý phiếu xuất.');
+    return { name, inventoryAuth: authorization, warehouse:user.role === 'ADMIN' ? null : user.warehouseCode };
+  }
+
+  private async operatorFor(id: string, auth: string) {
+    const actor = await this.currentOperator(auth);
+    if (actor.warehouse && (await this.service.findOne(id)).warehouseCode !== actor.warehouse)
+      throw new ForbiddenException('Phiếu không thuộc kho được phân công.');
+    return actor;
   }
 
   @Post()
@@ -174,20 +182,23 @@ export class OutboundOrderController {
   @Put(':id/approve')
   @Post(':id/approve')
   @ApiOperation({ summary: 'Quản lý duyệt tiếp nhận đơn hàng và giao việc lấy hàng cho kho' })
-  approve(@Param('id') id: string) {
+  async approve(@Param('id') id: string, @Headers('authorization') auth: string) {
+    await this.operatorFor(id, auth);
     return this.service.approve(id);
   }
 
   @Put(':id/fefo-suggestions')
   @ApiOperation({ summary: 'Bước 2-3: Áp dụng gợi ý FEFO cho đơn xuất' })
-  applyFefo(@Param('id') id: string, @Body() body: { suggestions: any[] }) {
-    return this.service.applyFefoSuggestions(id, body.suggestions);
+  async applyFefo(@Param('id') id: string, @Headers('authorization') auth: string, @Body() body?: {repick?:boolean}) {
+    await this.operatorFor(id, auth);
+    return this.service.applyFefoSuggestions(id, body?.repick === true);
   }
 
   @Put(':id/confirm-picking')
   @Post(':id/confirm-picking')
   @ApiOperation({ summary: 'Bước 4: Xác nhận đã lấy hàng -> Chuyển sang Đóng Gói (PACKED)' })
-  confirmPicking(@Param('id') id: string) {
+  async confirmPicking(@Param('id') id: string, @Headers('authorization') auth: string) {
+    await this.operatorFor(id, auth);
     return this.service.confirmPicking(id);
   }
 
@@ -195,7 +206,7 @@ export class OutboundOrderController {
   @Post(':id/confirm')
   @ApiOperation({ summary: 'Bước 5: Xác nhận xuất kho & Trừ tồn DB' })
   async confirm(@Param('id') id: string, @Headers('authorization') authorization: string) {
-    const actor = await this.currentOperator(authorization);
+    const actor = await this.operatorFor(id, authorization);
     return this.service.confirm(id, actor.name, actor.inventoryAuth);
   }
 
@@ -215,7 +226,7 @@ export class OutboundOrderController {
   @Post(':id/create-return-inbound')
   @ApiOperation({ summary: 'Tạo phiếu nhập hàng hoàn trong inbound-service cho đơn xuất kho' })
   async createReturnInbound(@Param('id') id: string, @Headers('authorization') auth: string) {
-    await this.currentOperator(auth);
+    await this.operatorFor(id, auth);
     const order = await this.service.findOne(id);
     if (!['FAILED_DELIVERY','RETURN_TO_WAREHOUSE'].includes(order.status)) throw new ForbiddenException('Đơn chưa chuyển về kho.');
     return this.service.createReturnInboundOrder(order);
@@ -225,6 +236,7 @@ export class OutboundOrderController {
   @Put(':id/status')
   @ApiOperation({ summary: 'Cập nhật trạng thái đơn xuất kho' })
   updateStatus(@Param('id') id: string, @Body() body: any, @Headers('authorization') auth: string) {
+    if (body?.status === 'CONFIRMED') return this.confirm(id, auth);
     if (body?.status === 'CANCELLED') return this.cancel(id, auth);
     return this.service.updateStatus(id, body?.status, body);
   }
@@ -257,7 +269,7 @@ export class OutboundOrderController {
   @Put(':id/cancel')
   @ApiOperation({ summary: 'Hủy đơn xuất kho & Hoàn kho (PUT)' })
   async cancel(@Param('id') id: string, @Headers('authorization') auth: string) {
-    await this.currentOperator(auth);
+    await this.operatorFor(id, auth);
     return this.service.cancel(id, auth);
   }
 

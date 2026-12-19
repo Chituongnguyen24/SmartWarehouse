@@ -144,6 +144,7 @@ export class InboundOrderService {
         if (
           (!automated && row.unit && row.unit !== p.unit) ||
           (!Number.isInteger(expectedQuantity) && !/^(kg|g|l|lít|lit|ml)$/i.test(p.unit))
+          || !Number.isFinite(expectedQuantity) || expectedQuantity <= 0 || expectedQuantity > 999999999999
         )
           throw new BadRequestException(`Kiểm tra đơn vị và số lượng của ${sku} (${p.unit}).`);
         return this.itemRepo.create({
@@ -158,7 +159,7 @@ export class InboundOrderService {
           expectedQuantity,
           receivedQuantity: null,
           acceptedQuantity: null,
-          unitPrice: Number(row.unitPrice ?? 0),
+          unitPrice: quantity(row.unitPrice ?? 0, 'VND', `${sku} đơn giá`),
           status: 'PENDING',
           batchNumber: textValue(row.batchNumber) || null,
           expiryDate: !automated && row.expiryDate ? new Date(day(row.expiryDate)) : null,

@@ -615,6 +615,66 @@ test('PostgreSQL receiving and stock posting', async (t) => {
       const recounted = await go(qc,'RECEIVING');
       assert.equal(+recounted.arrivedAt,+arrival.arrivedAt);
     });
+    await t.test('outbound FEFO splits lots, rolls back shortages and posts once on retry', async () => {
+      const warehouseCode = 'WH-TEST';
+      const createLot = (code, expiry, quantity) => save(Lot, {
+        lotCode:code, productId:product.id, warehouseCode, zone:'COOL', location:code,
+        importDate:new Date(), supplierId:supplier.id, createdBy:'test',
+        expiryDate:new Date(expiry), quantity, remainingQty:quantity,
+      });
+      const a = await createLot('A-test','2098-01-01',1.25);
+      const b = await createLot('B-test','2099-01-01',2);
+      const expired = await createLot('C-test','2001-01-01',1);
+      const qty = async lot => (await repo(Lot).findOneByOrFail({id:lot.id})).remainingQty;
+      const job = await save(OutboundOrder,{orderCode:'TEST-OUT', warehouseCode, status:'PENDING'});
+      await save(OutboundOrderItem,{outboundOrderId:job.id, sku:product.sku, requestedQuantity:2});
+      const dispatch = Object.assign(Object.create(OutboundOrderService.prototype), {
+        orderRepository:repo(OutboundOrder), itemRepository:repo(OutboundOrderItem),
+        rmqChannel:{publish:async()=>{}}, syncStatusToOrderService:async()=>{}, broadcastOrderEvent:()=>{},
+      });
+      const original = global.fetch;
+      let request;
+      global.fetch = async (url, options) => {
+        if (url.includes('/inventory/fefo?')) return response(await inventory.getSmartFefoSuggestions(product.sku,2,warehouseCode));
+        if (url.endsWith('/post-outbound')) {
+          request = JSON.parse(options.body);
+          try { return response(await inventory.postOutbound(request)); }
+          catch (err) {return response({message:err.message},409);}
+        }
+        return response({});
+      };
+      try {
+        await repo(OutboundOrder).update(job.id,{status:'PACKED'});
+        await repo(OutboundOrderItem).update({outboundOrderId:job.id},{pickedQuantity:2});
+        await assert.rejects(dispatch.applyFefoSuggestions(job.id),/phân bổ/);
+        const picking = await dispatch.applyFefoSuggestions(job.id,true);
+        assert.deepEqual(picking.items.map(i=>i.requestedQuantity).sort(),[0.75,1.25]);
+        assert.ok(picking.items.every(i=>!i.pickedQuantity));
+        await assert.rejects(dispatch.confirm(job.id,'test'),/đóng gói/);
+        await dispatch.confirmPicking(job.id);
+        await dispatch.updateStatus(job.id,'PACKED');
+        await repo(Lot).update(b.id,{remainingQty:0});
+        await assert.rejects(dispatch.confirm(job.id,'test'),/B-test/);
+        assert.equal(await qty(a),1.25);
+        assert.equal((await dispatch.findOne(job.id)).status,'PACKED');
+        await repo(Lot).update(b.id,{remainingQty:2});
+        await dispatch.confirm(job.id,'test');
+        await dispatch.confirm(job.id,'test');
+        assert.equal((await inventory.postOutbound(request)).replay,true);
+        assert.equal(await qty(a),0);
+        assert.equal(await qty(b),1.25);
+        const line = {lotCode:expired.lotCode,sku:product.sku,quantity:1};
+        await assert.rejects(inventory.postOutbound({...request,id:randomUUID(),lines:[line]}),/hạn sử dụng/);
+        await assert.rejects(inventory.postOutbound({...request,id:randomUUID(),warehouseCode:'OTHER'}),/không khớp/);
+        const qc = await dispatch.createRtvFromRejectedInbound({orderCode:'INB-TEST-QC',warehouseCode,
+          items:[{sku:product.sku,requestedQuantity:1,batchNumber:b.lotCode}]});
+        await dispatch.approve(qc.id);
+        await dispatch.confirmPicking(qc.id);
+        await dispatch.updateStatus(qc.id,'PACKED');
+        await dispatch.confirm(qc.id,'test');
+        assert.equal(await qty(b),1.25);
+      } finally {global.fetch = original;}
+    });
     await t.test('legacy integer quantities migrate without loss inside the temporary schema', async () => {
       const qr = db.createQueryRunner();
       await qr.connect();

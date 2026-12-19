@@ -98,7 +98,7 @@ function NewReceipt({
   const [supplierId, setSupplierId] = useState('');
   const [partner, setPartner] = useState(initialKind === 'KIEM_KE_THUA' ? 'Tổ kiểm kê' : '');
   const [reference, setReference] = useState('');
-  const [invoiceDate, setInvoiceDate] = useState('');
+  const [invoiceDate, setInvoiceDate] = useState(today);
   const [deliveryNote, setDeliveryNote] = useState('');
   const [deliverer, setDeliverer] = useState('');
   const [notes, setNotes] = useState([initialData?.reason, initialData?.notes].filter(Boolean).join(' · '));
@@ -462,13 +462,11 @@ function NewReceipt({
               </div>
               {purchase && (
                 <div className="rc-reference">
-                  <div className="rc-date-label"><label htmlFor="rc-invoice">Ngày hóa đơn *</label>
-                    <button type="button" onClick={()=>setInvoiceDate(today())}>Hôm nay</button>
-                  </div>
+                  <label htmlFor="rc-invoice">Ngày chứng từ *</label>
                   <input
                     type="date"
                     required
-                    id="rc-invoice" max={today()}
+                    id="rc-invoice" max={today()} onInvalid={(e) => e.currentTarget.setCustomValidity('Ngày chứng từ không thể ở tương lai.')} onInput={(e) => e.currentTarget.setCustomValidity('')}
                     value={invoiceDate}
                     onChange={(e) => setInvoiceDate(e.target.value)}
                   />
@@ -634,8 +632,7 @@ function NewReceipt({
                               aria-label="Số lượng"
                               type="number"
                               required
-                              min="0.001"
-                              step="any"
+                              min="0.001" max="999999999999" step={p?.unit && /^(kg|g|l|lít|lit|ml)$/i.test(p.unit) ? '0.001' : '1'}
                               value={r.quantity}
                               onChange={(e) => edit(index, { quantity: e.target.value })}
                             />
@@ -645,7 +642,7 @@ function NewReceipt({
                               aria-label="Đơn giá"
                               type="number"
                               required={purchase}
-                              min={purchase ? 1 : 0}
+                              min={purchase ? 1 : 0} max="999999999999"
                               step="1"
                               value={r.price}
                               onChange={(e) => edit(index, { price: e.target.value })}
