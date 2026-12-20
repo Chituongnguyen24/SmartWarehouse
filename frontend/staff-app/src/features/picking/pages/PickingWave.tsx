@@ -1,3 +1,4 @@
+import { zoneFor } from '../../../../../../shared/pick-path';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -159,7 +160,7 @@ export const PickingWave: React.FC = () => {
       const hasStock = Number(l.quantity || 0) > 0;
       return matchSku && isDiff && hasStock;
     });
-    setSuggestedAlternativeLots(alt);
+    setSuggestedAlternativeLots(availableOrders.some(o => o.id === item.orderId && o.reservationId) ? [] : alt);
   };
 
   const handleSwitchToAlternativeLot = (altLot: any) => {
@@ -200,6 +201,11 @@ export const PickingWave: React.FC = () => {
 
     const actual = Math.max(0, Number(shortageActualQty));
 
+    if (availableOrders.some(o => o.id === shortageItem.orderId && o.reservationId)) {
+      setToastMessage({type:'ERROR',text:'Lô đang giữ cho đơn. Báo quản lý kiểm kê, không tự đổi lô hoặc xác nhận thiếu.'});
+      setShortageItem(null);
+      return;
+    }
     // Update item picked quantity
     setItems(prev =>
       prev.map(it => {
@@ -339,7 +345,7 @@ export const PickingWave: React.FC = () => {
           });
         }
 
-        const rawLoc = dbLot?.location || it.slotId || it.location || (it as any).shelfLocation;
+        const rawLoc = it.slotId || dbLot?.location || it.location || (it as any).shelfLocation;
 
         // 3. Resolve Zone using intelligent metadata matching
         const zoneMeta = resolveStorageZone({
@@ -353,8 +359,8 @@ export const PickingWave: React.FC = () => {
           category: dbProd?.category || (it as any)?.category,
         });
 
-        const z = zoneMeta.zone;
-        const loc = formatShelfLocation(rawLoc, z, idx + 1);
+        const z = zoneFor(rawLoc || '',it.zone) || zoneMeta.zone;
+        const loc = it.slotId || formatShelfLocation(rawLoc, z, idx + 1);
 
         const exactQty = Number(
           (it as any).requestedQuantity !== undefined
@@ -367,12 +373,12 @@ export const PickingWave: React.FC = () => {
         );
 
         // Retrieve persisted picked progress from localStorage or backend
-        const cachedPicked = localStorage.getItem(`citymart_picked_qty_${it.id}`) || localStorage.getItem(`citymart_picked_qty_${ord.orderCode}_${it.sku}`);
-        const currentPicked = Number((it.pickedQuantity || 0) > 0 ? it.pickedQuantity : (cachedPicked ? Number(cachedPicked) : 0));
+        const currentPicked = Number(it.pickedQuantity ?? localStorage.getItem('citymart_picked_qty_' + it.id) ?? 0);
         const isItemPicked = (currentPicked >= exactQty && exactQty > 0) || (it as any).status === 'PICKED';
 
         return {
           id: it.id || `pk-${ord.id || ord.orderCode}-${idx + 1}`,
+          warehouseCode: ord.warehouseCode,
           orderId: ord.id,
           orderCode: ord.orderCode,
           sku: it.sku || dbLot?.sku || dbProd?.sku || `EM-${idx + 100}`,
@@ -380,7 +386,7 @@ export const PickingWave: React.FC = () => {
           quantity: exactQty,
           pickedQuantity: currentPicked,
           unit: it.unit || dbProd?.unit || 'Khay',
-          lotCode: dbLot?.lotCode || it.lotCode || `LOT-EM-${idx + 100}`,
+          lotCode: it.lotCode || dbLot?.lotCode || `LOT-EM-${idx + 100}`,
           expiryDate: it.expiryDate || dbLot?.expiryDate ? new Date(it.expiryDate || dbLot?.expiryDate).toLocaleDateString('vi-VN') : '15/09/2026',
           shelfLocation: loc,
           location: loc,
@@ -571,7 +577,7 @@ export const PickingWave: React.FC = () => {
 
   const isLockedByOther = Boolean(currentLock && currentLock.userId !== (user?.id || 'usr-staff'));
 
-  // Compute Optimal Picking Route (S-Shape + Cold Chain Priority)
+  // Group by warehouse and temperature before choosing the next rack.
   const routeResult = useMemo(() => {
     return optimizePickingRoute(items);
   }, [items]);
@@ -583,7 +589,7 @@ export const PickingWave: React.FC = () => {
   const currentPendingItem = orderedItems.find(it => it.status === 'PENDING');
   const currentWaypointIndex = useMemo(() => {
     if (!currentPendingItem) return Math.max(0, waypoints.length - 1);
-    const idx = waypoints.findIndex(wp => wp.shelf === currentPendingItem.shelfLocation);
+    const idx = waypoints.findIndex(wp => wp.items.some(i => i.id === currentPendingItem.id));
     return idx >= 0 ? idx : 0;
   }, [waypoints, currentPendingItem]);
 
@@ -638,6 +644,12 @@ export const PickingWave: React.FC = () => {
   // Đánh dấu 1 sản phẩm đã lấy khi bấm STOP vật lý (hoặc xác nhận thủ công) & đồng bộ backend
   const markItemPickedByIot = useCallback(async (targetItem: PickingItem) => {
     const fullQty = targetItem.quantity || 1;
+    try {
+      await updatePickedItemsApi(targetItem.orderId,[{id:targetItem.id,lotCode:targetItem.lotCode,pickedQuantity:fullQty}]);
+    } catch (error) {
+      setToastMessage({type:'ERROR',text:error instanceof Error ? error.message : 'Không thể lưu kết quả.'});
+      return;
+    }
 
     const currentItemsSnapshot = itemsRef.current;
     const currentOrderedSnapshot = orderedItemsRef.current;
@@ -671,18 +683,6 @@ export const PickingWave: React.FC = () => {
         localStorage.setItem(`citymart_picked_qty_${targetItem.orderCode}_${targetItem.sku}`, String(fullQty));
       }
     } catch (e) {}
-
-    if (targetItem.orderId) {
-      updatePickedItemsApi(targetItem.orderId, [
-        {
-          id: targetItem.id,
-          sku: targetItem.sku,
-          pickedQuantity: fullQty,
-          status: 'PICKED',
-          lotCode: targetItem.lotCode,
-        },
-      ]).catch(err => console.warn('Sync picked item error (IoT STOP):', err));
-    }
 
     const sameOrderItems = updatedOrdered.filter(
       it => it.orderId === targetItem.orderId || it.orderCode === targetItem.orderCode
@@ -986,8 +986,8 @@ export const PickingWave: React.FC = () => {
   };
 
   // Handle Scan Success / Match (LOT vs ITEM mode)
-  const handleScanResult = (scannedCode: string, isSuccess: boolean, mode: 'LOT' | 'ITEM' = 'ITEM', pickedQty?: number) => {
-    if (!activeScanItem || !isSuccess) return;
+  const handleScanResult = async (scannedCode: string, isSuccess: boolean, mode: 'LOT' | 'ITEM' = 'ITEM', pickedQty?: number, scanLine = activeScanItem) => {
+    if (!scanLine || !isSuccess) return;
 
     const calcCount = (it: PickingItem) => {
       if (pickedQty !== undefined) return Math.min(it.quantity, Math.max(0, pickedQty));
@@ -995,9 +995,19 @@ export const PickingWave: React.FC = () => {
       return Math.min(it.quantity, (it.pickedQuantity || 0) + 1);
     };
 
+    const newPickedCount = calcCount(scanLine);
+    try {
+      await updatePickedItemsApi(scanLine.orderId,[{
+        id:scanLine.id,lotCode:scanLine.lotCode,pickedQuantity:newPickedCount,
+      }]);
+    } catch (error) {
+      setToastMessage({type:'ERROR',text:error instanceof Error ? error.message : 'Không thể lưu kết quả.'});
+      return;
+    }
+
     setItems(prev =>
       prev.map(it => {
-        if (it.id === activeScanItem.id || (it.lotCode === activeScanItem.lotCode && it.orderId === activeScanItem.orderId)) {
+        if (it.id === scanLine.id) {
           const count = calcCount(it);
           return {
             ...it,
@@ -1011,7 +1021,7 @@ export const PickingWave: React.FC = () => {
 
     setAllWaveItems(prev =>
       prev.map(it => {
-        if (it.id === activeScanItem.id || (it.lotCode === activeScanItem.lotCode && it.orderId === activeScanItem.orderId)) {
+        if (it.id === scanLine.id) {
           const count = calcCount(it);
           return {
             ...it,
@@ -1023,82 +1033,69 @@ export const PickingWave: React.FC = () => {
       })
     );
 
-    const newPickedCount = calcCount(activeScanItem);
+
 
     // Save to localStorage so progress is never lost even if user navigates away or reloads
-    localStorage.setItem(`citymart_picked_qty_${activeScanItem.id}`, String(newPickedCount));
-    if (activeScanItem.orderCode && activeScanItem.sku) {
-      localStorage.setItem(`citymart_picked_qty_${activeScanItem.orderCode}_${activeScanItem.sku}`, String(newPickedCount));
+    localStorage.setItem(`citymart_picked_qty_${scanLine.id}`, String(newPickedCount));
+    if (scanLine.orderCode && scanLine.sku) {
+      localStorage.setItem(`citymart_picked_qty_${scanLine.orderCode}_${scanLine.sku}`, String(newPickedCount));
     }
 
-    // Persist to backend database in background
-    if (activeScanItem.orderId) {
-      updatePickedItemsApi(activeScanItem.orderId, [
-        {
-          id: activeScanItem.id,
-          sku: activeScanItem.sku,
-          pickedQuantity: newPickedCount,
-          status: newPickedCount >= activeScanItem.quantity ? 'PICKED' : 'PENDING',
-          lotCode: activeScanItem.lotCode,
-        },
-      ]).catch(err => console.warn('Sync picked item error:', err));
-    }
-
-    if (mode === 'LOT' || (pickedQty && pickedQty >= activeScanItem.quantity) || newPickedCount >= activeScanItem.quantity) {
+    if (mode === 'LOT' || (pickedQty && pickedQty >= scanLine.quantity) || newPickedCount >= scanLine.quantity) {
       setToastMessage({
         type: 'SUCCESS',
-        text: `Đã gom đủ: ${activeScanItem.productName} (${activeScanItem.quantity} ${activeScanItem.unit})`,
+        text: `Đã gom đủ: ${scanLine.productName} (${scanLine.quantity} ${scanLine.unit})`,
       });
 
       // IoT: Quét xong sản phẩm -> Tự động gửi lệnh hoàn tất và tắt đèn kệ
-      const scannedDemoShelf = extractDemoIotShelf(activeScanItem.shelfLocation);
+      const scannedDemoShelf = extractDemoIotShelf(scanLine.shelfLocation);
       if (scannedDemoShelf) {
         completeShelfIotApi({
           warehouseCode: effectiveWhCode || 'WH-006',
           shelfCode: scannedDemoShelf,
-          orderId: activeScanItem.orderCode || activeScanItem.orderId,
+          orderId: scanLine.orderCode || scanLine.orderId,
         });
       }
-      if (guidedSessionRef.current?.itemId === activeScanItem.id) {
+      if (guidedSessionRef.current?.itemId === scanLine.id) {
         guidedSessionRef.current = null;
         setGuidedIotSession(null);
       }
-      if (activeLocatingShelf === activeScanItem.shelfLocation) {
+      if (activeLocatingShelf === scanLine.shelfLocation) {
         setActiveLocatingShelf(null);
       }
-      if (arrivedShelf === activeScanItem.shelfLocation) {
+      if (arrivedShelf === scanLine.shelfLocation) {
         setArrivedShelf(null);
       }
     } else {
       setToastMessage({
         type: 'SUCCESS',
-        text: `Đã quét: ${activeScanItem.productName} (${newPickedCount}/${activeScanItem.quantity} ${activeScanItem.unit})`,
+        text: `Đã quét: ${scanLine.productName} (${newPickedCount}/${scanLine.quantity} ${scanLine.unit})`,
       });
     }
 
     // Check if all items in this order are now fully picked
     const updatedOrderItems = items
-      .filter(it => it.orderId === activeScanItem.orderId)
-      .map(it => it.id === activeScanItem.id ? { ...it, pickedQuantity: newPickedCount } : it);
+      .filter(it => it.orderId === scanLine.orderId)
+      .map(it => it.id === scanLine.id ? { ...it, pickedQuantity: newPickedCount } : it);
     const isOrderFullyPicked = updatedOrderItems.length > 0 && updatedOrderItems.every(it => (it.pickedQuantity || 0) >= it.quantity);
 
     // Immediately notify backend -> If fully picked: status transitions to PACKING (Đang đóng gói)
     // If partially picked: status transitions to PICKING (Đang gom hàng)
-    if (activeScanItem.orderId) {
+    if (scanLine.orderId) {
       const targetStatus = isOrderFullyPicked ? 'PACKING' : 'PICKING';
-      updateOutboundStatus(activeScanItem.orderId, targetStatus).catch(err => {
+      updateOutboundStatus(scanLine.orderId, targetStatus).catch(err => {
         console.warn('Live backend picking status sync error:', err);
       });
 
       if (isOrderFullyPicked) {
-        localStorage.setItem(`citymart_order_just_transferred_${activeScanItem.orderId}`, 'true');
-        localStorage.setItem(`citymart_order_ready_pack_${activeScanItem.orderId}`, 'true');
-        if (activeScanItem.orderCode) {
-          localStorage.setItem(`citymart_order_just_transferred_${activeScanItem.orderCode}`, 'true');
-          localStorage.setItem(`citymart_order_ready_pack_${activeScanItem.orderCode}`, 'true');
+        localStorage.setItem(`citymart_order_just_transferred_${scanLine.orderId}`, 'true');
+        localStorage.setItem(`citymart_order_ready_pack_${scanLine.orderId}`, 'true');
+        if (scanLine.orderCode) {
+          localStorage.setItem(`citymart_order_just_transferred_${scanLine.orderCode}`, 'true');
+          localStorage.setItem(`citymart_order_ready_pack_${scanLine.orderCode}`, 'true');
         }
 
-        const cleanId = activeScanItem.orderId.replace(/^ECOMM-/, '').replace(/^OB-/, '');
+        const cleanId = scanLine.orderId.replace(/^ECOMM-/, '').replace(/^OB-/, '');
         fetch(`${API_URLS.ORDER}/orders/sync-status/${cleanId}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
@@ -1123,12 +1120,8 @@ export const PickingWave: React.FC = () => {
     const isLotCode = rawUpper.startsWith('LOT-') || rawUpper.startsWith('LO-') || rawUpper.startsWith('BATCH-') || rawUpper.startsWith('BOX-') || rawUpper.startsWith('THUNG-');
 
     // Find first pending item matching barcode, sku or lotCode
-    const matchItem = items.find(it =>
-      (it.lotCode && it.lotCode.toLowerCase() === clean) ||
-      (it.barcode && it.barcode.toLowerCase() === clean) ||
-      (it.sku && it.sku.toLowerCase() === clean) ||
-      it.productName.toLowerCase().includes(clean)
-    );
+    const matchItem = orderedItems.find(it => it.status === 'PENDING' && (zoneFilter === 'ALL' || zoneFilter === it.zone) &&
+      (it.lotCode?.toLowerCase() === clean || (!isLotCode && (it.barcode?.toLowerCase() === clean || it.sku.toLowerCase() === clean))));
 
     if (matchItem) {
       if (matchItem.status === 'PICKED') {
@@ -1142,7 +1135,7 @@ export const PickingWave: React.FC = () => {
       if (isLotMatch) {
         voiceAssistant.playTone('SUCCESS');
         setActiveScanItem(matchItem);
-        handleScanResult(scannedCode, true, 'LOT', matchItem.quantity);
+        void handleScanResult(scannedCode, true, 'LOT', matchItem.quantity, matchItem);
         setToastMessage({
           type: 'SUCCESS',
           text: `Đã quét Mã Lô: Lấy trọn ${matchItem.quantity} ${matchItem.unit} ${matchItem.productName}`,
@@ -1152,7 +1145,7 @@ export const PickingWave: React.FC = () => {
         const isDone = newPickedCount >= matchItem.quantity;
         voiceAssistant.playTone(isDone ? 'SUCCESS' : 'BEEP');
         setActiveScanItem(matchItem);
-        handleScanResult(scannedCode, true, 'ITEM', newPickedCount);
+        void handleScanResult(scannedCode, true, 'ITEM', newPickedCount, matchItem);
         setToastMessage({
           type: 'SUCCESS',
           text: `Đã quét +1 sản phẩm: ${matchItem.productName} (${newPickedCount}/${matchItem.quantity} ${matchItem.unit})`,
@@ -1167,7 +1160,7 @@ export const PickingWave: React.FC = () => {
       });
       setTimeout(() => setToastMessage(null), 3000);
     }
-  }, [items, isVoiceEnabled, handleScanResult]);
+  }, [orderedItems,zoneFilter,isVoiceEnabled,handleScanResult]);
 
   useHardwareScanner({
     onScan: handleHardwareBarcodeScan,
@@ -1414,6 +1407,10 @@ export const PickingWave: React.FC = () => {
               </button>
             </div>
 
+            {items.length > 0 && <div style={{fontSize:12,color:'#115e59',padding:'7px 10px',background:'#f0fdfa',borderRadius:8}}>
+              Soạn riêng → gom theo khu · {routeResult.visitsBefore} → {routeResult.waypoints.length} lượt ghé kệ
+              {routeResult.mapped && <> · Ước tính {routeResult.metersBefore} → {routeResult.totalDistanceMeters} m</>}
+            </div>}
             {/* Filter Chips: Clean 2-group flex wrap without clipping */}
             {activeTab === 'ITEMS_LIST' && (
               <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>

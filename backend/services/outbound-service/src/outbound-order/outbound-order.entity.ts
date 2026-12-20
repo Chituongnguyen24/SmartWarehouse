@@ -6,10 +6,27 @@ import { OutboundOrderItem } from './outbound-order-item.entity';
  * OutboundOrder Entity — Đơn xuất kho
  * Workflow: PENDING → PICKING → PACKED → SHIPPED → CONFIRMED | CANCELLED
  */
+export interface HoldCommand {
+  revision: string;
+  nextStatus: string;
+  warehouse: string;
+  lines: {sku:string; productName:string; unit?:string; requestedQuantity:number}[];
+  changes?: {requesterName?:string; destination?:string; notes?:string};
+}
+
 @Entity('outbound_orders')
 export class OutboundOrder {
   @PrimaryGeneratedColumn('uuid')
   id: string;
+
+  @Column({name:'reservation_id', type:'uuid', nullable:true})
+  reservationId?: string;
+
+  @Column({name:'hold_revision', type:'uuid', nullable:true})
+  holdRevision?: string;
+
+  @Column({name:'hold_command', type:'jsonb', nullable:true})
+  holdCommand?: HoldCommand;
 
   @Column({ name: 'order_code', unique: true })
   orderCode: string; // e.g., "OB-20260623-001"

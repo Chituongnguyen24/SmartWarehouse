@@ -65,7 +65,7 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
   const [destination, setDestination] = useState<string>('18 Quang Trung, Phường 10, Gò Vấp, TP.HCM');
   const [reason, setReason] = useState<string>('Xuất bán hàng thương mại điện tử (E-Commerce)');
   const [notes, setNotes] = useState<string>('');
-  const [issuerName, setIssuerName] = useState<string>(user?.name || 'Nguyễn Hoàng Nam');
+  const operatorName = user?.name?.trim() || user?.email;
 
   // Product Catalog & Live Stock Mapping by Warehouse
   const [productCatalog, setProductCatalog] = useState<ProductCatalogItem[]>([]);
@@ -76,12 +76,12 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Shortage error banner
+  const [submitting,setSubmitting] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
   // Dynamic Items List
   const [items, setItems] = useState<OutboundItemInput[]>([
-    { sku: '250108805', productName: 'Thịt heo Tulip 40% Less Sodium có khóa 340g', unit: 'Hộp', requestedQuantity: 2, unitPrice: 115200 },
-    { sku: 'MILK-TH-01', productName: 'Sữa tươi thanh trùng TH True Milk 1L', unit: 'Hộp', requestedQuantity: 1, unitPrice: 38000 }
+    {sku:'',productName:'',unit:'',requestedQuantity:1,unitPrice:0},
   ]);
 
   // File Upload state
@@ -112,25 +112,26 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
   }, []);
 
   // 2. Fetch live stock for the selected warehouse
-  const fetchLiveWarehouseStock = useCallback(async (wh: string, catalog: ProductCatalogItem[]) => {
-    if (!catalog.length) return;
-    try {
-      const skus = catalog.map(p => p.sku).filter(Boolean).slice(0, 150).join(',');
-      const res = await fetch(`${getApiHost(3011)}/internal/inventory/warehouse-stock?skus=${skus}`);
-      if (res.ok) {
-        const data = await res.json();
-        // data is { "WH-006": { "SKU-1": 100, ... }, "WH-001": { ... } }
-        const whStock = data[wh] || {};
-        setWarehouseStockMap(whStock);
-      }
-    } catch (e) {
-      console.error('Error fetching live warehouse stock:', e);
-    }
-  }, []);
-
   useEffect(() => {
-    fetchLiveWarehouseStock(warehouseCode, productCatalog);
-  }, [warehouseCode, productCatalog, fetchLiveWarehouseStock]);
+    if (!isOpen || !productCatalog.length) return;
+    const abort = new AbortController();
+    setWarehouseStockMap({});
+    const skus = productCatalog.map(p => p.sku).filter(Boolean);
+    const chunks:string[][] = [];
+    while (skus.length) chunks.push(skus.splice(0,120));
+    async function load() {
+      const map:Record<string,number> = {};
+      for (const chunk of chunks) {
+        const res = await fetch(getApiHost(3011) + '/internal/inventory/warehouse-stock?skus=' +
+          encodeURIComponent(chunk.join(',')), {signal:abort.signal});
+        if (!res.ok) throw new Error('Chưa tải được tồn khả dụng.');
+        Object.assign(map,(await res.json())[warehouseCode] || {});
+      }
+      if (!abort.signal.aborted) setWarehouseStockMap(map);
+    }
+    load().catch(() => { if (!abort.signal.aborted) setValidationError('Chưa tải được tồn khả dụng.'); });
+    return () => abort.abort();
+  }, [isOpen, warehouseCode, productCatalog]);
 
   // Helper to get available stock of a product in the currently selected warehouse
   const getProductStock = useCallback((sku: string, id?: string): number => {
@@ -139,14 +140,7 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
     if (warehouseStockMap[sku] !== undefined) return warehouseStockMap[sku];
     if (id && warehouseStockMap[id] !== undefined) return warehouseStockMap[id];
     
-    // Default fallback realistic mock for standard items if inventory backend is empty
-    if (sku.includes('TULIP') || sku === '250108805') return warehouseCode === 'WH-006' ? 4410 : 12452;
-    if (sku.includes('MILK-TH') || sku.includes('DALAT')) return warehouseCode === 'WH-006' ? 850 : 8709;
-    if (sku.includes('DAYDIEN')) return warehouseCode === 'WH-006' ? 320 : 4712;
-    if (sku.includes('BULONG')) return warehouseCode === 'WH-006' ? 5000 : 8000;
-    if (sku.includes('KNOR') || sku.includes('OIL')) return warehouseCode === 'WH-006' ? 1200 : 2500;
-    
-    return 150; // default positive stock
+    return 0;
   }, [warehouseStockMap, warehouseCode]);
 
   // 3. Lazy Search: When query is empty, do NOT show all items!
@@ -302,6 +296,7 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
   // Submit Handler with Stock Shortage Verification
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!token || !operatorName) return setValidationError('Vui lòng đăng nhập lại để lập phiếu xuất.');
     setValidationError(null);
 
     const finalItems = activeTab === 'FILE' && fileParsedItems.length > 0 ? fileParsedItems : items;
@@ -332,11 +327,12 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
       return;
     }
 
+    if (submitting) return;
+    setSubmitting(true);
     try {
       const payload = {
         warehouseCode,
         warehouseId: warehouseCode,
-        requestedBy: issuerName,
         requesterName,
         destination: `${destination} (SĐT: ${receiverPhone})`,
         notes: `[Lý do: ${reason}] ${notes ? '- Ghi chú: ' + notes : ''}`,
@@ -344,6 +340,7 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
           sku: it.sku,
           productName: it.productName,
           requestedQuantity: it.requestedQuantity,
+          unit:it.unit,
           unitPrice: it.unitPrice
         }))
       };
@@ -368,7 +365,7 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
     } catch (err) {
       console.error(err);
       setValidationError('Có lỗi xảy ra khi tạo phiếu xuất kho');
-    }
+    } finally { setSubmitting(false); }
   };
 
   const currentItems = activeTab === 'FILE' && fileParsedItems.length > 0 ? fileParsedItems : items;
@@ -602,12 +599,9 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                 <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
                   Người Lập Phiếu
                 </label>
-                <input
-                  type="text"
-                  value={issuerName}
-                  onChange={e => setIssuerName(e.target.value)}
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.9rem' }}
-                />
+                <div style={{ fontSize: '14px', fontWeight: 600, color: '#0f172a' }}>
+                  {operatorName || 'Chưa đăng nhập'}
+                </div>
               </div>
 
               <div>
@@ -1093,7 +1087,7 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                 Hủy Bỏ
               </button>
               <button
-                type="submit"
+                type="submit" disabled={submitting}
                 style={{
                   padding: '10px 24px', borderRadius: '10px', border: 'none',
                   background: '#0f766e', color: '#fff', cursor: 'pointer', fontWeight: 800,

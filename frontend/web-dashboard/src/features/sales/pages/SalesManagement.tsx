@@ -966,7 +966,7 @@ export const SalesManagement = () => {
       if (existing) {
         return prev.map(i => (i.product.id === prod.id ? { ...i, quantity: i.quantity + 5 } : i));
       }
-      return [...prev, { product: prod, quantity: 5 }];
+      return [...prev, { product: prod, quantity: 5, unitPrice: prod.price }];
     });
   };
 
@@ -980,7 +980,7 @@ export const SalesManagement = () => {
           }
           return i;
         })
-        .filter(Boolean) as Array<{ product: ProductInventoryItem; quantity: number }>
+        .filter((i): i is OrderCartItem => i !== null)
     );
   };
 

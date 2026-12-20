@@ -41,6 +41,7 @@ export interface ProductInventoryItem {
 }
 
 export interface OrderCartItem {
+  expiryDate?:string;
   product: ProductInventoryItem;
   quantity: number;
   discountRate?: number;

@@ -1,5 +1,5 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { MainLayout, ProtectedRoute, CustomerLayout } from '@/shared';
+import { MainLayout, ProtectedRoute } from '@/shared';
 import { AuthProvider, useAuth, LoginPage } from '@/features/auth';
 import {
   Users,
@@ -19,14 +19,6 @@ import { TransportOptimization, OrderDispatch, CodReconciliation } from '@/featu
 import { SalesManagement, FlashSaleManagement, OrderManagement } from '@/features/sales';
 import { Dashboard, Reports, AIAlerts } from '@/features/reports';
 import { IoTClimateDashboard } from '@/features/iot';
-import {
-  CustomerStorefront,
-  CustomerCart,
-  CustomerOrders,
-  CustomerProductDetail,
-  CustomerProfile,
-  WebCartProvider,
-} from '@/features/customer';
 import { WarehouseProvider, NotificationProvider } from '@/shared';
 import './styles/global.css';
 import './styles/layout.css';
@@ -211,20 +203,7 @@ function App() {
             } />
           </Route>
 
-          {/* Protected routes for Customer */}
-          <Route path="/" element={
-            <ProtectedRoute allowedRoles={['CUSTOMER']}>
-              <WebCartProvider>
-                <CustomerLayout />
-              </WebCartProvider>
-            </ProtectedRoute>
-          }>
-            <Route path="store" element={<CustomerStorefront />} />
-            <Route path="product/:id" element={<CustomerProductDetail />} />
-            <Route path="cart" element={<CustomerCart />} />
-            <Route path="my-orders" element={<CustomerOrders />} />
-            <Route path="my-profile" element={<CustomerProfile />} />
-          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
         </NotificationProvider>

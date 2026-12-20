@@ -1,0 +1,101 @@
+---
+title: "C4 Level 2 — Smart Food Warehouse Management System (SFWMS)"
+---
+flowchart TB
+    admin(["<b>Administrator</b><br/>Manages user accounts, access permissions and system settings."]):::Actor
+    manager(["<b>Warehouse Manager</b><br/>Supervises inventory, warehouse operations, reports and delivery planning."]):::Actor
+    staff(["<b>Warehouse Staff</b><br/>Performs receiving, quality inspection, putaway, picking and packing."]):::Actor
+    driver(["<b>Driver</b><br/>Receives delivery assignments, updates delivery status and collects COD."]):::Actor
+    externalOMS["<b>External Order Management System (Proposed)</b><br/>Provides confirmed orders and cancellation requests through an integration API."]:::External
+    mapService["<b>Goong Maps / OpenStreetMap</b><br/>Provides map visualization, geocoding and navigation services."]:::External
+    emqx["<b>EMQX MQTT Broker</b><br/>Exchanges telemetry, shelf commands and device acknowledgements."]:::External
+    esp32["<b>ESP32 IoT Edge Device</b><br/>Collects temperature and humidity data and controls Pick-to-Light indicators."]:::Hardware
+    subgraph sfwms["Smart Food Warehouse Management System"]
+    subgraph frontend["Presentation Layer"]
+    dashboard["<b>Web Dashboard</b><br/>React, TypeScript, Vite, Three.js<br/>Warehouse administration, inventory monitoring, order management, delivery planning and 3D warehouse visualization."]:::Frontend
+    staffApp["<b>Staff App</b><br/>React, TypeScript, Capacitor<br/>Receiving, batch inspection, QR verification, putaway, picking and packing."]:::Frontend
+    driverApp["<b>Driver App</b><br/>React Native, TypeScript, Expo<br/>Delivery assignments, GPS tracking, navigation, proof of delivery and COD collection."]:::Frontend
+    end
+    gateway["<b>Reverse Proxy / API Gateway</b><br/>NGINX<br/>Routes API requests, terminates HTTPS connections and forwards WebSocket traffic."]:::Gateway
+    subgraph backend["Business Service Layer"]
+    subgraph coreServices["Core Management Services"]
+    userService["<b>User Service</b><br/>NestJS, TypeORM / Port 3012<br/>Authentication, role-based access control, employee accounts and audit logs."]:::Core
+    productService["<b>Product Service</b><br/>NestJS, TypeORM / Port 3010<br/>Product catalog, categories, measurement units and storage requirements."]:::Core
+    orderService["<b>Order Service</b><br/>NestJS, TypeORM / Port 3004<br/>Order integration, stock reservation, order cancellation and fulfillment coordination."]:::Core
+    end
+    subgraph warehouseServices["Warehouse Management Services"]
+    warehouseService["<b>Warehouse Service</b><br/>NestJS, TypeORM / Port 3005<br/>Warehouse configuration, storage zones, shelves, slots and capacity management."]:::Warehouse
+    inboundService["<b>Inbound Service</b><br/>NestJS, TypeORM / Port 3006<br/>Purchase orders, goods receiving, returns, quality control and putaway."]:::Warehouse
+    inventoryService["<b>Inventory Service</b><br/>NestJS, TypeORM / Port 3011<br/>Batch tracking, FEFO allocation, stock movements, reservations and stock restoration."]:::Warehouse
+    outboundService["<b>Outbound Service</b><br/>NestJS, TypeORM / Port 3007<br/>Picking, packing, stock transfers, supplier returns, disposal and dispatch."]:::Warehouse
+    end
+    subgraph operationServices["Operational Support Services"]
+    transportService["<b>Transport Service</b><br/>NestJS / Port 3013<br/>Vehicle capacity validation, delivery route planning and stop sequencing."]:::Analytics
+    reportService["<b>Report Service</b><br/>NestJS / Port 3008<br/>Inventory reports, warehouse statistics and operational summaries."]:::Analytics
+    iotService["<b>IoT Service</b><br/>NestJS, MQTT / Port 3002<br/>Environmental monitoring, anomaly detection, device communication and Pick-to-Light control."]:::IoT
+    end
+    end
+    subgraph infrastructure["Data Storage and Messaging Layer"]
+    postgres[("<b>PostgreSQL 15</b><br/>Relational Database<br/>Stores business transactions, inventory batches, orders, warehouse records and audit data.")]:::Database
+    redis[("<b>Redis</b><br/>In-Memory Data Store<br/>Stores cached data and temporary operational states.")]:::Infrastructure
+    rabbitmq[["<b>RabbitMQ</b><br/>AMQP Message Broker<br/>Supports asynchronous business events and background processing."]]:::Infrastructure
+    minio[("<b>MinIO</b><br/>S3-Compatible Object Storage<br/>Provides storage for operational documents, images and supporting evidence.")]:::Infrastructure
+    influxdb[("<b>InfluxDB</b><br/>Time-Series Database<br/>Stores temperature and humidity measurements from warehouse sensors.")]:::Database
+    end
+    end
+    admin -->|"Administers the system (HTTPS)"| dashboard
+    manager -->|"Supervises warehouse operations (HTTPS)"| dashboard
+    staff -->|"Performs warehouse tasks (Mobile UI)"| staffApp
+    driver -->|"Executes delivery tasks (Mobile UI)"| driverApp
+    dashboard -->|"Accesses management APIs (HTTPS / WebSocket)"| gateway
+    staffApp -->|"Processes warehouse tasks (HTTPS / REST)"| gateway
+    driverApp -->|"Updates delivery information (HTTPS / REST)"| gateway
+    externalOMS -->|"Submits orders and cancellation requests (HTTPS / REST)"| gateway
+    gateway -->|"Authentication and authorization (REST)"| userService
+    gateway -->|"Product management (REST)"| productService
+    gateway -->|"Order processing (REST)"| orderService
+    gateway -->|"Warehouse configuration (REST)"| warehouseService
+    gateway -->|"Receiving and inspection (REST)"| inboundService
+    gateway -->|"Inventory queries (REST)"| inventoryService
+    gateway -->|"Fulfillment operations (REST)"| outboundService
+    gateway -->|"Route planning (REST)"| transportService
+    gateway -->|"Operational reports (REST)"| reportService
+    gateway -->|"Monitoring and device control (REST)"| iotService
+    orderService -->|"Reserves and releases stock (Internal REST API)"| inventoryService
+    orderService -->|"Creates or stops fulfillment requests (Internal REST API)"| outboundService
+    orderService -->|"Creates transfer and return requests (Internal REST API)"| inboundService
+    inboundService -->|"Posts accepted inventory batches (Internal REST API)"| inventoryService
+    inboundService -->|"Validates storage locations (Internal REST API)"| warehouseService
+    inboundService -->|"Requests supplier returns or disposal (Internal REST API)"| outboundService
+    inventoryService -->|"Retrieves product storage policies (Internal REST API)"| productService
+    outboundService -->|"Retrieves batch allocation information (Internal REST API)"| inventoryService
+    outboundService -->|"Controls Pick-to-Light indicators (Internal REST API)"| iotService
+    userService -->|"Reads and writes (SQL)"| postgres
+    productService -->|"Reads and writes (SQL)"| postgres
+    orderService -->|"Reads and writes (SQL)"| postgres
+    warehouseService -->|"Reads and writes (SQL)"| postgres
+    inboundService -->|"Reads and writes (SQL)"| postgres
+    inventoryService -->|"Reads and writes (SQL)"| postgres
+    outboundService -->|"Reads and writes (SQL)"| postgres
+    inventoryService -->|"Caches inventory data (RESP)"| redis
+    inventoryService -->|"Publishes inventory events (AMQP)"| rabbitmq
+    outboundService -->|"Publishes fulfillment events (AMQP)"| rabbitmq
+    iotService -->|"Writes environmental measurements (HTTP)"| influxdb
+    dashboard -->|"Displays delivery maps (HTTPS)"| mapService
+    driverApp -->|"Retrieves navigation data (HTTPS)"| mapService
+    iotService <-->|"Publishes commands and receives telemetry (MQTT)"| emqx
+    emqx <-->|"Exchanges sensor data and shelf commands (MQTT over Wi-Fi)"| esp32
+    classDef Frontend fill:#1565C0,color:#fff,stroke:#0D47A1,stroke-width:1.5px
+    classDef Gateway fill:#0F3D68,color:#fff,stroke:#082F49,stroke-width:1.5px
+    classDef Core fill:#2563EB,color:#fff,stroke:#1D4ED8,stroke-width:1.5px
+    classDef Warehouse fill:#0F766E,color:#fff,stroke:#115E59,stroke-width:1.5px
+    classDef IoT fill:#7C3AED,color:#fff,stroke:#6D28D9,stroke-width:1.5px
+    classDef Analytics fill:#047857,color:#fff,stroke:#065F46,stroke-width:1.5px
+    classDef Database fill:#336791,color:#fff,stroke:#1E40AF,stroke-width:1.5px
+    classDef Infrastructure fill:#475569,color:#fff,stroke:#334155,stroke-width:1.5px
+    classDef Hardware fill:#B45309,color:#fff,stroke:#92400E,stroke-width:1.5px
+    classDef Actor fill:#0F3D68,color:#fff,stroke:#082F49,stroke-width:1.5px
+    classDef External fill:#475569,color:#fff,stroke:#334155,stroke-width:1.5px
+    style sfwms fill:#f8fafc,stroke:#64748b,stroke-dasharray:6 4
+    style externalOMS stroke:#d97706,stroke-width:3px,stroke-dasharray:6 4
+    linkStyle default stroke:#64748b,stroke-width:1.5px

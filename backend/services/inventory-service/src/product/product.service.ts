@@ -12,6 +12,7 @@ export class Product {
   name: string;
   category: string;
   storageType: StorageType;
+  minShelfLifeDays?: number;
   minTemp?: number;
   maxTemp?: number;
   maxHumidity?: number;
@@ -63,6 +64,7 @@ export class ProductService {
             name: data.name,
             category: data.category,
             storageType: data.storageType || StorageType.DRY,
+            minShelfLifeDays: data.minShelfLifeDays,
             minTemp: data.minTemp,
             maxTemp: data.maxTemp,
             maxHumidity: data.maxHumidity,
@@ -92,6 +94,7 @@ export class ProductService {
             name: found.name,
             category: found.category,
             storageType: found.storageType || StorageType.DRY,
+            minShelfLifeDays: found.minShelfLifeDays,
             minTemp: found.minTemp,
             maxTemp: found.maxTemp,
             maxHumidity: found.maxHumidity,

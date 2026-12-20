@@ -26,6 +26,7 @@ interface WhStats {
 
 const Inventory = () => {
   const { user, token } = useAuth();
+  const operatorName = user?.name?.trim() || user?.email;
   const isAdmin = user?.role === 'ADMIN';
   const isSaler = user?.role === 'SALES_STAFF';
   const isWarehouseBound = !isAdmin && !isSaler;
@@ -62,7 +63,6 @@ const Inventory = () => {
     expiryStr: string;
     quantity: number;
     destination: string;
-    requesterName: string;
     notes: string;
     existingRetailOrder?: { orderCode: string; status: string; orderedQty: number; id: string } | null;
     disposalMode?: 'REMAINING_ONLY' | 'RECALL_ALL';
@@ -312,9 +312,7 @@ const Inventory = () => {
         const filtered = lots.filter((l: any) => {
           const isCorrectWh = !l.warehouseCode || l.warehouseCode === wh.code;
           const remQty = l.remainingQty !== undefined ? l.remainingQty : l.quantity;
-          const existingOutbound = outMap[l.lotCode] || outMap[l.id];
-          const isAlreadyDelivered = existingOutbound && (existingOutbound.status === 'DELIVERED' || existingOutbound.status === 'COMPLETED');
-          return isCorrectWh && remQty > 0 && !isAlreadyDelivered;
+          return isCorrectWh && (remQty > 0 || l.reservedQty > 0);
         });
         
         let dryCount = 0;
@@ -607,7 +605,7 @@ const Inventory = () => {
       result = result.filter(lot => (lot.remainingQty || 0) <= 0);
     } else {
       if (hideDepletedLots) {
-        result = result.filter(lot => (lot.remainingQty || 0) > 0);
+        result = result.filter(lot => (lot.remainingQty || 0) > 0 || lot.reservedQty > 0);
       }
       if (selectedRiskFilter === 'AUDITED') {
         result = result.filter(lot => !!lot.lastAuditedAt);
@@ -644,6 +642,15 @@ const Inventory = () => {
   const handleAdjustSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adjustModal.lot) return;
+    const surplus = +(adjustModal.newQty - adjustModal.lot.remainingQty).toFixed(3);
+    if (surplus > 0) {
+      if (window.confirm(`Thừa ${surplus}. Mở phiếu kiểm kê với phần chênh lệch để kiểm định và duyệt nhập?`)) {
+        const params = new URLSearchParams({surplus:String(surplus),sku:adjustModal.lot.displaySku || adjustModal.lot.productId,
+          warehouseCode:adjustModal.lot.warehouseCode,lot:adjustModal.lot.lotCode});
+        navigate('/inbound?' + params.toString());
+      }
+      return;
+    }
     
     try {
       const res = await fetch(`${INVENTORY_API}/inventory/lots/${adjustModal.lot.id}/adjust`, {
@@ -652,14 +659,14 @@ const Inventory = () => {
         body: JSON.stringify({
           actualQuantity: adjustModal.newQty,
           reason: `${adjustModal.reason}${adjustModal.note ? ` - ${adjustModal.note}` : ''}`,
-          performedBy: user?.name || user?.email || 'Quản lý kho (Web Dashboard)'
+          performedBy: operatorName
         })
       });
       if (res.ok) {
         const auditedLotId = adjustModal.lot.id;
         const newQuantity = adjustModal.newQty;
         const fullReason = `${adjustModal.reason}${adjustModal.note ? ` - ${adjustModal.note}` : ''}`;
-        const auditor = user?.name || user?.email || 'Quản lý kho (Web Dashboard)';
+        const auditor = operatorName;
         const now = new Date().toISOString();
         const prevQty = adjustModal.lot.remainingQty;
 
@@ -844,7 +851,7 @@ const Inventory = () => {
             {/* Footer */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px', borderTop: '1px solid #f1f5f9', paddingTop: '14px' }}>
               <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                Người kiểm: <strong>Manager {myWarehouseCode || 'WH-005'}</strong>
+                Người kiểm: <strong>{operatorName || 'Chưa đăng nhập'}</strong>
               </div>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button type="button" onClick={() => setAdjustModal({ ...adjustModal, isOpen: false })} style={{ padding: '8px 16px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: 'transparent', cursor: 'pointer', fontSize: '0.82rem', fontWeight: 600 }}>Huỷ</button>
@@ -890,7 +897,6 @@ const Inventory = () => {
         : (isDanger
           ? `Xuất tiêu hủy / Xử lý lô hết hạn - ${lot.lotCode}`
           : `Xuất bán ưu tiên hạn dùng lô ${lot.lotCode}`),
-      requesterName: user?.name || 'Quản lý kho',
       notes: hasRetailOrder
         ? `[TIÊU HỦY PHẦN DƯ] Lô: ${lot.lotCode} | Vị trí: ${lot.location || 'N/A'}. Lô đang có đơn bán lẻ ${existing.orderCode} (${retailOrderedQty} SP) vẫn giao bình thường.`
         : `[${isDanger ? 'XUẤT TIÊU HỦY / TRẢ NCC' : 'XUẤT BÁN ƯU TIÊN'}] Lô: ${lot.lotCode} | Vị trí: ${lot.location || 'N/A'} | HSD: ${expiryStr} | ${lot.riskReason ? `Lý do: ${lot.riskReason}` : ''}`,
@@ -902,7 +908,8 @@ const Inventory = () => {
   // Submit confirmed export order to API
   const handleConfirmExportSubmit = async () => {
     if (!confirmExportModal) return;
-    const { lot, isDanger, expiryStr, quantity, destination, requesterName, notes } = confirmExportModal;
+    if (!token || !operatorName) return alert('Vui lòng đăng nhập lại để lập phiếu xuất.');
+    const { lot, isDanger, expiryStr, quantity, destination, notes } = confirmExportModal;
 
     try {
       setIsCreatingOutbound(true);
@@ -911,8 +918,6 @@ const Inventory = () => {
 
       // 1. Tạo đơn xuất kho bên outbound-service (:3007) ở trạng thái Tạo Yêu Cầu (PENDING)
       const payload = {
-        requestedBy: user?.name || user?.email || 'Quản lý kho (Sổ Tồn Kho)',
-        requesterName: requesterName || 'Quản lý kho',
         destination: destination || (isDanger ? `Xuất tiêu hủy - ${lot.lotCode}` : `Xuất bán FEFO - ${lot.lotCode}`),
         warehouseCode: effectiveWh,
         notes: notes || `[${isDanger ? 'XUẤT TIÊU HỦY' : 'XUẤT FEFO'}] Lô: ${lot.lotCode}`,
@@ -940,29 +945,8 @@ const Inventory = () => {
       if (res.ok) {
         const order = await res.json();
         
-        // Update local outboundLotMap immediately
-        setOutboundLotMap(prev => ({
-          ...prev,
-          [lot.lotCode]: { orderCode: order.orderCode, status: order.status || 'PENDING', isDisposal: isDanger, id: order.id },
-          [lot.id]: { orderCode: order.orderCode, status: order.status || 'PENDING', isDisposal: isDanger, id: order.id }
-        }));
-
-        // Deduct lot quantity in local state immediately so all inventory views reflect the disposal order
-        setWhLots(prev => prev.map(l => {
-          if (l.id === lot.id || l.lotCode === lot.lotCode) {
-            const newQty = Math.max(0, (l.remainingQty || 0) - exportQty);
-            return { ...l, remainingQty: newQty };
-          }
-          return l;
-        }));
-
-        // Sync product-service stock immediately
-        fetch(`${getApiHost(3010)}/products/sync-stock`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sku: lot.displaySku || lot.productId || lot.sku })
-        }).catch(() => {});
-
+        // FEFO can split one request across several lots.
+        if (viewingWh) await handleViewStock(viewingWh,true);
         window.dispatchEvent(new CustomEvent('sfwms:product_refresh'));
 
         setConfirmExportModal(null);
@@ -1187,12 +1171,9 @@ const Inventory = () => {
               <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>
                 Người lập yêu cầu xuất:
               </label>
-              <input
-                type="text"
-                value={confirmExportModal.requesterName}
-                onChange={e => setConfirmExportModal({ ...confirmExportModal, requesterName: e.target.value })}
-                style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px', color: '#0f172a' }}
-              />
+              <div style={{ fontSize: '14px', fontWeight: 600, color: '#0f172a' }}>
+                {operatorName || 'Chưa đăng nhập'}
+              </div>
             </div>
 
             <div>
@@ -1602,7 +1583,7 @@ const Inventory = () => {
                 <th style={{ padding: '11px 16px', fontWeight: 600 }}>Sản phẩm</th>
                 <th style={{ padding: '11px 16px', fontWeight: 600 }}>Mã lô</th>
                 <th style={{ padding: '11px 16px', fontWeight: 600 }}>Hạn sử dụng</th>
-                <th style={{ padding: '11px 16px', fontWeight: 600, textAlign: 'right' }}>Tồn kho</th>
+                <th style={{ padding: '11px 16px', fontWeight: 600, textAlign: 'right' }}>Khả dụng / Đang giữ</th>
                 <th style={{ padding: '11px 16px', fontWeight: 600 }}>Trạng thái</th>
                 <th style={{ padding: '11px 16px', fontWeight: 600, textAlign: 'right' }}>Thao tác</th>
               </tr>
@@ -1679,6 +1660,7 @@ const Inventory = () => {
                       {/* Remaining Qty */}
                       <td style={{ padding: '12px 16px', textAlign: 'right', fontWeight: 700, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
                         {lot.remainingQty} SP
+                        <div style={{color:'#0f766e',fontSize:12}}>Giữ {lot.reservedQty || 0} SP</div>
                       </td>
 
                       {/* Status Badge */}

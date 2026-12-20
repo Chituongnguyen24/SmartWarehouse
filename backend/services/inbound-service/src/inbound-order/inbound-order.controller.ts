@@ -1,4 +1,4 @@
-import { Controller, Headers, Get, Post, Patch, Body, Param, NotFoundException, Query } from '@nestjs/common';
+import { Ip, Controller, ForbiddenException, Headers, Get, Post, Patch, Body, Param, NotFoundException, Query } from '@nestjs/common';
 import { InboundOrderService } from './inbound-order.service';
 import { MLDemandForecastingService } from './ml-demand-forecasting.service';
 import { ExternalMarketIntelligenceService } from './external-market-intelligence.service';
@@ -53,20 +53,40 @@ export class InboundOrderController {
 
   // ── STANDARD INBOUND ORDER ENDPOINTS ──
   @Get()
-  async findAll(@Query('warehouseCode') warehouseCode: string) {
-    return this.inboundOrderService.findAll(warehouseCode);
+  async findAll(@Query('warehouseCode') warehouseCode: string, @Headers('authorization') auth:string) {
+    return this.inboundOrderService.findAll(await this.inboundOrderService.authorizedWarehouse(auth,warehouseCode));
   }
 
   @Get(':id')
-  async findOne(@Param('id') id: string) {
+  async findOne(@Param('id') id: string, @Headers('authorization') auth:string, @Ip() ip:string,
+    @Headers('x-warehouse-key') key:string, @Headers('origin') origin?:string) {
+    if (!auth) this.checkInternal(ip,key,origin);
     const order = await this.inboundOrderService.findOne(id);
     if (!order) throw new NotFoundException('Inbound order not found');
+    if (auth) await this.inboundOrderService.authorizedWarehouse(auth,order.warehouseCode);
     return order;
   }
 
+  private checkInternal(ip: string, key: string, origin?: string) {
+    const secret = process.env.WAREHOUSE_INTERNAL_KEY;
+    const localDev = process.env.NODE_ENV !== 'production' && !origin &&
+      ['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(ip);
+    if (secret ? key !== secret : !localDev || key !== 'local-service')
+      throw new ForbiddenException('Chỉ cho phép dịch vụ nội bộ.');
+  }
+
   @Post()
-  async create(@Body() createDto: any, @Headers('authorization') authorization: string) {
+  async create(@Body() createDto: any, @Headers('authorization') authorization: string,
+    @Ip() ip: string, @Headers('x-warehouse-key') key: string, @Headers('origin') origin?: string) {
+    if (/^(RET-|TRF-IMP-)/.test(String(createDto.orderCode || '').trim())) this.checkInternal(ip, key, origin);
     return this.inboundOrderService.create(createDto, authorization);
+  }
+
+  @Post('stop-transfer/:key')
+  stopTransfer(@Param('key') transferKey: string, @Ip() ip: string,
+    @Headers('x-warehouse-key') key: string, @Headers('origin') origin?: string) {
+    this.checkInternal(ip, key, origin);
+    return this.inboundOrderService.stopTransfer(transferKey);
   }
 
   @Patch(':id/status')

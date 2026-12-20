@@ -37,9 +37,6 @@ jobs:
           npm run build -w frontend/web-dashboard
           npm run build -w frontend/staff-app
 
-      - name: Build Frontend (customer-web)
-        run: npm run build -w frontend/customer-web
-
       - name: Build Backend NestJS Microservices
         run: |
           for svc in backend/services/*; do
@@ -96,12 +93,6 @@ jobs:
             if echo "$CHANGED" | grep -q '^frontend/staff-app/'; then
               echo ">> Rebuilding frontend/staff-app..."
               cd frontend/staff-app && npm run build && cd ../..
-            fi
-
-            if echo "$CHANGED" | grep -q '^frontend/customer-web/'; then
-              echo ">> Rebuilding frontend/customer-web..."
-              cd frontend/customer-web && npm run build && cd ../..
-              pm2 reload sfwms-customer-web --update-env || pm2 restart sfwms-customer-web --update-env
             fi
 
             for svc_dir in backend/services/*; do

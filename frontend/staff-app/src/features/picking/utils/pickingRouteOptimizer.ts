@@ -1,3 +1,4 @@
+import { pickWaves } from '../../../../../../shared/pick-path';
 import { PickingItem } from '@/types';
 
 export interface RouteWaypoint {
@@ -13,6 +14,9 @@ export interface OptimizedRouteResult {
   orderedItems: PickingItem[];
   waypoints: RouteWaypoint[];
   totalDistanceMeters: number;
+  visitsBefore:number;
+  metersBefore:number;
+  mapped:boolean;
   estimatedMinutes: number;
   distanceSavedPercent: number;
   zoneBreakdown: {
@@ -61,129 +65,27 @@ export function getShelfCoordinates(shelfStr: string, zone?: 'DRY' | 'COOL' | 'F
   return { x, z, aisle: rackNum, bay: colNum };
 }
 
-/**
- * Calculates Manhattan distance between two 2D points on the warehouse floor grid
- */
-function calculateManhattanDistance(p1: { x: number; z: number }, p2: { x: number; z: number }): number {
-  return Math.abs(p1.x - p2.x) + Math.abs(p1.z - p2.z);
-}
-
-/**
- * Automated Optimal Picking Route Optimizer
- * Uses S-Shape (Serpentine) Heuristic with Cold-Chain Zone Priority:
- * 1. Priority order: DRY -> COOL -> FROZEN (preserves food freshness)
- * 2. Within each zone: Traverses aisles in S-shape pattern to minimize turns and backtracking
- */
 export function optimizePickingRoute(items: PickingItem[]): OptimizedRouteResult {
-  if (!items || items.length === 0) {
-    return {
-      orderedItems: [],
-      waypoints: [],
-      totalDistanceMeters: 0,
-      estimatedMinutes: 0,
-      distanceSavedPercent: 0,
-      zoneBreakdown: { dryCount: 0, coolCount: 0, frozenCount: 0 },
-    };
-  }
-
-  // Zone order: DRY first, COOL second, FROZEN last
-  const zonePriority: Record<string, number> = {
-    DRY: 1,
-    COOL: 2,
-    FROZEN: 3,
-  };
-
-  // Attach coordinates to each item
-  const itemsWithCoords = items.map(item => {
-    const coords = getShelfCoordinates(item.shelfLocation, item.zone);
-    return {
-      item,
-      ...coords,
-      zoneScore: zonePriority[item.zone] || 1,
-    };
-  });
-
-  // Sort items according to S-Shape picking heuristic:
-  // 1. Zone Priority (Dry -> Cool -> Frozen)
-  // 2. Aisle index (1, 2, 3, 4...)
-  // 3. Serpentine bay index (odd aisles go forward, even aisles go backward)
-  const sorted = [...itemsWithCoords].sort((a, b) => {
-    if (a.zoneScore !== b.zoneScore) {
-      return a.zoneScore - b.zoneScore;
-    }
-    if (a.aisle !== b.aisle) {
-      return a.aisle - b.aisle;
-    }
-    // S-shape direction reversal for even aisles
-    const isReverse = a.aisle % 2 === 0;
-    return isReverse ? b.bay - a.bay : a.bay - b.bay;
-  });
-
-  const orderedItems = sorted.map(s => s.item);
-
-  // Group by distinct waypoints
-  const waypointsMap = new Map<string, RouteWaypoint>();
-  let seq = 1;
-
-  sorted.forEach(s => {
-    const shelfKey = s.item.shelfLocation || `Kệ-${s.aisle}-${s.bay}`;
-    if (!waypointsMap.has(shelfKey)) {
-      waypointsMap.set(shelfKey, {
-        shelf: shelfKey,
-        zone: s.item.zone,
-        x: s.x,
-        z: s.z,
-        sequence: seq++,
-        items: [s.item],
-      });
-    } else {
-      waypointsMap.get(shelfKey)!.items.push(s.item);
-    }
-  });
-
-  const waypoints = Array.from(waypointsMap.values());
-
-  // Calculate total route distance (from start entrance [0,0] through all waypoints to outbound staging dock [15, 0])
-  let totalDistance = 0;
-  let currentPos = { x: 0, z: 0 }; // Start at warehouse entrance
-
-  waypoints.forEach(wp => {
-    const dist = calculateManhattanDistance(currentPos, { x: wp.x, z: wp.z });
-    totalDistance += dist;
-    currentPos = { x: wp.x, z: wp.z };
-  });
-
-  // Add distance to outbound packing / dispatch dock [15, 0]
-  totalDistance += calculateManhattanDistance(currentPos, { x: 15, z: 0 });
-
-  // Baseline naive distance (un-optimized random order)
-  let naiveDistance = 0;
-  let naivePos = { x: 0, z: 0 };
-  itemsWithCoords.forEach(it => {
-    naiveDistance += calculateManhattanDistance(naivePos, { x: it.x, z: it.z });
-    naivePos = { x: it.x, z: it.z };
-  });
-  naiveDistance += calculateManhattanDistance(naivePos, { x: 15, z: 0 });
-
-  // Calculate stats
-  const distanceSaved = Math.max(0, naiveDistance - totalDistance);
-  const distanceSavedPercent = naiveDistance > 0 ? Math.min(85, Math.round((distanceSaved / naiveDistance) * 100)) : 45;
-  
-  // Walking speed ~ 1.2 m/s (72 m/min) + 30s per item pick
-  const walkingMinutes = totalDistance / 70;
-  const pickingMinutes = (items.length * 25) / 60;
-  const estimatedMinutes = Math.max(1, Math.round((walkingMinutes + pickingMinutes) * 10) / 10);
-
-  const dryCount = items.filter(i => i.zone === 'DRY').length;
-  const coolCount = items.filter(i => i.zone === 'COOL').length;
-  const frozenCount = items.filter(i => i.zone === 'FROZEN').length;
-
+  const groups = pickWaves(items.map(item => ({
+    item, warehouse:item.warehouseCode || '', zone:item.zone, orderId:item.orderId, slot:item.location || item.shelfLocation,
+  })));
+  const stops = groups.flatMap(g => g.stops.map(stop => ({...stop,zone:g.zone})));
+  const waypoints = stops.map((s,index) => ({
+    shelf:s.shelf, zone:s.zone, x:s.x, z:s.z, sequence:index+1, items:s.lines.map(line => line.item),
+  }));
+  const metersBefore = groups.reduce((n,g) => n+g.metersBefore,0);
+  const meters = groups.reduce((n,g) => n+g.metersAfter,0);
   return {
-    orderedItems,
-    waypoints,
-    totalDistanceMeters: Math.round(totalDistance),
-    estimatedMinutes,
-    distanceSavedPercent: distanceSavedPercent || 58,
-    zoneBreakdown: { dryCount, coolCount, frozenCount },
+    orderedItems:waypoints.flatMap(w => w.items), waypoints,
+    mapped:groups.every(g => g.mapped),
+    visitsBefore:groups.reduce((n,g) => n+g.visitsBefore,0),
+    metersBefore:Math.round(metersBefore), totalDistanceMeters:Math.round(meters),
+    distanceSavedPercent:metersBefore ? Math.round(100*(1-meters/metersBefore)) : 0,
+    estimatedMinutes:Math.round((meters/70 + items.length*25/60)*10)/10,
+    zoneBreakdown:{
+      dryCount:items.filter(i => i.zone === 'DRY').length,
+      coolCount:items.filter(i => i.zone === 'COOL').length,
+      frozenCount:items.filter(i => i.zone === 'FROZEN').length,
+    },
   };
 }

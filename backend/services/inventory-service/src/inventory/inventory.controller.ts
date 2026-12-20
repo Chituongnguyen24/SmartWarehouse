@@ -86,20 +86,9 @@ export class InventoryController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.WAREHOUSE_STAFF, UserRole.WAREHOUSE_MANAGER, UserRole.ADMIN)
   postReceipt(@Body() body: any, @Request() req: any) {
-    if (req.user.role !== UserRole.ADMIN && req.user.warehouseCode && req.user.warehouseCode !== body?.warehouseCode)
+    if (req.user.role !== UserRole.ADMIN && (!req.user.warehouseCode || req.user.warehouseCode !== body?.warehouseCode))
       throw new ForbiddenException('Bạn không có quyền nhập hàng vào kho này.');
     return this.inventoryService.postReceipt(body, req.user.id);
-  }
-
-  @Post('lots/import')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.WAREHOUSE_STAFF, UserRole.WAREHOUSE_MANAGER, UserRole.ADMIN)
-  @ApiOperation({ summary: 'Import a new food lot' })
-  importLot(@Body() body: any, @Request() req: any) {
-    return this.inventoryService.importLot({
-      ...body,
-      createdBy: req?.user?.id || 'system-staff',
-    });
   }
 
   @Post('lots/export')
@@ -111,18 +100,6 @@ export class InventoryController {
       ...body,
       performedBy: req?.user?.id || 'system-staff',
     });
-  }
-
-  @Post('release')
-  @ApiOperation({ summary: 'Restore/release stock back to warehouse lots (e.g. returned orders)' })
-  async releaseStock(
-    @Body() body: { items: { sku: string; quantity: number }[]; warehouseId?: string; orderId?: string; reason?: string },
-  ) {
-    if (!body?.items || body.items.length === 0) {
-      return { restored: false, message: 'No items to release' };
-    }
-    await this.inventoryService.releaseInventory(body.items, body.warehouseId, body.orderId, body.reason);
-    return { restored: true, message: 'Inventory restored successfully' };
   }
 
   @Delete('lots/:id')
@@ -146,7 +123,7 @@ export class InventoryController {
     if (!sku || !quantity) {
       throw new BadRequestException('sku and quantity parameters are required');
     }
-    return this.inventoryService.getSmartFefoSuggestions(sku, parseInt(quantity), warehouseId);
+    return this.inventoryService.getSmartFefoSuggestions(sku, Number(quantity), warehouseId);
   }
 
   @Get('warehouse-stock')
@@ -192,6 +169,7 @@ export class InventoryController {
   adjustLotQuantity(@Param('id') id: string, @Body() body: any, @Request() req: any) {
     return this.inventoryService.adjustLotQuantity({
       lotId: id,
+      warehouseCode: req.user.role === UserRole.ADMIN ? undefined : req.user.warehouseCode || 'UNASSIGNED',
       actualQuantity: body.actualQuantity,
       reason: body.reason,
       performedBy: req?.user?.id || 'system-mgr',

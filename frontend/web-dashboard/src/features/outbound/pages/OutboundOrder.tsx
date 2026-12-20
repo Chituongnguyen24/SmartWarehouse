@@ -77,7 +77,7 @@ interface Lot {
 }
 
 const OutboundOrder = () => {
-  const { token, user } = useAuth();
+  const { token } = useAuth();
   const [orders, setOrders] = useState<OutboundOrder[]>([]);
   const [selectedOrder, setSelectedOrder] = useState<OutboundOrder | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
@@ -316,8 +316,6 @@ const OutboundOrder = () => {
     }
 
     const payload = {
-      requestedBy: user?.id || 'sales-id',
-      requesterName: user?.name || 'Sales Staff',
       destination,
       warehouseId: selectedWarehouseId || null,
       warehouseCode: selectedWarehouseCode || null,
@@ -502,7 +500,6 @@ const OutboundOrder = () => {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify({ confirmedBy: user?.name || 'admin' })
       });
       if (res.ok) {
         alert('Xác nhận xuất kho thành công! Số lượng tồn kho đã được cập nhật.');
@@ -706,7 +703,7 @@ const OutboundOrder = () => {
                 </div>
                 <div>
                   <p className="text-muted">Nhân viên yêu cầu:</p>
-                  <p className="font-semibold">{selectedOrder.requesterName} (ID: {selectedOrder.requestedBy.slice(0,8)})</p>
+                  <p className="font-semibold">{selectedOrder.requestedBy || selectedOrder.requesterName || '—'}</p>
                 </div>
                 <div>
                   <p className="text-muted">Kho xuất hàng:</p>

@@ -1,3 +1,4 @@
+import { ImportOrdersCsv } from './ImportOrdersCsv';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -49,8 +50,6 @@ import { OutboundReceiptModal } from '@/features/outbound';
 const ORDER_API = `${getApiHost(3004)}/orders`;
 const OUTBOUND_API = getApiHost(3007);
 const WAREHOUSE_API = getApiHost(3005);
-const INBOUND_API = getApiHost(3006);
-const INVENTORY_API = getApiHost(3011);
 const IOT_API = getApiHost(3002);
 
 export { DEFAULT_VERIFIED_POD_PHOTO, resolvePodUrl } from '@/shared/utils/podUtils';
@@ -187,6 +186,12 @@ interface ActiveOrderPickGuide {
 }
 
 interface UnifiedOrder {
+  orderClassification?: string;
+  codAmount?: number;
+  restockStatus?: string;
+  cancelReason?: string;
+  notes?: string;
+  deliveryNotes?: string;
   id: string;
   orderCode: string;
   customerName: string;
@@ -257,7 +262,7 @@ const getOrderStatusConfig = (status: string, assignedDriverName?: string) => {
 };
 
 export default function OrderDispatch() {
-  const { user } = useAuth();
+  const { user, token } = useAuth();
   const { warehouses, selectedWarehouseCode } = useWarehouse();
 
   const [orders, setOrders] = useState<UnifiedOrder[]>([]);
@@ -346,7 +351,6 @@ export default function OrderDispatch() {
   const [manualDriverModalOrder, setManualDriverModalOrder] = useState<UnifiedOrder | null>(null);
   const [selectedDriverForAssign, setSelectedDriverForAssign] = useState<typeof GOVAP_DRIVERS[0] | null>(null);
   const [reverseLogisticsModalOrder, setReverseLogisticsModalOrder] = useState<UnifiedOrder | null>(null);
-  const [returnItemSplits, setReturnItemSplits] = useState<Record<string, { goodQty: number; damagedQty: number; reason: string }>>({});
   const [podPreviewModalOrder, setPodPreviewModalOrder] = useState<UnifiedOrder | null>(null);
   const [printModalOrder, setPrintModalOrder] = useState<UnifiedOrder | null>(null);
   const [receiptModalOrder, setReceiptModalOrder] = useState<UnifiedOrder | null>(null);
@@ -490,6 +494,8 @@ export default function OrderDispatch() {
               failureReason: o.failureReason || undefined,
               failurePhotoUrl: o.failurePhotoUrl || undefined,
               note: o.note,
+              restockStatus: o.restockStatus,
+              cancelReason: o.cancelReason,
               isEcommerce: true,
             };
           });
@@ -704,6 +710,39 @@ export default function OrderDispatch() {
     }
   }, [activeWh, warehouses]);
 
+  const [receivingDemo, setReceivingDemo] = useState(false);
+  const demoRequest = React.useRef<{ warehouse: string; id: string } | null>(null);
+  const receiveDemoOrder = async () => {
+    if (receivingDemo) return;
+    const warehouse = activeWh || 'ALL';
+    if (demoRequest.current?.warehouse !== warehouse) {
+      demoRequest.current = { warehouse, id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-') };
+    }
+    setReceivingDemo(true);
+    try {
+      const response = await fetch(`${ORDER_API}/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ warehouseCode: warehouse === 'ALL' ? undefined : warehouse, requestId: demoRequest.current.id }),
+        signal: AbortSignal.timeout(45000),
+      });
+      const data = await response.json();
+      if (!response.ok || !data?.id) throw new Error(data?.message || 'Không nhận được đơn mẫu.');
+      demoRequest.current = null;
+      const code = `ECOMM-${data.id.slice(0, 8).toUpperCase()}`;
+      setSearchQuery('');
+      setActivePipelineStep('ALL');
+      setClassificationFilter('ALL');
+      setCurrentPage(1);
+      showToast(`Đã nhận ${code} · ${data.assignedWarehouseCode} · ${Number(data.totalAmount).toLocaleString('vi-VN')} ₫`);
+      await fetchAllData();
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Không thể nhận đơn mẫu.', 'error');
+    } finally {
+      setReceivingDemo(false);
+    }
+  };
+
   useEffect(() => {
     fetchAllData();
     const interval = setInterval(() => fetchAllData(false), 2500);
@@ -808,6 +847,7 @@ export default function OrderDispatch() {
             return {
               ...o,
               status: 'CANCELLED',
+              restockStatus: payload.restockStatus || o.restockStatus,
               cancelReason: payload.cancelReason || o.cancelReason,
             };
           }
@@ -909,12 +949,11 @@ export default function OrderDispatch() {
         const resolvedObCode = order.orderCode.startsWith('ECOMM-') ? order.orderCode : `ECOMM-${order.orderCode}`;
         await fetch(`${OUTBOUND_API}/outbound-orders`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({
             orderCode: resolvedObCode,
             warehouseCode: whCode,
             warehouseId: whCode,
-            requestedBy: user?.id || 'mgr-govap',
             requesterName: order.customerName,
             destination: order.customerAddress,
             status: targetStatus,
@@ -1353,7 +1392,7 @@ export default function OrderDispatch() {
       if (unapprovedPacked.length > 0) {
         showToast(
           `Hiện có ${unapprovedPacked.length} đơn hàng đã đóng gói nhưng chưa được Quản lý ấn "Bàn Giao Shipper". Vui lòng bấm "Bàn Giao Shipper" trước khi phân tuyến.`,
-          'warning'
+          'info'
         );
       } else {
         showToast('Không có đơn hàng nào đã bàn giao cho shipper sẵn sàng để gán xe.', 'info');
@@ -1568,7 +1607,7 @@ export default function OrderDispatch() {
     if (!manualDriverModalOrder || !selectedDriverForAssign) return;
     const curStatus = (manualDriverModalOrder.status || '').toUpperCase();
     if (['DELIVERING', 'SHIPPED', 'IN_TRANSIT', 'COMPLETED', 'DELIVERED'].includes(curStatus)) {
-      showToast(`Đơn hàng #${manualDriverModalOrder.orderCode || manualDriverModalOrder.id} đang ở trạng thái ${curStatus} (đang trên đường giao hoặc đã hoàn tất), đã khóa không thể thay đổi tài xế!`, 'warning');
+      showToast(`Đơn hàng #${manualDriverModalOrder.orderCode || manualDriverModalOrder.id} đang ở trạng thái ${curStatus} (đang trên đường giao hoặc đã hoàn tất), đã khóa không thể thay đổi tài xế!`, 'info');
       setManualDriverModalOrder(null);
       return;
     }
@@ -1633,129 +1672,27 @@ export default function OrderDispatch() {
     fetchAllData();
   };
 
-  // 4. Reverse Logistics Actions: Restock / Redispatch
-  useEffect(() => {
-    if (reverseLogisticsModalOrder?.items) {
-      const init: Record<string, { goodQty: number; damagedQty: number; reason: string }> = {};
-      reverseLogisticsModalOrder.items.forEach((it, i) => {
-        const key = `${it.sku || it.productName || i}`;
-        const qty = Number(it.quantity) || Number((it as any).requestedQuantity) || 1;
-        init[key] = { goodQty: qty, damagedQty: 0, reason: '' };
-      });
-      setReturnItemSplits(init);
-    } else {
-      setReturnItemSplits({});
-    }
-  }, [reverseLogisticsModalOrder]);
-
-  const handleRestockOrder = async (orderId: string) => {
+  const [returnBusy, setReturnBusy] = useState(false);
+  const handleRestockOrder = async (order: UnifiedOrder) => {
+    if (returnBusy) return;
+    setReturnBusy(true);
     try {
-      const cleanId = orderId.replace(/^ECOMM-/, '').replace(/^OB-/, '');
-      const order = reverseLogisticsModalOrder || allOrders.find(o => o.id === orderId);
-
-      const goodItems: any[] = [];
-      const damagedItems: any[] = [];
-
-      if (order?.items) {
-        order.items.forEach((it, i) => {
-          const key = `${it.sku || it.productName || i}`;
-          const totalQty = Number(it.quantity) || Number((it as any).requestedQuantity) || 1;
-          const split = returnItemSplits[key] || { goodQty: totalQty, damagedQty: 0, reason: '' };
-          if (split.goodQty > 0) {
-            goodItems.push({
-              sku: it.sku,
-              productName: it.productName || it.sku,
-              expectedQuantity: split.goodQty,
-              unit: 'Cái',
-              unitPrice: 0,
-            });
-          }
-          if (split.damagedQty > 0) {
-            damagedItems.push({
-              sku: it.sku,
-              productName: it.productName || it.sku,
-              quantity: split.damagedQty,
-              reason: split.reason || 'Hư hỏng / dập nát trong quá trình giao hàng',
-            });
-          }
-        });
-      }
-
-      const orderCode = order?.orderCode || `OB-${cleanId}`;
-      const summaryNote = `Đã xử lý hàng hoàn: ${goodItems.reduce((s, x) => s + x.expectedQuantity, 0)} SP đạt chuẩn nhập lại kho, ${damagedItems.reduce((s, x) => s + x.quantity, 0)} SP hư hỏng tiêu hủy.`;
-
-      // 1. Cộng lại tồn kho thực tế cho hàng Đạt chuẩn + Tạo phiếu nhập hàng hoàn (RET-...)
-      if (order && goodItems.length > 0) {
-        const whCode = order.warehouseCode || activeWh || 'WH-006';
-        await fetch(`${INVENTORY_API}/inventory/release`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            items: goodItems.map(g => ({ sku: g.sku, quantity: g.expectedQuantity })),
-            warehouseId: whCode,
-            orderId: orderCode,
-            reason: `Hoàn kho hàng đạt chuẩn từ đơn ${orderCode}`,
-          }),
-        }).catch(err => console.warn('Could not restore inventory for returned order:', err));
-
-        const returnOrderCode = `RET-${orderCode.replace(/^RET-/, '')}`;
-        await fetch(`${INBOUND_API}/inbound-orders`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            orderCode: returnOrderCode,
-            supplierId: 'CUSTOMER_RETURN',
-            supplierName: `Khách hàng trả lại (${order.customerName || (order as any).requesterName || 'Khách hàng'})`,
-            invoiceNumber: orderCode,
-            delivererName: order.assignedDriverName || 'Tài xế giao hàng',
-            warehouseCode: whCode,
-            status: 'COMPLETED',
-            packingNote: `[HÀNG HOÀN ĐẠT CHUẨN] Lý do hoàn: ${order.failureReason || 'Khách không nhận'} | ${summaryNote}`,
-            destinationStation: 'STORAGE_SHELF',
-            items: goodItems,
-          }),
-        }).catch(err => console.warn('Could not auto-create inbound return order:', err));
-      }
-
-      // 2. Tạo phiếu xuất tiêu hủy (DESTROY-RET-...) cho các sản phẩm Hư hỏng
-      if (order && damagedItems.length > 0) {
-        await fetch(`${OUTBOUND_API}/outbound-orders`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            orderCode: `DESTROY-${orderCode.replace(/^RET-/, '')}`,
-            type: 'DISPOSAL',
-            warehouseCode: order.warehouseCode || activeWh || 'WH-006',
-            destination: 'Khu xử lý tiêu hủy / Hàng hoàn hỏng',
-            notes: `[TIÊU HỦY HÀNG HOÀN HỎNG] Từ đơn ${orderCode}: ${damagedItems.map(d => `${d.productName} (${d.quantity} SP - ${d.reason})`).join('; ')}`,
-            items: damagedItems.map(d => ({
-              sku: d.sku,
-              productName: d.productName,
-              quantity: d.quantity,
-            })),
-          }),
-        }).catch(err => console.warn('Could not create disposal outbound order:', err));
-      }
-
-      const outboundRef = order?.orderCode || cleanId;
-      await Promise.all([
-        fetch(`${ORDER_API}/sync-status/${cleanId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'CANCELLED', cancelledBy: 'STAFF', note: summaryNote }),
-        }).catch(() => {}),
-        fetch(`${OUTBOUND_API}/outbound-orders/${outboundRef}/status`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'CANCELLED', notes: summaryNote }),
-        }).catch(() => {}),
-      ]);
-      showToast(summaryNote, 'success');
+      const path = order.isEcommerce
+        ? `${ORDER_API}/${order.id}/cancel`
+        : `${OUTBOUND_API}/outbound-orders/${order.id}/cancel`;
+      const response = await fetch(path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ reason: order.failureReason || 'Nhận lại hàng giao thất bại', cancelledBy: 'STAFF' }),
+      });
+      if (!response.ok) throw new Error((await response.json()).message || 'Không tạo được phiếu nhập hoàn.');
+      showToast(`Mở phiếu RET-${order.orderCode} trong Nhập kho để kiểm đếm và kiểm định.`, 'success');
+      setReverseLogisticsModalOrder(null);
+      fetchAllData();
     } catch (err) {
-      showToast('Không thể cập nhật trạng thái đơn hoàn!', 'error');
+      showToast(err instanceof Error ? err.message : 'Không kết nối được kho.', 'error');
+    } finally {
+      setReturnBusy(false);
     }
-    setReverseLogisticsModalOrder(null);
-    fetchAllData();
   };
 
   const handleRedispatchOrder = async (orderId: string) => {
@@ -2480,6 +2417,20 @@ export default function OrderDispatch() {
 
           {canOperateWarehouse ? (
             <>
+              <ImportOrdersCsv api={ORDER_API} token={token} refresh={() => void fetchAllData()} />
+              <button
+                type="button"
+                onClick={receiveDemoOrder}
+                disabled={receivingDemo}
+                title="Tạo một đơn COD mẫu và giữ tồn kho để soạn hàng"
+                style={{
+                  background: '#0f766e', color: '#fff', border: 0, padding: '7px 12px',
+                  fontSize: 12, fontWeight: 600, borderRadius: 6, minHeight: 32,
+                  cursor: receivingDemo ? 'wait' : 'pointer', opacity: receivingDemo ? 0.65 : 1,
+                }}
+              >
+                {receivingDemo ? 'Đang nhận…' : '+ Nhận đơn mẫu'}
+              </button>
               <button
                 onClick={handleAutoFEFOPicking}
                 disabled={autoPickingLoading}
@@ -3363,32 +3314,23 @@ export default function OrderDispatch() {
                               </button>
                             )}
 
-                            {order.status === 'CANCELLED' && String((order as any).cancelReason || (order as any).notes || '').includes('[CẦN TRẢ HÀNG LÊN KỆ]') && (
+                            {order.status === 'CANCELLED' && order.restockStatus === 'REVIEW' &&
+                              <span>Đối chiếu lô gốc trước khi hoàn kho</span>}
+                            {order.status === 'CANCELLED' && ['WAITING_PUTAWAY', 'PENDING_RELEASE'].includes(order.restockStatus || '') && (
                               <button
                                 onClick={async () => {
-                                  const cleanId = order.id.replace(/^ECOMM-/, '').replace(/^OB-/, '');
-                                  const outboundRef = order.orderCode || cleanId;
-                                  await Promise.all([
-                                    fetch(`${ORDER_API}/sync-status/${cleanId}`, {
-                                      method: 'PUT',
-                                      headers: { 'Content-Type': 'application/json' },
-                                      body: JSON.stringify({
-                                        status: 'CANCELLED',
-                                        cancelledBy: 'STAFF',
-                                        note: `[ĐÃ TRẢ HÀNG LÊN KỆ] Đã thu hồi hàng hủy muộn trả về kệ cũ`,
-                                      }),
-                                    }).catch(() => {}),
-                                    fetch(`${OUTBOUND_API}/outbound-orders/${outboundRef}/status`, {
-                                      method: 'PATCH',
-                                      headers: { 'Content-Type': 'application/json' },
-                                      body: JSON.stringify({
-                                        status: 'CANCELLED',
-                                        notes: `[ĐÃ TRẢ HÀNG LÊN KỆ] Đã thu hồi hàng hủy muộn trả về kệ cũ`,
-                                      }),
-                                    }).catch(() => {}),
-                                  ]);
-                                  showToast(`Đã xác nhận thu hồi hàng đơn #${order.orderCode} trả lại lên kệ.`, 'success');
-                                  fetchAllData();
+                                  if (order.restockStatus === 'WAITING_PUTAWAY' &&
+                                      !window.confirm('Đã kiểm tra đủ hàng, đúng lô và trả về kệ gốc?')) return;
+                                  try {
+                                    const res = await fetch(`${ORDER_API}/${order.id}/confirm-restock`, {
+                                      method: 'POST', headers: { Authorization: `Bearer ${token}` },
+                                    });
+                                    if (!res.ok) throw new Error((await res.json()).message);
+                                    showToast('Đã hoàn giữ hàng theo lô gốc.', 'success');
+                                    fetchAllData();
+                                  } catch (err) {
+                                    showToast(err instanceof Error ? err.message : 'Chưa hoàn được hàng.', 'error');
+                                  }
                                 }}
                                 style={{
                                   backgroundColor: '#d97706',
@@ -3406,7 +3348,7 @@ export default function OrderDispatch() {
                                 title="Đơn hủy sau khi đã soạn/đóng gói — bấm sau khi nhân viên đã cất hàng lại lên kệ"
                               >
                                 <RotateCcw size={11} color="#ffffff" />
-                                <span>Xác nhận trả kệ</span>
+                                <span>{order.restockStatus === 'WAITING_PUTAWAY' ? 'Xác nhận trả kệ' : 'Thử lại hoàn tồn'}</span>
                               </button>
                             )}
 
@@ -4925,71 +4867,13 @@ export default function OrderDispatch() {
               </div>
             </div>
 
-            {/* Phân loại hàng hoàn từng món: Đạt chuẩn (hoàn kệ) vs Hư hỏng (tiêu hủy) */}
-            {reverseLogisticsModalOrder.items && reverseLogisticsModalOrder.items.length > 0 && (
-              <div style={{ marginBottom: '16px', maxHeight: '190px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11.5px' }}>
-                  <thead>
-                    <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569' }}>
-                      <th style={{ padding: '7px 8px', textAlign: 'left' }}>Sản phẩm (SL)</th>
-                      <th style={{ padding: '7px 6px', textAlign: 'center', color: '#0f766e' }}>Đạt chuẩn</th>
-                      <th style={{ padding: '7px 6px', textAlign: 'center', color: '#dc2626' }}>Hư hỏng</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {reverseLogisticsModalOrder.items.map((it, idx) => {
-                      const key = `${it.sku || it.productName || idx}`;
-                      const totalQty = Number(it.quantity) || Number((it as any).requestedQuantity) || 1;
-                      const split = returnItemSplits[key] || { goodQty: totalQty, damagedQty: 0, reason: '' };
-                      return (
-                        <tr key={key} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                          <td style={{ padding: '6px 8px', color: '#0f172a', fontWeight: 500 }}>
-                            <div>{it.productName || it.sku}</div>
-                            <div style={{ fontSize: '10px', color: '#64748b' }}>Xuất: {totalQty}</div>
-                          </td>
-                          <td style={{ padding: '6px', textAlign: 'center' }}>
-                            <input
-                              type="number"
-                              min={0}
-                              max={totalQty}
-                              value={split.goodQty}
-                              onChange={e => {
-                                const val = Math.max(0, Math.min(totalQty, Number(e.target.value) || 0));
-                                setReturnItemSplits(prev => ({
-                                  ...prev,
-                                  [key]: { ...split, goodQty: val, damagedQty: totalQty - val },
-                                }));
-                              }}
-                              style={{ width: '48px', padding: '3px 4px', border: '1px solid #cbd5e1', borderRadius: '5px', textAlign: 'center', fontWeight: 600, color: '#0f766e' }}
-                            />
-                          </td>
-                          <td style={{ padding: '6px', textAlign: 'center' }}>
-                            <input
-                              type="number"
-                              min={0}
-                              max={totalQty}
-                              value={split.damagedQty}
-                              onChange={e => {
-                                const val = Math.max(0, Math.min(totalQty, Number(e.target.value) || 0));
-                                setReturnItemSplits(prev => ({
-                                  ...prev,
-                                  [key]: { ...split, damagedQty: val, goodQty: totalQty - val },
-                                }));
-                              }}
-                              style={{ width: '48px', padding: '3px 4px', border: '1px solid #fca5a5', borderRadius: '5px', textAlign: 'center', fontWeight: 600, color: '#dc2626' }}
-                            />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
+            <p style={{ fontSize: 13, lineHeight: 1.6, marginBottom: 16 }}>
+              Khi hàng về kho, lập phiếu nhập hoàn để kiểm đếm và kiểm định từng lô.
+              Chỉ phần đạt được ghi tồn sau khi cất kệ. Nếu giao lại, chọn xếp chuyến mới.
+            </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <button
-                onClick={() => handleRestockOrder(reverseLogisticsModalOrder.id)}
+                disabled={returnBusy} onClick={() => handleRestockOrder(reverseLogisticsModalOrder)}
                 style={{
                   width: '100%',
                   padding: '10px 14px',
@@ -5006,10 +4890,10 @@ export default function OrderDispatch() {
                   gap: '6px',
                 }}
               >
-                Xác Nhận Phân Loại & Hoàn Kho / Tiêu Hủy
+                {returnBusy ? 'Đang tạo phiếu…' : 'Nhận hàng về kho và lập phiếu nhập hoàn'}
               </button>
               <button
-                onClick={() => handleRedispatchOrder(reverseLogisticsModalOrder.id)}
+                disabled={returnBusy} onClick={() => handleRedispatchOrder(reverseLogisticsModalOrder.id)}
                 style={{
                   width: '100%',
                   padding: '10px 14px',

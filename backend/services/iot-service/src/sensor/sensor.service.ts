@@ -140,7 +140,7 @@ export class SensorService implements OnModuleInit, OnModuleDestroy {
   }
 
   // Helper to record telemetry to InfluxDB, Redis cache, SQLite, and trigger anomaly check
-  private async recordTelemetry(zoneId: string, temp: number, hum: number) {
+  private async recordTelemetry(zoneId: string, temp: number, hum: number, warehouse = '*') {
     // 1. InfluxDB Time-Series write
     if (this.influxWriteApi) {
       try {
@@ -178,6 +178,16 @@ export class SensorService implements OnModuleInit, OnModuleDestroy {
     await this.readingRepository.save(reading).catch(() => {});
 
     // 4. Perform anomaly detection
+    // Keep temperature holds independent of humidity and of the notification timer.
+    const zone = zoneId.toUpperCase();
+    const bounds = this.SAFETY_ENVELOPE[zone];
+    if (bounds) {
+      const key = warehouse + ':' + (zone === 'COOL' ? 'COLD' : zone);
+      const command = temp < bounds.minTemp || temp > bounds.maxTemp
+        ? this.redisClient.hset('inventory:temperature-alerts', key, String(temp))
+        : this.redisClient.hdel('inventory:temperature-alerts', key);
+      await command.catch(err => this.logger.error('Không cập nhật được cảnh báo nhiệt: ' + err.message));
+    }
     await this.checkAnomaly(zoneId, temp, hum);
   }
 
@@ -192,7 +202,7 @@ export class SensorService implements OnModuleInit, OnModuleDestroy {
         const hum = parseFloat(data.humidity);
 
         if (!isNaN(temp) && !isNaN(hum)) {
-          await this.recordTelemetry(zoneId, temp, hum);
+          await this.recordTelemetry(zoneId, temp, hum, data.warehouseCode || '*');
         }
       } catch {
         // Not a JSON payload, ignore

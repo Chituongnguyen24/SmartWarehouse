@@ -41,6 +41,9 @@ export class OutboundOrderItem {
   @Column({ name: 'slot_id', nullable: true })
   slotId: string;
 
+  @Column({ nullable: true })
+  zone?: string;
+
   @Column({ name: 'expiry_date', type: 'timestamp', nullable: true })
   expiryDate: Date;
 

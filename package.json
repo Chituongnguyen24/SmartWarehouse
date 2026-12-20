@@ -8,7 +8,6 @@
     "frontend/web-dashboard",
     "frontend/customer-app",
     "frontend/driver-app",
-    "frontend/customer-web",
     "frontend/staff-app",
     "simulators"
   ],
@@ -47,7 +46,6 @@
     "transport:start": "npm run start:dev -w backend/services/transport-service",
     "transport:prod": "npm run start:prod -w backend/services/transport-service",
     "notification:start": "npm run start:dev -w backend/services/notification-service",
-    "customer-web:start": "npm run dev -w frontend/customer-web",
     "dashboard:start": "npm run dev -w frontend/web-dashboard",
     "seed:products": "node scripts/seed_products.js",
     "seed:users": "node scripts/seed_demo_users.js",

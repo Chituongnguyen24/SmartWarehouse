@@ -1,7 +1,8 @@
-import { Injectable, NotFoundException, BadRequestException, ConflictException, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { randomUUID } from "node:crypto";
+import { ServiceUnavailableException, Injectable, NotFoundException, BadRequestException, ConflictException, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
-import { OutboundOrder } from './outbound-order.entity';
+import { Repository, In, Like, Not, IsNull } from 'typeorm';
+import { HoldCommand, OutboundOrder } from './outbound-order.entity';
 import { OutboundOrderItem } from './outbound-order-item.entity';
 import * as amqp from 'amqp-connection-manager';
 import Redis from 'ioredis';
@@ -10,6 +11,7 @@ import { OutboundSagaOrchestrator } from '../saga/outbound-saga.orchestrator';
 
 export interface CreateOutboundOrderDto {
   orderCode?: string;
+  reservationId?: string;
   requestedBy: string;
   requesterName?: string;
   destination?: string;
@@ -24,6 +26,8 @@ export interface CreateOutboundOrderDto {
     lotId?: string;
     lotCode?: string;
     slotId?: string;
+    zone?: string;
+    unit?: string;
     expiryDate?: string;
   }>;
   notes?: string;
@@ -71,6 +75,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       },
     });
 
+    this.recoveryTimer = setInterval(() => this.recoverHolds().catch(e => console.warn(e.message)), 20000);
     // Auto-sync existing pending orders with correct lot locations from inventory-service
     setTimeout(() => {
       this.syncLotLocationsForAllPendingOrders().catch(e => console.warn('[OUTBOUND] Auto-sync lot locations error:', e.message));
@@ -78,6 +83,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleDestroy() {
+    clearInterval(this.recoveryTimer);
     if (this.rmqConnection) {
       this.rmqConnection.close();
     }
@@ -106,21 +112,132 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private recoveryTimer: NodeJS.Timeout;
+  private recovering = false;
+
+  private async recoverHolds() {
+    if (this.recovering) return;
+    this.recovering = true;
+    try {
+      const pending = await this.orderRepository.findBy({holdCommand:Not(IsNull())});
+      for (const order of pending) {
+        await this.finishHold(order.id).catch(e => console.warn(order.orderCode, e.message));
+      }
+    } finally {
+      this.recovering = false;
+    }
+  }
+
+  private async inventoryCommand(payload: object, saleId?:string) {
+    const base = process.env.INVENTORY_SERVICE_URL || 'http://localhost:3011';
+    const endpoint = saleId ? 'http://localhost:3004/orders/' + saleId + '/resize-hold' : base + '/internal/inventory/reserve';
+    const response = await fetch(endpoint, {
+      method:'POST', signal:AbortSignal.timeout(15000),
+      headers:{'Content-Type':'application/json','x-warehouse-key':process.env.WAREHOUSE_INTERNAL_KEY || 'local-service'},
+      body:JSON.stringify(payload),
+    }).catch(() => null);
+    if (!response || response.status >= 500)
+      throw new ServiceUnavailableException('Kho chưa phản hồi. Hệ thống sẽ đối chiếu lại yêu cầu giữ hàng.');
+    const data = await response.json();
+    if (!response.ok) throw new ConflictException(data.message || 'Kho từ chối yêu cầu giữ hàng.');
+    return data;
+  }
+
+  private async verifyHold(order: OutboundOrder, action: 'check' | 'post' = 'check') {
+    if (!order.reservationId) return;
+    const hold = await this.inventoryCommand({reservationId:order.reservationId,
+      revision:order.holdRevision, action, actor:order.confirmedBy});
+    if (action === 'check' && hold.state !== 'HELD' || action === 'post' && hold.state !== 'POSTED')
+      throw new ConflictException('Chưa xác minh được trạng thái giữ hàng.');
+  }
+
+  private isSale(order: OutboundOrder) {
+    return !/^(ECOMM-|TRF-EXP-|RTV-|DISP-|HUY-)/.test(order.orderCode) &&
+      !/^\[XUẤT TIÊU HỦY/.test(order.notes || '');
+  }
+
+  private async queueHold(order: OutboundOrder, nextStatus: string,
+      lines = order.items, warehouse = order.warehouseCode, changes?: HoldCommand['changes']) {
+    await this.orderRepository.manager.transaction(async manager => {
+      const current = await manager.findOne(OutboundOrder,{where:{id:order.id}, lock:{mode:'pessimistic_write'}});
+      if (!current || current.confirmedAt || current.holdCommand || current.status !== order.status ||
+          current.holdRevision !== order.holdRevision || +current.updatedAt !== +order.updatedAt)
+        throw new ConflictException('Phiếu vừa thay đổi. Vui lòng tải lại.');
+      current.holdCommand = {revision:randomUUID(), warehouse, nextStatus, changes,
+        lines:lines.map(({sku,productName,unit,requestedQuantity}) => ({sku,productName,unit,requestedQuantity}))};
+      await manager.save(current);
+    });
+    return this.finishHold(order.id);
+  }
+
+  // Persist intent before the HTTP call. A timeout or process restart replays the same revision.
+  private async finishHold(id: string): Promise<OutboundOrder> {
+    const rejection = await this.orderRepository.manager.transaction(async manager => {
+      const current = await manager.findOne(OutboundOrder,{where:{id},lock:{mode:'pessimistic_write'}});
+      if (!current) throw new ConflictException('Phiếu không còn tồn tại.');
+      const cmd = current.holdCommand;
+      if (!cmd) return;
+      const saleId = current.orderCode.startsWith('ECOMM-') ? current.reservationId : undefined;
+      const cancel = cmd.nextStatus === 'CANCELLED';
+      let result;
+      try {
+        result = await this.inventoryCommand({
+          action:cancel ? 'release' : 'hold', reservationId:saleId || id, previous:current.holdRevision,
+          revision:cancel ? current.holdRevision : cmd.revision,
+          items:cancel ? [] : cmd.lines.map(line => ({sku:line.sku, quantity:line.requestedQuantity, warehouseId:cmd.warehouse})),
+        },saleId);
+      } catch (e) {
+        if (!(e instanceof ConflictException)) throw e;
+        if (current.status === 'ALLOCATING') await manager.delete(OutboundOrder,id);
+        else await manager.update(OutboundOrder,id,{holdCommand:null});
+        return e;
+      }
+      if (!cancel) {
+        if (!result.allocations?.length || result.revision !== cmd.revision || result.state !== 'HELD')
+          throw new ServiceUnavailableException('Đang đối chiếu phân bổ lô.');
+        const planned = result.allocations.map(lot => {
+          const line = cmd.lines.find(row => row.sku === lot.sku);
+          return manager.create(OutboundOrderItem,{outboundOrderId:id, productName:line.productName, unit:line.unit,
+            sku:lot.sku, lotId:lot.lotId, lotCode:lot.lotCode, slotId:lot.slotId, zone:lot.zone,
+            expiryDate:new Date(lot.expiryDate), requestedQuantity:lot.requestedQuantity,
+            pickedQuantity:0, status:cmd.nextStatus === 'PICKING' ? 'SUGGESTED' : 'PENDING'});
+        });
+        await manager.delete(OutboundOrderItem,{outboundOrderId:id});
+        await manager.save(OutboundOrderItem,planned);
+        current.reservationId = saleId || id;
+        current.holdRevision = cmd.revision;
+        if (cmd.warehouse !== current.warehouseCode) current.warehouseId = cmd.warehouse;
+        current.warehouseCode = cmd.warehouse;
+        current.totalItems = planned.length;
+        current.totalQuantity = +planned.reduce((n,l) => n + l.requestedQuantity,0).toFixed(3);
+        Object.assign(current,cmd.changes);
+      } else if (result.state !== 'RELEASED') throw new ConflictException('Kho chưa hoàn giữ hàng.');
+      current.status = cmd.nextStatus;
+      current.holdCommand = null;
+      await manager.save(current);
+    });
+    if (rejection) throw rejection;
+    const updated = await this.findOne(id);
+    this.broadcastOrderEvent('outbound_order_updated',updated);
+    return updated;
+  }
+
   private async generateOrderCode(): Promise<string> {
     const today = new Date();
     const dateStr = today.toISOString().slice(0, 10).replace(/-/g, '');
-    const count = await this.orderRepository.count();
-    return `OB-${dateStr}-${String(count + 1).padStart(3, '0')}`;
+    return 'OB-' + dateStr + '-' + randomUUID().slice(0,8).toUpperCase();
   }
 
   // Bước 1: Bộ phận bán hàng yêu cầu xuất sản phẩm
-  async create(dto: CreateOutboundOrderDto): Promise<OutboundOrder> {
+  async create(dto: CreateOutboundOrderDto, inventoryAuth?: string): Promise<OutboundOrder> {
     const orderCode = dto.orderCode || await this.generateOrderCode();
 
     // Check if an outbound order with this orderCode already exists (Idempotency)
     const existing = await this.orderRepository.findOne({ where: { orderCode } });
     if (existing) {
-      return existing;
+      if (dto.reservationId && existing.reservationId !== dto.reservationId)
+        throw new ConflictException('Mã phiếu đã gắn với đơn khác.');
+      return existing.holdCommand ? this.finishHold(existing.id) : this.findOne(existing.id);
     }
 
     // 1. Phân tích địa chỉ khách hàng để lấy tọa độ mock (geocoding) nếu chưa truyền
@@ -232,58 +349,34 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       customerPhone: dto.customerPhone || (isDisposal ? '1900 6868' : '0944778899'),
     });
 
-    const savedOrder = await this.orderRepository.save(order);
-
-    for (const item of dto.items) {
-      let lotInfo: any = null;
-      if (!item.lotCode && !item.lotId) {
-        lotInfo = await this.findMatchingLotForSku(item.sku, savedOrder.warehouseCode);
+    const linked = /^(ECOMM-|TRF-EXP-)/.test(orderCode);
+    if (!dto.items?.length || !finalWarehouseCode) throw new BadRequestException('Thiếu kho hoặc mặt hàng.');
+    let createdOrder: OutboundOrder;
+    if (this.isSale(order)) {
+      order.status = 'ALLOCATING';
+      order.holdCommand = {revision:randomUUID(), warehouse:finalWarehouseCode, nextStatus:'PENDING', lines:dto.items};
+      await this.orderRepository.save(order);
+      createdOrder = await this.finishHold(order.id);
+    } else {
+      if (linked && dto.reservationId) {
+        order.reservationId = dto.reservationId;
+        order.holdRevision = dto.reservationId;
       }
-      await this.itemRepository.save(this.itemRepository.create({
-        outboundOrderId: savedOrder.id,
-        sku: item.sku,
-        productName: item.productName,
-        requestedQuantity: item.requestedQuantity,
-        status: 'PENDING',
-        lotId: item.lotId || lotInfo?.lotId || null,
-        lotCode: item.lotCode || lotInfo?.lotCode || null,
-        slotId: item.slotId || lotInfo?.slotId || null,
-        expiryDate: item.expiryDate || lotInfo?.expiryDate || null,
-        riskScore: lotInfo?.riskScore !== undefined ? lotInfo.riskScore : null,
-        priorityScore: lotInfo?.priorityScore !== undefined ? lotInfo.priorityScore : null,
-      }));
-    }
-
-    // Auto deduct inventory stock in inventory-service for this warehouse
-    // If this is a disposal order (xuất tiêu hủy) or has lots specified, immediately deduct/export the lots from inventory-service!
-    if (isDisposal) {
-      try {
-        const token = await this.getAuthToken();
+      await this.orderRepository.manager.transaction(async manager => {
+        await manager.save(order);
         for (const item of dto.items) {
-          const targetLot = item.lotCode || item.lotId;
-          const qty = item.requestedQuantity || 1;
-          if (targetLot) {
-            await fetch('http://localhost:3011/inventory/lots/export', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-              body: JSON.stringify({
-                lotId: item.lotId,
-                lotCode: item.lotCode,
-                quantity: qty,
-                reason: `XUẤT_TIÊU_HỦY_LẬP_ĐƠN_${savedOrder.orderCode}`,
-                performedBy: dto.requesterName || 'Quản lý kho (Lập đơn tiêu hủy)',
-              }),
-            }).catch(e => console.warn(`[OUTBOUND] Disposal export lot error:`, e.message));
-          }
+          await manager.save(OutboundOrderItem, manager.create(OutboundOrderItem, {
+            outboundOrderId:order.id, sku:item.sku, productName:item.productName, unit:item.unit,
+            requestedQuantity:item.requestedQuantity, status:'PENDING', lotId:item.lotId,
+            lotCode:item.lotCode, slotId:item.slotId, zone:item.zone,
+            expiryDate:item.expiryDate ? new Date(item.expiryDate) : null,
+          }));
         }
-        this.deductInventoryStock(savedOrder.warehouseCode, dto.items.map(i => ({ sku: i.sku, quantity: i.requestedQuantity })));
-      } catch (err: any) {
-        console.warn(`[OUTBOUND] Error executing disposal inventory export: ${err.message}`);
-      }
+      });
+      createdOrder = await this.findOne(order.id);
     }
+    const savedOrder = createdOrder;
 
-    const createdOrder = await this.findOne(savedOrder.id);
-    
     // Save to Transactional Outbox for 100% Guaranteed Delivery
     await this.outboxService.recordEvent('OUTBOUND_ORDER', savedOrder.id, 'outbound_order_created', {
       orderId: savedOrder.id,
@@ -322,6 +415,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     });
 
     const createdOrders: OutboundOrder[] = [];
+    const planned: CreateOutboundOrderDto[] = [];
     
     // Remaining items to be fulfilled
     let remainingItems = dto.items.map(i => ({ ...i }));
@@ -351,103 +445,28 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       
       // If this warehouse can fulfill anything, create an order for it
       if (fulfillableItems.length > 0) {
-        const orderCode = `${dto.orderCode || 'OUT'}-${cand.warehouse.code}`;
-        const order = this.orderRepository.create({
-          orderCode,
-          status: 'PENDING',
-          requestedBy: dto.requestedBy,
-          requesterName: dto.requesterName,
-          destination: dto.destination,
-          warehouseId: cand.warehouse.id,
-          warehouseCode: cand.warehouse.code,
-          latitude: lat,
-          longitude: lng,
-          totalItems: fulfillableItems.length,
-          totalQuantity: fulfillableItems.reduce((sum, i) => sum + i.requestedQuantity, 0),
-          notes: dto.notes,
-        });
-
-        const savedOrder = await this.orderRepository.save(order);
-
-        for (const item of fulfillableItems) {
-          const lotInfo = await this.findMatchingLotForSku(item.sku, savedOrder.warehouseCode);
-          await this.itemRepository.save(this.itemRepository.create({
-            outboundOrderId: savedOrder.id,
-            sku: item.sku,
-            productName: item.productName,
-            requestedQuantity: item.requestedQuantity,
-            status: 'PENDING',
-            lotId: lotInfo?.lotId || null,
-            lotCode: lotInfo?.lotCode || null,
-            slotId: lotInfo?.slotId || null,
-            expiryDate: lotInfo?.expiryDate || null,
-            riskScore: lotInfo?.riskScore !== undefined ? lotInfo.riskScore : null,
-            priorityScore: lotInfo?.priorityScore !== undefined ? lotInfo.priorityScore : null,
-          }));
-        }
-        
-        // Auto deduct/reserve inventory stock from inventory-service for this warehouse
-        this.deductInventoryStock(savedOrder.warehouseCode || cand.warehouse.code, fulfillableItems.map(i => ({ sku: i.sku, quantity: i.requestedQuantity })));
-
-        createdOrders.push(await this.findOne(savedOrder.id));
+        planned.push({...dto, items:fulfillableItems,
+          orderCode:(dto.orderCode || await this.generateOrderCode()) + '-' + cand.warehouse.code,
+          warehouseCode:cand.warehouse.code, warehouseId:cand.warehouse.id});
       }
-      
+
       remainingItems = newRemainingItems;
     }
     
-    // If there are still remaining items that NO warehouse can fulfill
-    if (remainingItems.length > 0) {
-        console.warn(`[OUTBOUND AUTO-ROUTING] Could not fulfill some items for order ${dto.orderCode}. Assigning to default WH-001.`);
-        const order = this.orderRepository.create({
-          orderCode: `${dto.orderCode || 'OUT'}-BACKORDER`,
-          status: 'PENDING',
-          requestedBy: dto.requestedBy,
-          requesterName: dto.requesterName,
-          destination: dto.destination,
-          warehouseId: '11111111-1111-1111-1111-111111111111',
-          warehouseCode: 'WH-001',
-          latitude: lat,
-          longitude: lng,
-          totalItems: remainingItems.length,
-          totalQuantity: remainingItems.reduce((sum, i) => sum + i.requestedQuantity, 0),
-          notes: 'BACKORDER - KHÔNG ĐỦ TỒN KHO TRÊN TOÀN HỆ THỐNG',
-        });
-        const savedOrder = await this.orderRepository.save(order);
-        for (const item of remainingItems) {
-          const lotInfo = await this.findMatchingLotForSku(item.sku, savedOrder.warehouseCode);
-          await this.itemRepository.save(this.itemRepository.create({
-            outboundOrderId: savedOrder.id,
-            sku: item.sku,
-            productName: item.productName,
-            requestedQuantity: item.requestedQuantity,
-            status: 'PENDING',
-            lotId: lotInfo?.lotId || null,
-            lotCode: lotInfo?.lotCode || null,
-            slotId: lotInfo?.slotId || null,
-            expiryDate: lotInfo?.expiryDate || null,
-            riskScore: lotInfo?.riskScore !== undefined ? lotInfo.riskScore : null,
-            priorityScore: lotInfo?.priorityScore !== undefined ? lotInfo.priorityScore : null,
-          }));
-        }
-        createdOrders.push(await this.findOne(savedOrder.id));
+    if (remainingItems.length) {
+      throw new ConflictException('Không đủ hàng ở các kho.');
     }
-    
-    for (const co of createdOrders) {
-      if (co) {
-        this.broadcastOrderEvent('outbound_order_created', {
-          orderId: co.id,
-          orderCode: co.orderCode,
-          destination: co.destination,
-          warehouseCode: co.warehouseCode,
-          totalItems: co.totalItems,
-          totalQuantity: co.totalQuantity,
-          status: 'PENDING',
-          order: co,
-        });
+    try {
+      for (const job of planned) {
+        const before = await this.orderRepository.findOneBy({orderCode:job.orderCode});
+        if (before) throw new ConflictException('Phiếu tách đã tồn tại.');
+        createdOrders.push(await this.create(job));
       }
+      return createdOrders;
+    } catch (e) {
+      for (const job of createdOrders) await this.cancel(job.id);
+      throw e;
     }
-
-    return createdOrders;
   }
 
   // Thuật toán tính toán và đề xuất kho hàng gần nhất đáp ứng đủ tồn kho
@@ -618,28 +637,73 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       relations: ['items'],
     }).catch(() => null);
 
-    if (!order && cleanId.length >= 3) {
-      const allOrders = await this.orderRepository.find({ relations: ['items'] }).catch(() => []);
-      const lowerRaw = rawId.toLowerCase();
-      const lowerClean = cleanId.toLowerCase();
-      order = allOrders.find(o => {
-        const oId = (o.id || '').toLowerCase();
-        const oCode = (o.orderCode || '').toLowerCase();
-        const oNotes = (o.notes || '').toLowerCase();
-        return (
-          oId === lowerRaw ||
-          oId === lowerClean ||
-          oCode === lowerRaw ||
-          oCode === lowerClean ||
-          oCode.endsWith(lowerClean) ||
-          lowerClean.endsWith(oCode) ||
-          (oNotes && (oNotes.includes(lowerClean) || oNotes.includes(lowerRaw)))
-        );
-      });
-    }
-
     if (!order) throw new NotFoundException(`OutboundOrder ${id} not found`);
     return order;
+  }
+
+  private async saveActive(order: OutboundOrder, saveItems = false) {
+    return this.orderRepository.manager.transaction(async manager => {
+      const current = await manager.findOne(OutboundOrder, {
+        where: { id: order.id }, lock: { mode: 'pessimistic_write' },
+      });
+      if (current?.holdCommand || current?.holdRevision !== order.holdRevision ||
+          +current?.updatedAt !== +order.updatedAt) throw new ConflictException('Phiếu vừa thay đổi. Tải lại phiếu.');
+      if (!current || current.status === 'CANCELLED') throw new ConflictException('Đơn đã hủy. Dừng xử lý hàng.');
+      if (current.confirmedAt && (!order.confirmedAt || (order.status === 'CANCELLED' && !['FAILED_DELIVERY','RETURN_TO_WAREHOUSE'].includes(current.status))))
+        throw new ConflictException('Phiếu đã xuất. Cần lập phiếu nhập hoàn.');
+      if (!current.confirmedAt && order.confirmedAt)
+        throw new ConflictException('Hãy xác nhận xuất kho trước.');
+      if (!current.confirmedAt && (order.reservationId || !/^(ECOMM-|TRF-EXP-)/.test(order.orderCode)) &&
+          ['CONFIRMED','SHIPPED','DELIVERED','DELIVERING','COMPLETED','READY_FOR_DELIVERY','FAILED_DELIVERY','RETURN_TO_WAREHOUSE'].includes(order.status))
+        throw new ConflictException('Cần xác nhận xuất kho trước khi giao.');
+      if (saveItems) {
+        await manager.save(OutboundOrderItem,order.items);
+        order.updatedAt = new Date();
+      }
+      return manager.save(OutboundOrder, order);
+    });
+  }
+
+  async stopFulfillment(code: string, returned: boolean) {
+    if (!/^ECOMM-[0-9A-F]{8}$/.test(code)) throw new BadRequestException('Mã đơn không hợp lệ.');
+    const key = code.slice(6);
+    const result = await this.orderRepository.manager.transaction(async manager => {
+      const jobs = await manager.find(OutboundOrder, {
+        where: [{ orderCode: code }, { orderCode: Like('TRF-EXP-' + key + '-%') }],
+        lock: { mode: 'pessimistic_write' }, order: { orderCode: 'ASC' },
+      });
+      const primary = jobs.find(j => j.orderCode === code);
+      if (!primary) throw new NotFoundException('Chưa tìm thấy phiếu xuất của đơn hàng.');
+      if (primary.status === 'CANCELLED') return { picked: primary.notes?.includes('[PUTAWAY]'), jobs };
+      if (primary.holdCommand) throw new ConflictException('Đang cập nhật số lượng.');
+      const picked = ['PACKING','PICKED'].includes(primary.status) ||
+        (primary.status === 'PICKING' && (await manager.findBy(OutboundOrderItem,{outboundOrderId:primary.id})).some(i => i.pickedQuantity > 0));
+      if (returned) {
+        primary.items = await manager.findBy(OutboundOrderItem, { outboundOrderId: primary.id });
+        if (!await this.createReturnInboundOrder(primary)) throw new ConflictException('Không tạo được phiếu hàng hoàn.');
+      } else {
+        if (!picked && !['PENDING', 'PROCESSING', 'WAITING_TRANSFER'].includes(primary.status))
+          throw new ConflictException('Phiếu xuất đã đóng gói hoặc bàn giao.');
+        const transfers = jobs.filter(j => j !== primary);
+        if (transfers.some(j => !['PENDING','PROCESSING','CANCELLED'].includes(j.status)))
+          throw new ConflictException('Kho nguồn đã bắt đầu điều chuyển.');
+        if (transfers.length) {
+          const response = await fetch('http://localhost:3006/inbound-orders/stop-transfer/' + key,
+            { method: 'POST', headers: { 'x-warehouse-key': process.env.WAREHOUSE_INTERNAL_KEY || 'local-service' }, signal: AbortSignal.timeout(5000) });
+          if (!response.ok) throw new ConflictException('Cần đối chiếu nhập điều chuyển.');
+        }
+      }
+      for (const job of jobs) {
+        if (returned && job !== primary) continue;
+        if (picked && job === primary) job.notes = '[PUTAWAY] ' + (job.notes || '');
+        job.status = 'CANCELLED';
+        await manager.save(OutboundOrder, job);
+      }
+      return { picked, jobs };
+    });
+    for (const order of result.jobs.filter(j => j.status === 'CANCELLED'))
+      this.broadcastOrderEvent('order_status_updated', { orderId: order.id, status: 'CANCELLED', order });
+    return { picked: Boolean(result.picked) };
   }
 
   async assignDriver(id: string, body: { 
@@ -671,7 +735,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     if (dPlate !== undefined) order.assignedDriverPlate = dPlate;
     if (body.status !== undefined) order.status = body.status;
 
-    const saved = await this.orderRepository.save(order);
+    const saved = await this.saveActive(order);
 
     // Broadcast live event to Redis/RabbitMQ/Notification
     this.broadcastOrderEvent('order_status_updated', saved);
@@ -699,42 +763,25 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
 
   // Bước 2-3: Nhân viên kho kiểm tra và hệ thống gợi ý FEFO
   // Gọi Core Service / ML Service để lấy FEFO suggestions
-  async applyFefoSuggestions(orderId: string, suggestions: Array<{
-    itemId: string;
-    lotId: string;
-    lotCode: string;
-    slotId?: string;
-    expiryDate: string;
-    riskScore: number;
-    priorityScore: number;
-    quantity: number;
-  }>): Promise<OutboundOrder> {
+  async applyFefoSuggestions(orderId: string, repick = false): Promise<OutboundOrder> {
     const order = await this.findOne(orderId);
-
-    for (const suggestion of suggestions) {
-      const item = await this.itemRepository.findOneBy({ id: suggestion.itemId });
-      if (!item) continue;
-
-      item.lotId = suggestion.lotId;
-      item.lotCode = suggestion.lotCode;
-      item.slotId = suggestion.slotId;
-      item.expiryDate = new Date(suggestion.expiryDate);
-      item.riskScore = suggestion.riskScore;
-      item.priorityScore = suggestion.priorityScore;
-      item.pickedQuantity = suggestion.quantity;
-      item.status = 'SUGGESTED';
-
-      await this.itemRepository.save(item);
-    }
-
-    order.status = 'PICKING';
-    return this.orderRepository.save(order);
+    const recover = repick && ['PICKING','PICKED','PACKING','PACKED'].includes(order.status) &&
+      order.items.some(i => !i.lotId && !i.lotCode);
+    if ((!recover && !['PENDING','WAITING_TRANSFER'].includes(order.status)) || !order.warehouseCode ||
+        order.confirmedAt || !order.items.length || (!repick && order.items.some(i => i.pickedQuantity > 0)) ||
+        /^(ECOMM-|TRF-EXP-|RTV-|DISP-)/.test(order.orderCode) || /^\[XUẤT TIÊU HỦY/.test(order.notes || ''))
+      throw new ConflictException('Phiếu này không cho phép phân bổ lại lô.');
+    if (!this.isSale(order)) throw new ConflictException('Không thể phân bổ lại phiếu này.');
+    return this.queueHold(order,'PICKING');
   }
 
   // Quản lý kho tiếp nhận & duyệt đơn hàng giao việc cho nhân viên kho lấy hàng
   async approve(orderId: string): Promise<OutboundOrder> {
     const order = await this.findOne(orderId);
 
+    if (order.status !== 'PENDING') throw new ConflictException('Phiếu không còn chờ duyệt.');
+    if (this.isSale(order) && !order.reservationId) return this.queueHold(order,'PICKING');
+    await this.verifyHold(order);
     // Đơn hàng xuất hủy QC hoặc xuất trả nhà cung cấp RTV không bao giờ là đơn chờ điều chuyển
     const isSpecialOutbound = order.orderCode?.startsWith('DISP') ||
       order.orderCode?.startsWith('RTV') ||
@@ -749,7 +796,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
 
     if (hasTransferPending) {
       order.status = 'WAITING_TRANSFER';
-      const saved = await this.orderRepository.save(order);
+      const saved = await this.saveActive(order);
       await this.syncStatusToOrderService(order, 'WAITING_TRANSFER');
       this.broadcastOrderEvent('order_status_updated', { orderId: order.id, status: 'WAITING_TRANSFER', order: saved });
 
@@ -774,11 +821,10 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     for (const item of order.items) {
       if (item.status === 'PENDING' || !item.status) {
         item.status = 'SUGGESTED';
-        await this.itemRepository.save(item);
       }
     }
 
-    const saved = await this.orderRepository.save(order);
+    const saved = await this.saveActive(order,true);
     await this.syncStatusToOrderService(order, 'PICKING');
     this.broadcastOrderEvent('order_status_updated', { orderId: order.id, status: 'PICKING', order: saved });
 
@@ -806,17 +852,22 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       return order;
     }
 
-    // Mark all items as picked
+    if (order.status === 'CANCELLED') throw new ConflictException('Đơn đã hủy.');
+    if (order.status !== 'PICKING' || order.items.some(i => i.pickedQuantity > 0 && i.pickedQuantity !== i.requestedQuantity))
+      throw new ConflictException('Kiểm tra lại trạng thái và số lượng đã lấy.');
+    if (!this.isQuarantine(order) && order.items.some(i => !i.lotId && !i.lotCode))
+      throw new ConflictException('Chưa có lô. Phân bổ FEFO trước khi soạn.');
+    await this.verifyHold(order);
+    // Explicit bulk confirmation by the operator.
     for (const item of order.items) {
       item.status = 'PICKED';
       if (!item.pickedQuantity || item.pickedQuantity === 0) {
         item.pickedQuantity = item.requestedQuantity || 1;
       }
-      await this.itemRepository.save(item);
     }
 
     order.status = 'PACKING';
-    const savedOrder = await this.orderRepository.save(order);
+    const savedOrder = await this.saveActive(order,true);
 
     // Call Webhook to sync status with order-service (CustomerOrder) & broadcast WebSocket
     await this.syncStatusToOrderService(savedOrder, 'PACKING');
@@ -840,31 +891,35 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
   }
 
   // Bước 5: Xác nhận xuất kho
-  async confirm(orderId: string, confirmedBy: string): Promise<OutboundOrder> {
+  async confirm(orderId: string, confirmedBy: string, inventoryAuth?: string): Promise<OutboundOrder> {
     const order = await this.findOne(orderId);
     if (!order) {
       throw new NotFoundException(`Order ${orderId} not found`);
     }
 
-    // Auto mark items as confirmed / picked if needed
-    for (const item of order.items) {
-      if (!item.pickedQuantity || item.pickedQuantity === 0) {
-        item.pickedQuantity = item.requestedQuantity || 1;
-      }
-      item.status = 'CONFIRMED';
-      await this.itemRepository.save(item);
-    }
-
-    order.status = 'CONFIRMED';
-    order.confirmedBy = confirmedBy || 'Quản lý kho';
-    order.confirmedAt = new Date();
-
-    const confirmed = await this.orderRepository.save(order);
-
-    console.log(`[OUTBOUND] Order ${order.orderCode} CONFIRMED. Deducting and clearing inventory lots from database...`);
-
-    // Call Inventory Service to deduct and delete lots from DB
-    await this.processOrderInventoryDeduction(confirmed);
+    if (order.status === 'CANCELLED') throw new ConflictException('Đơn đã hủy.');
+    if (order.confirmedAt) return order;
+    const confirmed = await this.orderRepository.manager.transaction(async manager => {
+      const current = await manager.findOne(OutboundOrder, {
+        where: {id:order.id}, lock:{mode:'pessimistic_write'},
+      });
+      if (current?.holdCommand) throw new ConflictException('Đang cập nhật giữ hàng.');
+      if (current?.confirmedAt) throw new ConflictException('Phiếu đã xác nhận.');
+      if (current?.status !== 'PACKED') throw new ConflictException('Hoàn tất đóng gói trước khi xuất.');
+      current.items = await manager.find(OutboundOrderItem, {
+        where:{outboundOrderId:order.id}, lock:{mode:'pessimistic_write'},
+      });
+      if (!current.items.length || current.items.some(i => !(i.requestedQuantity > 0) ||
+          Number(i.pickedQuantity) !== Number(i.requestedQuantity)))
+        throw new ConflictException('Chưa lấy đủ hàng. Kiểm tra số lượng từng lô.');
+      current.confirmedBy = confirmedBy;
+      await this.processOrderInventoryDeduction(current);
+      current.status = 'CONFIRMED';
+      current.confirmedAt = new Date();
+      for (const item of current.items) item.status = 'CONFIRMED';
+      await manager.save(OutboundOrderItem, current.items);
+      return manager.save(OutboundOrder, current);
+    });
 
     // Publish outbound.confirmed event to RabbitMQ
     try {
@@ -910,78 +965,37 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     return confirmed;
   }
 
+  private isQuarantine(order: OutboundOrder) {
+    return /^(RTV-|DISP-)/.test(order.orderCode) &&
+      ['QC_DEPARTMENT','VENDOR_RETURN'].includes(order.requestedBy) &&
+      order.items.every(i => ['shelf-Q1','QUARANTINE_SHELF'].includes(i.slotId));
+  }
+
   private async processOrderInventoryDeduction(order: OutboundOrder) {
-    // Rejected inbound goods never entered sellable stock. Do not use the SKU fallback for them.
-    if (order.requestedBy === 'QC_DEPARTMENT' || order.requestedBy === 'VENDOR_RETURN' ||
-        /^(RTV-|DISP-)/.test(order.orderCode) && order.items.every(i =>
-          ['shelf-Q1', 'QUARANTINE_SHELF'].includes(i.slotId))) return;
-    try {
-      const token = await this.getAuthToken();
-      const unassignedItems: { sku: string; quantity: number }[] = [];
-
-      for (const item of order.items) {
-        const qtyToExport = (item.pickedQuantity > 0 ? item.pickedQuantity : item.requestedQuantity) || 1;
-        const targetLot = item.lotCode || item.lotId;
-
-        if (targetLot) {
-          const deductPayload = {
-            lotId: item.lotId,
-            lotCode: item.lotCode,
-            quantity: qtyToExport,
-            reason: `EXPORT_OUTBOUND_ORDER_${order.orderCode}`,
-          };
-
-          const res = await fetch('http://localhost:3011/inventory/lots/export', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify(deductPayload),
-          });
-
-          if (!res.ok) {
-            const err = await res.json().catch(() => ({}));
-            console.error(`[OUTBOUND SERVICE] Failed to deduct stock for lot ${item.lotCode || item.lotId}:`, err);
-            unassignedItems.push({ sku: item.sku, quantity: qtyToExport });
-          } else {
-            console.log(`[OUTBOUND SERVICE] ✅ Successfully exported & deducted ${qtyToExport} from lot ${item.lotCode || item.lotId}`);
-          }
-        } else if (qtyToExport > 0) {
-          unassignedItems.push({ sku: item.sku, quantity: qtyToExport });
-        }
-      }
-
-      // Also check notes for any disposal/FEFO lot code specified directly (e.g. Lô: LOT-...)
-      if (order.notes && order.notes.includes('Lô:')) {
-        const match = order.notes.match(/Lô:\s*([A-Za-z0-9-_]+)/);
-        if (match && match[1]) {
-          const noteLotCode = match[1].trim();
-          await fetch('http://localhost:3011/inventory/lots/export', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              lotCode: noteLotCode,
-              quantity: 999999, // Force clear entire lot
-              reason: `DISPOSAL_EXPORT_${order.orderCode}`,
-            }),
-          }).catch(() => {});
-        }
-      }
-
-      if (unassignedItems.length > 0) {
-        await this.deductInventoryStock(order.warehouseCode || 'WH-006', unassignedItems);
-      }
-    } catch (err) {
-      console.error('[OUTBOUND SERVICE] Error calling inventory stock deduction:', err.message);
+    if (order.reservationId) {
+      // Source transfer and destination share one hold. Only the destination posts it.
+      await this.verifyHold(order, order.orderCode.startsWith('TRF-EXP-') ? 'check' : 'post');
+      return;
     }
+    // OMS already reserves its own allocations. Rejected receipts never entered available stock.
+    if (/^(ECOMM-|TRF-EXP-)/.test(order.orderCode) || this.isQuarantine(order)) return;
+    const base = process.env.INVENTORY_SERVICE_URL || 'http://localhost:3011';
+    const res = await fetch(base + '/internal/inventory/post-outbound', {
+      method:'POST', signal:AbortSignal.timeout(12000),
+      headers:{'Content-Type':'application/json','x-warehouse-key':process.env.WAREHOUSE_INTERNAL_KEY || 'local-service'},
+      body:JSON.stringify({
+        id:order.id, orderCode:order.orderCode, warehouseCode:order.warehouseCode, actor:order.confirmedBy,
+        disposal: /^(DISP-|HUY-)/.test(order.orderCode) || /^\[XUẤT TIÊU HỦY/.test(order.notes || ''),
+        lines:order.items.map(i => ({sku:i.sku, lotId:i.lotId, lotCode:i.lotCode, quantity:Number(i.pickedQuantity)})),
+      }),
+    }).catch(() => null);
+    const result = await res?.json().catch(() => null);
+    if (!res?.ok || result?.posted !== true)
+      throw new ConflictException(result?.message || 'Chưa xác minh được giao dịch tồn kho. Thử lại trên cùng phiếu.');
   }
 
   private async syncStatusToOrderService(order: any, orderStatus: string) {
-    if (!order) return;
+    if (!order || (order.reservationId && !order.orderCode.startsWith('ECOMM-'))) return;
     const orderCode = typeof order === 'string' ? order : order.orderCode;
     const destination = typeof order === 'object' ? order.destination : undefined;
     const requesterName = typeof order === 'object' ? order.requesterName : undefined;
@@ -1021,39 +1035,12 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async deductInventoryStock(warehouseCode: string, items: { sku: string; quantity: number }[]) {
-    try {
-      const res = await fetch('http://localhost:3011/internal/inventory/reserve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          items: items.map(i => ({ sku: i.sku, quantity: i.quantity })),
-          warehouseId: warehouseCode,
-        }),
-      });
-      if (res.ok) {
-        console.log(`[OUTBOUND SERVICE] Successfully deducted inventory stock for warehouse ${warehouseCode}:`, items);
-      } else {
-        const err = await res.json().catch(() => ({}));
-        console.warn(`[OUTBOUND SERVICE] Warning deducting stock from inventory-service:`, err);
-      }
-    } catch (e) {
-      console.error('[OUTBOUND SERVICE] Error calling inventory-service reserve:', e.message);
-    }
-  }
-
   async ship(orderId: string): Promise<OutboundOrder> {
     const order = await this.findOne(orderId);
-    const prevStatus = order.status;
+    if (!order.confirmedAt || !['CONFIRMED','READY_FOR_DELIVERY'].includes(order.status))
+      throw new ConflictException('Cần phiếu đã xác nhận xuất để bàn giao.');
     order.status = 'SHIPPED';
-    if (!order.confirmedAt) {
-      order.confirmedAt = new Date();
-      order.confirmedBy = order.confirmedBy || 'Shipper';
-    }
-    const saved = await this.orderRepository.save(order);
-    if (prevStatus !== 'CONFIRMED' && prevStatus !== 'SHIPPED' && prevStatus !== 'DELIVERED') {
-      await this.processOrderInventoryDeduction(saved);
-    }
+    const saved = await this.saveActive(order);
     await this.syncStatusToOrderService(order, 'DELIVERING');
     this.broadcastOrderEvent('order_status_updated', { orderId: order.id, status: 'SHIPPED', order: saved });
     return saved;
@@ -1061,15 +1048,21 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
 
   async updateStatus(orderId: string, status: string, extraBody?: any): Promise<OutboundOrder> {
     const order = await this.findOne(orderId);
-    const prevStatus = order.status;
-    if (status === 'PICKED') {
-      status = 'PACKING';
+    if (status === 'CANCELLED') return this.cancel(orderId);
+    if (status === 'PACKING' && order.status === 'WAITING_TRANSFER' && extraBody?.packageCondition) {
+      status = 'PICKING';
     }
+    if (status === 'PICKING' && order.status === 'PENDING') return this.approve(order.id);
+    if (['PACKING','PICKED'].includes(status) && order.status !== 'PACKING' &&
+        (order.status !== 'PICKING' || !order.items.length || order.items.some(i => i.pickedQuantity !== i.requestedQuantity)))
+      throw new ConflictException('Cần lấy đủ từng lô trước khi đóng gói.');
+    if (status === 'PACKED' && (order.status !== 'PACKING' || !order.items.length ||
+        order.items.some(i => Number(i.pickedQuantity) !== Number(i.requestedQuantity))))
+      throw new ConflictException('Cần lấy đủ hàng trước khi đóng gói.');
+    if (status === 'PICKED') status = 'PACKING';
+    if (status === 'CONFIRMED' && !order.confirmedAt)
+      throw new ConflictException('Dùng thao tác xác nhận xuất kho.');
     if (status) order.status = status;
-    if ((status === 'CONFIRMED' || status === 'DELIVERED') && !order.confirmedAt) {
-      order.confirmedAt = new Date();
-      order.confirmedBy = order.confirmedBy || 'Quản lý kho';
-    }
 
     if (extraBody) {
       if (extraBody.podPhotoUrl || extraBody.pod_photo_url) {
@@ -1091,13 +1084,8 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       if (dPlate) order.assignedDriverPlate = dPlate;
     }
 
-    const saved = await this.orderRepository.save(order);
+    const saved = await this.saveActive(order);
     
-    // If transitioning to CONFIRMED or DELIVERED, ensure inventory lots are deducted
-    if ((status === 'CONFIRMED' || status === 'DELIVERED') && prevStatus !== 'CONFIRMED' && prevStatus !== 'DELIVERED') {
-      await this.processOrderInventoryDeduction(saved);
-    }
-
     // Map outbound status to customer order status
     const mapped = 
       status === 'DELIVERED' ? 'COMPLETED' :
@@ -1150,18 +1138,6 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
         }),
       }).catch(() => {});
 
-      // Auto-create Return Inbound Order in inbound-service (:3006)
-      this.createReturnInboundOrder(saved).catch(e => console.warn('[ReverseLogistics] Auto-create inbound return failed:', e));
-    }
-
-    if (
-      status === 'CANCELLED' &&
-      (prevStatus === 'RETURN_TO_WAREHOUSE' ||
-        prevStatus === 'FAILED_DELIVERY' ||
-        extraBody?.notes?.includes('Restock') ||
-        extraBody?.note?.includes('Restock'))
-    ) {
-      this.createReturnInboundOrder(saved).catch(e => console.warn('[ReverseLogistics] Auto-create inbound return on restock failed:', e));
     }
 
     return saved;
@@ -1178,20 +1154,21 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
         delivererName: order.assignedDriverName || 'Tài xế giao hàng',
         warehouseCode: order.warehouseCode || 'WH-006',
         status: 'PENDING',
-        packingNote: `[HÀNG HOÀN] Lý do: ${order.failureReason || 'Khách hàng không nhận - Nhập lại kho lạnh'}`,
+        packingNote: `[HÀNG HOÀN] Lô xuất: ${order.items.map(i => i.lotCode).filter(Boolean).join(', ')} · Lý do: ${order.failureReason || 'Khách hàng không nhận - Nhập lại kho lạnh'}`,
         destinationStation: 'STORAGE_SHELF',
         items: (order.items || []).map(item => ({
           sku: item.sku,
           productName: item.productName || item.sku,
-          expectedQuantity: Number(item.requestedQuantity) || 1,
-          unit: 'Cái',
+          expectedQuantity: Number(item.pickedQuantity || item.requestedQuantity),
+          unit: item.unit,
+
           unitPrice: 0,
         })),
       };
 
       const res = await fetch(`http://localhost:3006/inbound-orders`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'x-warehouse-key': process.env.WAREHOUSE_INTERNAL_KEY || 'local-service', 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
 
@@ -1255,19 +1232,33 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     return saved;
   }
 
-  async cancel(orderId: string): Promise<OutboundOrder> {
+  async cancel(orderId: string, authorization?: string, returnedToShelf = false): Promise<OutboundOrder> {
     const order = await this.findOne(orderId);
-    if (order.status === 'CONFIRMED') {
+    if (order.status === 'CANCELLED') return order;
+    if (order.orderCode.startsWith('TRF-EXP-')) throw new ConflictException('Hãy hủy từ đơn bán gốc.');
+    if (order.orderCode.startsWith('ECOMM-')) {
+      const res = await fetch('http://localhost:3004/orders/' + order.orderCode + '/cancel', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: authorization || '' },
+        body: JSON.stringify({ status: 'CANCELLED', cancelledBy: 'STAFF' }),
+      });
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) throw new ConflictException(result.message || 'Chưa thể hủy đơn bán.');
+      return Object.assign(await this.findOne(order.id),{restockStatus:result.restockStatus});
+    }
+    if (order.confirmedAt && !['RETURN_TO_WAREHOUSE','FAILED_DELIVERY'].includes(order.status)) {
       throw new BadRequestException(`Cannot cancel a confirmed order`);
     }
-    const prevStatus = order.status;
-    order.status = 'CANCELLED';
-    const saved = await this.orderRepository.save(order);
-    await this.syncStatusToOrderService(order, 'CANCELLED');
-    this.broadcastOrderEvent('order_status_updated', { orderId: order.id, status: 'CANCELLED', order: saved });
-    if (prevStatus === 'RETURN_TO_WAREHOUSE' || prevStatus === 'FAILED_DELIVERY') {
-      this.createReturnInboundOrder(saved).catch(e => console.warn('[ReverseLogistics] Auto-create inbound return on cancel failed:', e));
+    if (['RETURN_TO_WAREHOUSE', 'FAILED_DELIVERY'].includes(order.status) &&
+        !await this.createReturnInboundOrder(order))
+      throw new ConflictException('Chưa tạo được phiếu nhập hàng hoàn.');
+    if (order.reservationId && !order.confirmedAt) {
+      if (order.items.some(item => item.pickedQuantity > 0) && (!returnedToShelf || !['PICKING','PACKING'].includes(order.status)))
+        throw new ConflictException('Đã đóng gói. Cần đối chiếu trước khi trả hàng.');
+      return this.queueHold(order,'CANCELLED');
     }
+    order.status = 'CANCELLED';
+    const saved = await this.saveActive(order);
+    this.broadcastOrderEvent('order_status_updated', { orderId: order.id, status: 'CANCELLED', order: saved });
     return saved;
   }
 
@@ -1286,57 +1277,66 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     const order = await this.findOne(id);
     if (!order) throw new NotFoundException(`OutboundOrder ${id} not found`);
 
-    if (updateDto.requesterName !== undefined) order.requesterName = updateDto.requesterName;
-    if (updateDto.destination !== undefined) order.destination = updateDto.destination;
-    if (updateDto.notes !== undefined) order.notes = updateDto.notes;
-    if (updateDto.warehouseCode !== undefined) order.warehouseCode = updateDto.warehouseCode;
-    if (updateDto.status !== undefined) order.status = updateDto.status;
-
-    if (updateDto.items && Array.isArray(updateDto.items)) {
-      const orderItems = await this.itemRepository.find({ where: { outboundOrderId: order.id } });
-      const isUuid = (val: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
-
-      for (const itemUpdate of updateDto.items) {
-        let item: OutboundOrderItem | null = null;
-
-        // 1. Match by valid UUID id
-        if (itemUpdate.id && isUuid(String(itemUpdate.id).trim())) {
-          const cleanId = String(itemUpdate.id).trim();
-          item = orderItems.find(i => i.id === cleanId) || await this.itemRepository.findOne({ where: { id: cleanId } });
-        }
-
-        // 2. Fallback match by SKU within this order
-        if (!item && itemUpdate.sku) {
-          item = orderItems.find(i => i.sku === itemUpdate.sku) || null;
-        }
-
-        // 3. Fallback match by lotCode within this order
-        if (!item && itemUpdate.lotCode) {
-          item = orderItems.find(i => i.lotCode === itemUpdate.lotCode) || null;
-        }
-
-        // 4. Fallback match by id substring (e.g. pk-<uuid>-1)
-        if (!item && itemUpdate.id) {
-          const rawIdStr = String(itemUpdate.id);
-          item = orderItems.find(i => rawIdStr.includes(i.id)) || null;
-        }
-
-        if (item) {
-          if (itemUpdate.requestedQuantity !== undefined) item.requestedQuantity = Number(itemUpdate.requestedQuantity);
-          if (itemUpdate.pickedQuantity !== undefined) item.pickedQuantity = Number(itemUpdate.pickedQuantity);
-          if (itemUpdate.lotCode !== undefined) item.lotCode = itemUpdate.lotCode;
-          if (itemUpdate.slotId !== undefined) item.slotId = itemUpdate.slotId;
-          if (itemUpdate.status !== undefined) item.status = itemUpdate.status;
-          await this.itemRepository.save(item);
-        }
+    if (order.confirmedAt || order.status === 'CANCELLED') throw new ConflictException('Phiếu đã khóa.');
+    if (updateDto.status === 'CANCELLED') throw new ConflictException('Dùng thao tác hủy phiếu.');
+    const rows = updateDto.items || [];
+    if (!Array.isArray(rows)) throw new BadRequestException('Danh sách mặt hàng không hợp lệ.');
+    const warehouse = updateDto.warehouseCode || order.warehouseCode;
+    const edit = rows.some(r => r.requestedQuantity !== undefined) || warehouse !== order.warehouseCode;
+    const linked = order.orderCode.startsWith('ECOMM-');
+    if (edit) {
+      if (order.status !== 'PENDING' || order.items.some(i => i.pickedQuantity > 0 || i.slotId === 'TRANSFER_DOCK') ||
+          (!this.isSale(order) && !(linked && order.reservationId && warehouse === order.warehouseCode)))
+        throw new ConflictException('Phiếu này không cho phép sửa số lượng.');
+      const lines = order.items.map(i => ({...i}));
+      for (const row of rows) {
+        const item = lines.find(i => i.id === row.id);
+        if (!item || item.sku !== row.sku && row.sku !== undefined)
+          throw new ConflictException('Lô vừa thay đổi. Hãy tải lại.');
+        item.requestedQuantity = Number(row.requestedQuantity);
+        if (!Number.isFinite(item.requestedQuantity) || item.requestedQuantity < 0)
+          throw new BadRequestException('Số lượng không hợp lệ.');
       }
-
-      const refreshedItems = await this.itemRepository.find({ where: { outboundOrderId: order.id } });
-      order.totalItems = refreshedItems.length;
-      order.totalQuantity = refreshedItems.reduce((s, i) => s + (Number(i.requestedQuantity) || 0), 0);
+      if (updateDto.bySku) {
+        if (rows.length !== new Set(lines.map(i => i.sku)).size ||
+            rows.some(r => !(Number(r.requestedQuantity) > 0)) ||
+            new Set(rows.map(r => r.sku)).size !== rows.length)
+          throw new BadRequestException('Nhập tổng số lượng dương cho từng SKU.');
+        for (const item of lines) if (!rows.some(r => r.id === item.id)) item.requestedQuantity = 0;
+      }
+      const selected = lines.filter(i => i.requestedQuantity > 0);
+      if (!selected.length || linked && selected.some(i => !Number.isInteger(i.requestedQuantity)))
+        throw new BadRequestException('Kiểm tra lại số lượng cần giữ.');
+      return this.queueHold(order,'PENDING',selected,warehouse,linked ? {} : {
+        requesterName:updateDto.requesterName, destination:updateDto.destination, notes:updateDto.notes,
+      });
     }
-
-    await this.orderRepository.save(order);
+    if (rows.length) {
+      if (order.status !== 'PICKING' || order.holdCommand)
+        throw new ConflictException('Hãy duyệt phiếu trước khi lấy hàng.');
+      await this.verifyHold(order);
+      for (const row of rows) {
+        const item = order.items.find(i => i.id === row.id || String(row.id).includes(i.id));
+        const qty = Number(row.pickedQuantity);
+        if (!item || (row.lotCode && item.lotCode !== row.lotCode) || !Number.isFinite(qty) || qty < 0 || qty > item.requestedQuantity || +qty.toFixed(3) !== qty)
+          throw new BadRequestException('Sai dòng hàng hoặc số lượng lấy.');
+        item.pickedQuantity = qty;
+        item.status = qty === item.requestedQuantity ? 'PICKED' : 'SUGGESTED';
+      }
+    }
+    if (updateDto.status && updateDto.status !== order.status) {
+      if (updateDto.status !== 'PACKING' || order.status !== 'PICKING' ||
+          !order.items.every(i => i.pickedQuantity === i.requestedQuantity))
+        throw new ConflictException('Chưa đủ điều kiện chuyển công đoạn.');
+      order.status = 'PACKING';
+    }
+    if (!linked) {
+      order.requesterName = updateDto.requesterName ?? order.requesterName;
+      order.destination = updateDto.destination ?? order.destination;
+      order.notes = updateDto.notes ?? order.notes;
+    }
+    await this.saveActive(order,rows.length > 0);
+    if (order.status === 'PACKING') await this.syncStatusToOrderService(order,'PACKING');
     const updated = await this.findOne(order.id);
     this.broadcastOrderEvent('outbound_order_updated', updated || order);
     return updated || order;
@@ -1500,29 +1500,6 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
-      // 2. Query lots by search pattern from inventory-service
-      const lotsUrl = `http://localhost:3011/inventory/lots?limit=5000${warehouseCode ? `&warehouseCode=${encodeURIComponent(warehouseCode)}` : ''}`;
-      const lotsRes = await fetch(lotsUrl);
-      if (lotsRes.ok) {
-        const lots = await lotsRes.json();
-        if (Array.isArray(lots) && lots.length > 0) {
-          const matched = lots.find((l: any) => 
-            (cleanSku && l.lotCode && l.lotCode.toLowerCase().includes(cleanSku.toLowerCase())) ||
-            (l.sku && l.sku.toLowerCase() === sku.toLowerCase()) ||
-            (l.productId && l.productId.toLowerCase() === sku.toLowerCase())
-          );
-          if (matched) {
-            return {
-              lotId: matched.id,
-              lotCode: matched.lotCode,
-              slotId: matched.location,
-              expiryDate: matched.expiryDate ? new Date(matched.expiryDate) : undefined,
-              riskScore: matched.riskScore || 0,
-              priorityScore: matched.priorityScore || 0,
-            };
-          }
-        }
-      }
     } catch (e) {
       console.warn(`[OUTBOUND] Error fetching matching lot for SKU ${sku}:`, e.message);
     }
@@ -1546,67 +1523,18 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       let updatedOrdersCount = 0;
       let updatedItemsCount = 0;
 
-      // Fetch all lots from inventory-service
-      let allLots: any[] = [];
-      try {
-        const res = await fetch('http://localhost:3011/inventory/lots?limit=10000');
-        if (res.ok) {
-          allLots = await res.json();
-        }
-      } catch (e) {
-        console.error('[OUTBOUND SYNC] Failed to fetch inventory lots:', e.message);
-      }
-
-      if (allLots.length === 0) {
-        console.warn('[OUTBOUND SYNC] No inventory lots found to sync.');
-        return { updatedOrders: 0, updatedItems: 0 };
-      }
-
       for (const order of orders) {
+        if (order.reservationId || order.holdCommand || order.status !== 'PENDING' || order.confirmedAt || !order.warehouseCode ||
+            !order.items?.length || this.isQuarantine(order) || /^(ECOMM-|TRF-EXP-)/.test(order.orderCode)) continue;
         let orderModified = false;
-        if (!order.items || order.items.length === 0) continue;
-
         for (const item of order.items) {
-          const cleanSku = (item.sku || '').replace(/^LOT-/, '').trim();
-          
-          // Match lot:
-          // 1. Direct SKU match in lotCode / sku / productId in the same warehouse
-          let matchedLot = allLots.find(l => 
-            (l.warehouseCode === order.warehouseCode || l.warehouseId === order.warehouseId) &&
-            ((cleanSku && l.lotCode && l.lotCode.includes(cleanSku)) || l.sku === item.sku || l.productId === item.sku)
-          );
-
-          // 2. Global SKU match across all warehouses
-          if (!matchedLot) {
-            matchedLot = allLots.find(l => 
-              (cleanSku && l.lotCode && l.lotCode.includes(cleanSku)) || l.sku === item.sku || l.productId === item.sku
-            );
-          }
-
-          // 3. Nếu không tìm thấy lô khớp với SKU: KHÔNG ĐƯỢC gán lô ngẫu nhiên khác loại sản phẩm!
-          // Giữ ở trạng thái chờ xe trung chuyển và không gán mã lô
-          if (!matchedLot) {
-            item.lotId = null;
-            item.lotCode = null;
-            item.slotId = 'TRANSFER_DOCK';
-            await this.itemRepository.save(item);
-            orderModified = true;
-            updatedItemsCount++;
-            continue;
-          }
-
-          if (matchedLot) {
-            item.lotId = matchedLot.id;
-            item.lotCode = matchedLot.lotCode;
-            if (!order.orderCode?.includes('XK-KHO-MAT-IOT')) {
-              item.slotId = matchedLot.location;
-            }
-            item.expiryDate = matchedLot.expiryDate ? new Date(matchedLot.expiryDate) : (item.expiryDate || new Date(Date.now() + 30 * 86400000));
-            item.riskScore = matchedLot.riskScore !== undefined ? matchedLot.riskScore : (item.riskScore || 0);
-            await this.itemRepository.save(item);
-            orderModified = true;
-            updatedItemsCount++;
-          }
+          if (item.lotCode || item.lotId || item.pickedQuantity) continue;
+          const lot = await this.findMatchingLotForSku(item.sku, order.warehouseCode);
+          if (!lot?.lotId) continue;
+          Object.assign(item, lot);
+          await this.itemRepository.save(item);
+          updatedItemsCount++;
+          orderModified = true;
         }
 
         if (orderModified) {
@@ -1623,7 +1551,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
   }
 
   async executeSaga(orderId: string) {
-    return this.sagaOrchestrator.executeOrderSaga(orderId);
+    return this.approve(orderId);
   }
 
   async getOutboxStats() {
@@ -1798,39 +1726,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     await this.publishToMqtt(`citymart/warehouse/GV/picking/command`, payload);
     await this.publishToMqtt(`citymart/wh006/shelf/command`, payload);
 
-    // Auto sync picked status for matching shelf in pending/picking orders
-    try {
-      const pendingOrders = await this.orderRepository.find({
-        where: [
-          { warehouseCode, status: 'PENDING' },
-          { warehouseCode, status: 'PICKING' },
-        ],
-        relations: ['items'],
-        order: { createdAt: 'DESC' },
-      });
-
-      for (const order of pendingOrders) {
-        if (dto.orderId && order.id !== dto.orderId && order.orderCode !== dto.orderId) continue;
-        let orderChanged = false;
-        for (const item of order.items) {
-          if (item.status !== 'PICKED') {
-            const itemShelfNorm = this.normalizeShelfCode(item.slotId || '');
-            if (itemShelfNorm === normShelf) {
-              item.status = 'PICKED';
-              item.pickedQuantity = item.requestedQuantity || 1;
-              await this.itemRepository.save(item);
-              orderChanged = true;
-            }
-          }
-        }
-        if (orderChanged) {
-          this.broadcastOrderEvent('outbound_order_updated', { orderId: order.id, orderCode: order.orderCode });
-        }
-      }
-    } catch (e) {
-      console.warn('[IoT Complete Shelf] Auto-pick error:', e);
-    }
-
+    // A shelf can hold lines for several orders. Only an explicit line scan records quantity.
     return { success: true, message: `Đã hoàn tất. Tắt đèn kệ ${normShelf}`, payload };
   }
 

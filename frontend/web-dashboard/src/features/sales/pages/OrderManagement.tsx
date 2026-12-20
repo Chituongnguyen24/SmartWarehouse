@@ -27,6 +27,7 @@ interface OrderItem {
 }
 
 interface CustomerOrder {
+  cancelReason?: string;
   id: string;
   customerName: string;
   customerPhone: string;
@@ -432,7 +433,6 @@ const OrderManagement: React.FC = () => {
           orderCode: `ECOMM-${targetOrder.id.slice(0, 8).toUpperCase()}`,
           warehouseCode: whCode,
           warehouseId: whCode,
-          requestedBy: user?.id || 'mgr-govap',
           requesterName: targetOrder.customerName,
           destination: targetOrder.customerAddress,
           notes: `Đơn hàng Online: KH ${targetOrder.customerName} (${targetOrder.customerPhone}) [ORDER_ID:${targetOrder.id}]`,
@@ -457,7 +457,7 @@ const OrderManagement: React.FC = () => {
   const handleCancelOrder = useCallback(async (orderId: string) => {
     const target = orders.find(o => o.id === orderId);
     if (target?.status === 'DELIVERING') {
-      showToast('Đơn hàng đang trong trạng thái đang giao hàng, không thể hủy đơn lúc này.', 'warning');
+      showToast('Đơn hàng đang trong trạng thái đang giao hàng, không thể hủy đơn lúc này.', 'info');
       return;
     }
     const reason = window.prompt('Nhập lý do hủy đơn hàng:', 'Khách hàng liên hệ yêu cầu hủy');
@@ -466,13 +466,13 @@ const OrderManagement: React.FC = () => {
     try {
       const res = await fetch(`${ORDER_API}/${orderId}/cancel`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ reason: reason || 'Nhân viên hủy đơn', cancelledBy: 'STAFF' }),
       });
       if (res.ok) {
-        showToast('Đã hủy đơn hàng thành công và giải phóng hoàn tồn kho.', 'success');
-        setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: 'CANCELLED' } : o));
-        setSelectedOrder(prev => prev && prev.id === orderId ? { ...prev, status: 'CANCELLED' } : prev);
+        const saved = await res.json();
+        showToast(saved.restockStatus === 'WAITING_PUTAWAY' ? 'Đã hủy. Kho cần xác nhận trả kệ.' : 'Đã hủy đơn hàng.', 'success');
+        setOrders(prev => prev.map(o => o.id === orderId ? { ...o, ...saved } : o));
       } else {
         const err = await res.json().catch(() => ({}));
         showToast(err.message || 'Không thể hủy đơn hàng.', 'error');
@@ -480,7 +480,7 @@ const OrderManagement: React.FC = () => {
     } catch (e) {
       showToast('Lỗi kết nối khi gửi yêu cầu hủy đơn.', 'error');
     }
-  }, [orders, showToast]);
+  }, [orders, showToast, token]);
 
   const handleAssignDriverSubmit = useCallback(async (orderId: string, driver: any) => {
     try {
@@ -488,7 +488,7 @@ const OrderManagement: React.FC = () => {
       if (targetOrd) {
         const curStatus = (targetOrd.status || '').toUpperCase();
         if (['DELIVERING', 'SHIPPED', 'IN_TRANSIT', 'COMPLETED', 'DELIVERED'].includes(curStatus)) {
-          showToast(`Đơn hàng #${orderId.slice(0, 8).toUpperCase()} đang ở trạng thái ${curStatus} (đang giao hoặc đã giao), đã khóa không thể thay đổi tài xế!`, 'warning');
+          showToast(`Đơn hàng #${orderId.slice(0, 8).toUpperCase()} đang ở trạng thái ${curStatus} (đang giao hoặc đã giao), đã khóa không thể thay đổi tài xế!`, 'info');
           setDispatchOrderModal(null);
           return;
         }

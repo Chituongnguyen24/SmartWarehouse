@@ -170,22 +170,7 @@ module.exports = {
       },
     },
 
-    // 10. Customer Web (Next.js SSR - Cổng 3000)
-    {
-      name: 'sfwms-customer-web',
-      cwd: './frontend/customer-web',
-      script: 'server.js',
-      instances: 1,
-      autorestart: true,
-      watch: false,
-      max_memory_restart: '450M',
-      env: {
-        NODE_ENV: 'production',
-        PORT: 3000,
-      },
-    },
-
-    // 11. IoT Gateway & Pick-to-Light Service (Cổng 3002)
+    // 10. IoT Gateway & Pick-to-Light Service (Cổng 3002)
     {
       name: 'sfwms-iot',
       cwd: './backend/services/iot-service',

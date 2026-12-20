@@ -220,7 +220,7 @@ export const Reports: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const urlTab = searchParams.get('tab') as MainReportTab | null;
 
-  const { user } = useAuth();
+  const { user, token } = useAuth();
   const { warehouses, selectedWarehouseCode, setSelectedWarehouseCode } = useWarehouse();
   const isAdmin = user?.role === 'ADMIN';
   const myWarehouseCode = user?.warehouseCode || 'WH-006';
@@ -345,7 +345,7 @@ export const Reports: React.FC = () => {
       const inbUrl = activeWh && activeWh !== 'ALL'
         ? `${INBOUND_API}?warehouseCode=${encodeURIComponent(activeWh)}&limit=50`
         : `${INBOUND_API}?limit=50`;
-      const inbRes = await fetch(inbUrl).catch(() => null);
+      const inbRes = await fetch(inbUrl, {headers:{Authorization:'Bearer '+token}}).catch(() => null);
       if (inbRes && inbRes.ok) {
         const inbData = await inbRes.json();
         if (Array.isArray(inbData)) setRawInbounds(inbData);
@@ -1049,7 +1049,7 @@ export const Reports: React.FC = () => {
 
           {/* Refresh Button */}
           <button
-            onClick={fetchAllRealData}
+            onClick={()=>fetchAllRealData()}
             disabled={loading}
             style={{
               backgroundColor: '#ffffff',

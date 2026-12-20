@@ -46,7 +46,7 @@ interface InboundOrder {
   delivererName?: string;
   requestedBy?: string;
   status: string;
-  expectedDate: string;
+  arrivedAt?: string;
   receivedDate?: string;
   totalAmount?: number;
   totalItems: number;
@@ -153,6 +153,15 @@ const STEPS = [
   { key: 'COMPLETED', label: '5. Hoàn tất & Ghi sổ', icon: <CheckCircle2 size={16} /> }
 ];
 
+const RETURN_STEPS = [
+  STEPS[0],
+  { ...STEPS[1], label: '2. Kiểm đếm' },
+  { key: 'RETURN_INSPECTION', label: '3. Kiểm hàng trả', icon: <PackageCheck size={16} /> },
+  { ...STEPS[2], label: '4. Kiểm định QC' },
+  { ...STEPS[3], label: '5. Cất hàng' },
+  { ...STEPS[4], label: '6. Ghi tồn' },
+];
+
 const TRANSFER_STEPS = [
   { key: 'PENDING', label: '1. Chờ xe trung chuyển', icon: <Truck size={16} /> },
   { key: 'RECEIVING', label: '2. Tiếp nhận tại Dock', icon: <Download size={16} /> },
@@ -162,9 +171,13 @@ const TRANSFER_STEPS = [
 
 const STATUS_CONFIG: Record<string, { label: string; bg: string; color: string; border: string }> = {
   POSTING: { label: 'Chờ ghi tồn', bg: '#fff7ed', color: '#c2410c', border: '#fed7aa' },
+  QUARANTINED: {label:'Cách ly chờ duyệt', bg:'#fff7ed',color:'#9a3412',border:'#fed7aa'},
+  PURCHASE_OPEN: {label:'Đơn mua đang mở', bg:'#eff6ff',color:'#1d4ed8',border:'#bfdbfe'},
+  PURCHASE_CLOSED: {label:'Đã chốt đơn mua', bg:'#ecfdf5',color:'#047857',border:'#a7f3d0'},
   REJECTION_PENDING: { label: 'Chờ trả/hủy', bg: '#fff7ed', color: '#c2410c', border: '#fed7aa' },
   PENDING: { label: 'Chờ nhận hàng', bg: '#fef3c7', color: '#b45309', border: '#fde68a' },
   RECEIVING: { label: 'Đang nhận hàng', bg: '#e0f2fe', color: '#0369a1', border: '#bae6fd' },
+  RETURN_INSPECTION: { label: 'Kiểm hàng trả', bg: '#fff7ed', color: '#9a3412', border: '#fed7aa' },
   QUALITY_CHECK: { label: 'Kiểm định (QC)', bg: '#faf5ff', color: '#7c3aed', border: '#ddd6fe' },
   STORING: { label: 'Đang lưu kho', bg: '#ccfbf1', color: '#0f766e', border: '#99f6e4' },
   STORED: { label: 'Đã lưu kho', bg: '#f0fdf4', color: '#166534', border: '#bbf7d0' },
@@ -240,7 +253,14 @@ const InboundOrders: React.FC = () => {
     return selectedWarehouseCode || 'ALL';
   });
   const [dateFilter, setDateFilter] = useState<string>('ALL');
-  const [inboundTypeFilter, setInboundTypeFilter] = useState<string>('ALL');
+  const [auditDraft,setAuditDraft] = useState(()=> {
+    const quantity = Number(searchParams.get('surplus'));
+    const sku = searchParams.get('sku');
+    if (!sku || !(quantity > 0)) return undefined;
+    return {notes:'Kiểm kê lô ' + (searchParams.get('lot') || ''),items:[{
+      sku,productName:sku,quantity,warehouseCode:searchParams.get('warehouseCode') || undefined}]};
+  });
+  const [inboundTypeFilter, setInboundTypeFilter] = useState<string>(auditDraft ? 'KIEM_KE_THUA' : 'ALL');
 
   useEffect(() => {
     if (isManager) {
@@ -257,7 +277,7 @@ const InboundOrders: React.FC = () => {
   const pageSize = 8;
 
   // Modals
-  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showCreateModal, setShowCreateModal] = useState(!!auditDraft);
   const [showScanner, setShowScanner] = useState(false);
 
   const [scanResult,setScanResult] = useState<((code: string) => void) | null>(null);
@@ -314,7 +334,14 @@ const InboundOrders: React.FC = () => {
       });
       const data = await res.json();
       if (!res.ok || !data?.id) throw Error(data.message || 'Chưa lưu được phiếu nhập.');
-      setOrders(prev => prev.map(o => o.id === data.id ? data : o));
+      if (body.status === 'DELIVERY') {
+        setOrders(prev => [data,...prev.filter(o=>o.id!==data.id)]);
+        setSelectedOrderId(data.id);
+        void fetchOrders();
+      } else {
+        setOrders(prev => prev.map(o => o.id === data.id ? data : o));
+        if (data.purchaseOrderId) void fetchOrders();
+      }
       if (data.status === 'COMPLETED') globalDataCache.invalidate('products');
       showToast(data.status === 'COMPLETED' ? 'Đã hoàn tất phiếu nhập.' : 'Đã lưu phiếu nhập.');
     } catch (error) {
@@ -329,13 +356,14 @@ const InboundOrders: React.FC = () => {
   // Memoized KPIs
   const kpiStats = useMemo(() => {
     const relevant = orders.filter(o => {
+      if (o.status.startsWith('PURCHASE_')) return false;
       if (!activeWh || activeWh === 'ALL') return true;
       return o.warehouseCode === activeWh;
     });
 
     const total = relevant.length;
     const pending = relevant.filter(o => o.status === 'PENDING').length;
-    const receiving = relevant.filter(o => o.status === 'RECEIVING').length;
+    const receiving = relevant.filter(o => ['RECEIVING','RETURN_INSPECTION'].includes(o.status)).length;
     const qc = relevant.filter(o => o.status === 'QUALITY_CHECK').length;
     const storing = relevant.filter(o => o.status === 'STORING').length;
     const completed = relevant.filter(o => o.status === 'COMPLETED' || o.status === 'STORED').length;
@@ -411,7 +439,8 @@ const InboundOrders: React.FC = () => {
 
   const renderStepper = (status: string, isTransfer?: boolean) => {
     const isOrderDone = status === 'COMPLETED' || status === 'STORED';
-    const activeSteps = isTransfer ? TRANSFER_STEPS : STEPS;
+    const activeSteps = isTransfer ? TRANSFER_STEPS :
+      selectedOrder && detectInboundClassification(selectedOrder) === 'HANG_TRA_LAI' ? RETURN_STEPS : STEPS;
     const maxIdx = activeSteps.length - 1;
     const currentIndex = isOrderDone ? maxIdx : activeSteps.findIndex(s => s.key === (status === 'POSTING' ? 'STORING' : status));
     const progressPercent = maxIdx > 0 ? (Math.max(0, currentIndex) / maxIdx) * 100 : 0;
@@ -540,7 +569,7 @@ const InboundOrders: React.FC = () => {
             style={{ padding: '9px 16px', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, fontSize: '0.85rem' }} 
             onClick={() => setShowCreateModal(true)}
           >
-            <Plus size={16} /> Tạo Yêu Cầu Nhập Kho
+            <Plus size={16} /> {inboundTypeFilter === 'ALL' ? 'Nhận hàng tại kho' : 'Tạo phiếu · ' + INBOUND_TYPE_CONFIG[inboundTypeFilter as InboundTransactionType].label}
           </button>
 
           <button
@@ -627,9 +656,13 @@ const InboundOrders: React.FC = () => {
               { key: 'ALL', label: 'Tất cả trạng thái' },
               { key: 'PENDING', label: 'Chờ nhận' },
               { key: 'RECEIVING', label: 'Đang nhận' },
+              { key: 'RETURN_INSPECTION', label: 'Kiểm hàng trả' },
               { key: 'QUALITY_CHECK', label: 'Kiểm định (QC)' },
               { key: 'STORING', label: 'Đang lưu kho' },
               { key: 'POSTING', label: 'Chờ ghi tồn' },
+              { key:'PURCHASE_OPEN', label:'Đơn mua mở' },
+              { key:'PURCHASE_CLOSED', label:'Đơn mua đã chốt' },
+              { key:'QUARANTINED', label:'Cách ly chờ duyệt' },
               { key: 'REJECTION_PENDING', label: 'Chờ trả/hủy' },
               { key: 'REJECTED', label: 'Từ chối' },
               { key: 'STORED', label: 'Đã lưu kho' },
@@ -845,10 +878,11 @@ const InboundOrders: React.FC = () => {
                             style={{ height: '30px', padding: '0 12px', fontSize: '12px', fontWeight: 500, whiteSpace: 'nowrap', borderRadius: '6px' }} 
                             onClick={() => setSelectedOrderId(o.id)}
                           >
-                            Chi tiết
+                            {o.status==='PURCHASE_OPEN' ? 'Nhận theo đợt' : o.status==='PENDING' ? 'Nhận hàng'
+                              : o.status==='QUARANTINED' ? 'Xem cách ly' : 'Chi tiết'}
                           </button>
-                          <button 
-                            style={{ 
+                          {!o.status.startsWith('PURCHASE_') && <button
+                            style={{
                               height: '30px',
                               padding: '0 12px', fontSize: '12px', fontWeight: 600, 
                               background: '#f0fdfa', color: '#0f766e', 
@@ -861,7 +895,7 @@ const InboundOrders: React.FC = () => {
                           >
                             <Printer size={13} />
                             <span>In Phiếu 01-VT</span>
-                          </button>
+                          </button>}
                         </div>
                       </td>
                     </tr>
@@ -926,9 +960,9 @@ const InboundOrders: React.FC = () => {
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                   <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: '#0f172a', margin: 0 }}>
-                    Chi tiết phiếu nhập: {selectedOrder.orderCode}
+                    {selectedOrder.status.startsWith('PURCHASE_') ? 'Đơn mua' : 'Phiếu nhập'} · {selectedOrder.orderCode}
                   </h3>
-                  <button
+                  {!selectedOrder.status.startsWith('PURCHASE_') && <button
                     onClick={() => setReceiptOrder(selectedOrder)}
                     style={{
                       display: 'flex', alignItems: 'center', gap: '5px',
@@ -939,7 +973,7 @@ const InboundOrders: React.FC = () => {
                     }}
                   >
                     <Printer size={14} /> Mẫu số 01 - VT
-                  </button>
+                  </button>}
                 </div>
                 <p className="text-muted text-sm" style={{ marginTop: '4px' }}>
                   Đơn vị giao <b>{selectedOrder.supplierName}</b> {selectedOrder.invoiceNumber && ' · Chứng từ ' + selectedOrder.invoiceNumber}
@@ -954,7 +988,7 @@ const InboundOrders: React.FC = () => {
               const isTransfer = selectedOrder.orderCode.startsWith('TRF-IMP-');
               return (
                 <>
-                  {renderStepper(selectedOrder.status, isTransfer)}
+                  {!selectedOrder.status.startsWith('PURCHASE_') && renderStepper(selectedOrder.status, isTransfer)}
 
                   {isTransfer && (
                     <div style={{
@@ -980,7 +1014,15 @@ const InboundOrders: React.FC = () => {
               );
             })()}
 
-            <ReceiptWorkflow order={selectedOrder} inventoryUrl={INVENTORY_API} save={saveReceipt}
+            <ReceiptWorkflow role={user?.role} twin order={selectedOrder}
+              locate={async (shelfCode,productName,chirp)=>{
+                const response = await fetch(getApiHost(3002)+'/api/iot/shelf/'+(chirp?'chirp':'locate'),{
+                  method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+token},
+                  body:JSON.stringify({warehouseCode:selectedOrder.warehouseCode,shelfCode,productName,orderId:selectedOrder.orderCode})
+                });
+                const data=await response.json();
+                if (!response.ok || !data.success) throw Error(data.message || 'Không kết nối được kệ.');
+              }} inventoryUrl={INVENTORY_API} save={saveReceipt}
               scan={onResult=>{setScanResult(()=>onResult);setShowScanner(true);}} />
           </div>
         </div>
@@ -996,12 +1038,14 @@ const InboundOrders: React.FC = () => {
 
       {/* Create Inbound Modal (Manual & CSV Upload with Searchable Combobox) */}
       <CreateInboundModal
+        initialData={auditDraft}
+        initialKind={inboundTypeFilter === 'ALL' ? undefined : inboundTypeFilter as InboundTransactionType}
         isOpen={showCreateModal}
-        onClose={() => setShowCreateModal(false)}
+        onClose={() => {setShowCreateModal(false); setAuditDraft(undefined);}}
         onSuccess={(newOrder) => {
           setOrders(prev => [newOrder, ...prev.filter(o=>o.id!==newOrder.id)]);
           setSelectedOrderId(newOrder.id);
-          showToast('Tạo yêu cầu nhập kho thành công.', 'success');
+          showToast(newOrder.status === 'PURCHASE_OPEN' ? 'Đã lập đơn đặt mua.' : 'Đã ghi giờ nhận hàng. Tiếp tục kiểm đếm.', 'success');
         }}
         token={token}
         user={user}

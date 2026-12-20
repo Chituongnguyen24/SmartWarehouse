@@ -229,7 +229,6 @@ const TransportOptimization = () => {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({ confirmedBy: user?.name || 'Tài xế Võ Thanh Tùng' })
       });
 
       if (res.ok) {

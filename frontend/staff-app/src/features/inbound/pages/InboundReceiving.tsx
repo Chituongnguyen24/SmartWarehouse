@@ -83,13 +83,13 @@ export const InboundReceiving: React.FC = () => {
       }
       const data = await fetchInboundOrdersApi(warehouse);
       if (Array.isArray(data) && data.length > 0) {
-        const mapped: EnrichedInbound[] = data.map((d: any) => {
+        const mapped: EnrichedInbound[] = data.filter((d:any)=>!d.status.startsWith('PURCHASE_')).map((d: any) => {
           const items = d.items || [];
           const discrepancy = items.some((i: any) => i.receivedQuantity != null &&
             (i.expectedQuantity !== i.receivedQuantity || (i.acceptedQuantity != null && i.receivedQuantity !== i.acceptedQuantity)));
           return {
             ...d, items, itemsCount: items.length,
-            riskLevel: d.status === 'REJECTED' ? 'CRITICAL' : (['POSTING','REJECTION_PENDING'].includes(d.status) || discrepancy) ? 'RISK' : 'NORMAL',
+            riskLevel: ['REJECTED','QUARANTINED'].includes(d.status) ? 'CRITICAL' : (['POSTING','REJECTION_PENDING'].includes(d.status) || discrepancy) ? 'RISK' : 'NORMAL',
             riskReason: d.rejectionReason || (discrepancy ? 'Có chênh lệch kiểm đếm' : ''),
             temperatureRequired: d.measuredTemperature != null ? d.measuredTemperature + ' °C' : 'Chưa đo nhiệt độ',
           };
@@ -325,7 +325,7 @@ export const InboundReceiving: React.FC = () => {
               <button type="button" aria-label="Đóng" onClick={()=>setSelectedInbound(null)}><X size={20}/></button>
             </div>
             {notice && <p role="status">{notice}</p>}
-            <ReceiptWorkflow order={selectedInbound} inventoryUrl={API_URLS.INVENTORY}
+            <ReceiptWorkflow role={user?.role} order={selectedInbound} inventoryUrl={API_URLS.INVENTORY}
               save={saveReceipt} scan={cb=>setScanResult(()=>cb)}
               locate={async (shelfCode,productName,chirp)=>{
                 const warehouseCode=selectedInbound.warehouseCode;
@@ -436,7 +436,7 @@ export const InboundReceiving: React.FC = () => {
                         boxShadow: '0 2px 6px rgba(0,0,0,0.1)',
                       }}
                     >
-                      {it.status === 'REJECTION_PENDING' ? 'Thử lại trả/hủy' : it.status === 'POSTING' ? 'Thử lại ghi tồn' : isReturn ? 'Nhập Hồi Kho' : isTransfer ? 'Tiếp Nhận Dock' : 'Kiểm QC'}
+                      {it.status === 'RETURN_INSPECTION' ? 'Kiểm hàng trả' : it.status === 'QUARANTINED' ? 'Cách ly chờ duyệt' : it.status === 'REJECTION_PENDING' ? 'Thử lại trả/hủy' : it.status === 'POSTING' ? 'Thử lại ghi tồn' : isReturn ? 'Nhập Hồi Kho' : isTransfer ? 'Tiếp Nhận Dock' : 'Kiểm QC'}
                     </button>
                   )}
                 </div>

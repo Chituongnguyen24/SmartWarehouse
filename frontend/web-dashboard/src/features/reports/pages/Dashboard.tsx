@@ -346,7 +346,7 @@ export const Dashboard: React.FC = () => {
       }
 
       // 5. Fetch Inbound Orders
-      const inRes = await fetch(`${getApiHost(3006)}/inbound-orders?warehouseCode=${whCode}&limit=30`);
+      const inRes = await fetch(`${getApiHost(3006)}/inbound-orders?warehouseCode=${whCode}&limit=30`, {headers:{Authorization:'Bearer '+token}});
       if (inRes.ok) {
         const inData = await inRes.json();
         const pendingInbound = Array.isArray(inData)

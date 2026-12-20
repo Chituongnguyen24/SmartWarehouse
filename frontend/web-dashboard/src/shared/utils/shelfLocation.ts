@@ -8,6 +8,8 @@
 export function resolveRackCode(rawLoc?: string, zone?: string): string | null {
   const raw = String(rawLoc || '').toUpperCase().trim();
   if (!raw) return null;
+  const bin = /^WH-\d+_(CL|FR|DR)-([A-Z])-\d+$/.exec(raw);
+  if (bin) return ({CL:'A',FR:'B',DR:'C'}[bin[1]] || '') + (bin[2].charCodeAt(0)-64);
 
   // 1. Dạng prefix khu vực + shelf-N (vd: cold-shelf-03, cool-shelf-2, frozen-shelf-04, dry-shelf-1)
   const coldMatch = raw.match(/(?:COOL|CLD|COLD|KHO\s*MÁT|LẠNH)[-_ ]*SHELF[-_ ]*0?(\d+)/i);

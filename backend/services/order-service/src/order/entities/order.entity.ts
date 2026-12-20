@@ -99,6 +99,24 @@ export class Order {
   @Column({ nullable: true })
   podSignature: string; // Chữ ký điện tử hoặc mã OTP nhận hàng
 
+  @Column({ type: 'uuid', nullable: true })
+  reservationId: string;
+
+  @Column({ nullable: true })
+  restockStatus: string;
+
+  @Column({ nullable: true })
+  refundStatus: string;
+
+  @Column({ type: 'decimal', precision: 12, scale: 2, nullable: true })
+  refundAmount: number;
+
+  @Column({ nullable: true })
+  refundReference: string;
+
+  @Column({ type: 'timestamp', nullable: true })
+  refundedAt: Date;
+
   // CANCELLATION FIELDS
   @Column({ name: 'cancel_reason', nullable: true })
   cancelReason: string;
