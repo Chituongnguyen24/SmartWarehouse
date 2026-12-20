@@ -36,7 +36,7 @@ echo ">> [3/4] Áp dụng cấu hình Nginx Reverse Proxy & Chứng chỉ SSL...
 sudo cp nginx.ec2.conf /etc/nginx/sites-available/sfwms.conf
 sudo ln -sf /etc/nginx/sites-available/sfwms.conf /etc/nginx/sites-enabled/sfwms.conf
 sudo rm -f /etc/nginx/sites-enabled/default
-sudo certbot --nginx -d smartwarehouse-kltn.duckdns.org --non-interactive --agree-tos --redirect 2>/dev/null || true
+sudo certbot --nginx -d ctmart.click -d www.ctmart.click --non-interactive --agree-tos --redirect 2>/dev/null || true
 sudo nginx -t && sudo systemctl reload nginx
 
 echo ">> [4/4] Khởi động lại các tiến trình PM2..."
@@ -46,7 +46,7 @@ pm2 save
 echo ""
 echo ">> =================================================================="
 echo ">> CẬP NHẬT HOÀN TẤT THÀNH CÔNG!"
-echo ">> Web Dashboard (Quản trị): http://smartwarehouse-kltn.duckdns.org"
-echo ">> Staff App (Nhân viên): http://smartwarehouse-kltn.duckdns.org/staff/"
+echo ">> Web Dashboard (Quản trị): https://ctmart.click"
+echo ">> Staff App (Nhân viên): https://ctmart.click/staff/"
 echo ">> =================================================================="
 pm2 status
