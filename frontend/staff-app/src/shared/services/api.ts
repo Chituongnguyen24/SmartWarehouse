@@ -58,6 +58,7 @@ export interface ApiLot {
   productName?: string;
   quantity: number;
   remainingQty?: number;
+  reservedQty?: number;
   location?: string;
   zone?: string;
   expiryDate?: string;
@@ -101,8 +102,7 @@ export const fetchOutboundOrders = async (warehouseCodeOrToken?: string | null, 
     const data = await res.json();
     return Array.isArray(data) ? data : data.data || [];
   } catch (err) {
-    console.warn('[API ERROR] Using local fallback for outbound orders:', url, err);
-    return [];
+    throw err;
   }
 };
 
@@ -279,39 +279,24 @@ export const fetchPickingTasksApi = async (warehouseCode?: string): Promise<Pick
   }
 };
 
-// Step 1 -> Step 2: Confirm Picking (Moves order to PACKED status in DB without deducting inventory stock)
-export const confirmPickingApi = async (orderId: string, token?: string | null) => {
-  try {
-    const res = await fetch(`${API_URLS.OUTBOUND}/outbound-orders/${orderId}/confirm-picking`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token || currentAuthToken ? { Authorization: `Bearer ${token || currentAuthToken}` } : {}),
-      },
-    });
-    if (res.ok) return await res.json();
-  } catch (e) {
-    console.warn('confirmPickingApi network error:', e);
-  }
-  return { success: true };
-};
+export const confirmPickingApi = (id: string, token?: string | null) =>
+  submitOutboundAction(id, 'confirm-picking', undefined, token);
 
-// Cancel Order & Restock to shelf
-export const cancelOutboundOrderApi = async (orderId: string, token?: string | null) => {
-  try {
-    const res = await fetch(`${API_URLS.OUTBOUND}/outbound-orders/${orderId}/cancel`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token || currentAuthToken ? { Authorization: `Bearer ${token || currentAuthToken}` } : {}),
-      },
-    });
-    if (res.ok) return await res.json();
-  } catch (e) {
-    console.warn('cancelOutboundOrderApi network error:', e);
-  }
-  return { success: true };
-};
+async function submitOutboundAction(orderId: string, action: string, body?: object, token?: string | null) {
+  const auth = token || currentAuthToken;
+  const res = await fetch(`${API_URLS.OUTBOUND}/outbound-orders/${encodeURIComponent(orderId)}/${action}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...(auth ? { Authorization: `Bearer ${auth}` } : {}) },
+    body: body && JSON.stringify(body),
+  });
+  const result = await res.json().catch(() => null);
+  if (!res.ok || result?.id !== orderId) throw new Error(result?.message || 'Máy chủ chưa xác nhận thao tác.');
+  return result;
+}
+
+export const cancelOutboundOrderApi = (id: string, token?: string | null, returnedToShelf = false) =>
+  submitOutboundAction(id, 'cancel', { returnedToShelf }, token);
+export const shipOutboundOrder = (id: string) => submitOutboundAction(id, 'ship');
 
 export const fetchPackingOrdersApi = async (warehouseCode?: string, token?: string | null) => {
   const orders = await fetchOutboundOrders(warehouseCode, token);

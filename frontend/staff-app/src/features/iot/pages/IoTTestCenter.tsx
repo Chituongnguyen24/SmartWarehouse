@@ -1,3 +1,4 @@
+import { useAuth } from '@/features/auth';
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -43,6 +44,8 @@ import {
 } from '@/shared';
 
 export const IoTTestCenter: React.FC = () => {
+  const { user, activeWarehouse } = useAuth();
+  const warehouse = user?.warehouseCode || activeWarehouse || 'WH-006';
   const navigate = useNavigate();
 
   // Shelf state
@@ -94,11 +97,11 @@ export const IoTTestCenter: React.FC = () => {
         getIotShelvesStatusApi(),
         getIotClimateStatusApi(),
         getIotLogsApi(30),
-        fetchOutboundOrders('WH-006'),
+        fetchOutboundOrders(warehouse),
       ]);
 
       if (shelvesRes) setShelvesData(shelvesRes);
-      if (Array.isArray(ordersRes)) setIotOrders(ordersRes);
+      if (Array.isArray(ordersRes)) setIotOrders(ordersRes.filter(o => o.status === 'PICKING'));
       if (climateRes) {
         setClimateData(climateRes);
         setSimEnabled(climateRes.isSimulated || false);
@@ -113,7 +116,7 @@ export const IoTTestCenter: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [warehouse]);
 
   useEffect(() => {
     refreshAll();
@@ -132,7 +135,7 @@ export const IoTTestCenter: React.FC = () => {
       isAdvancingRef.current = true;
       try {
         const res = await locateShelfIotApi({
-          warehouseCode: order.warehouseCode || 'WH-006',
+          warehouseCode: order.warehouseCode || warehouse,
           shelfCode,
           slotCode: item.slotId || `${shelfCode}-01`,
           productName: item.productName,
@@ -196,7 +199,7 @@ export const IoTTestCenter: React.FC = () => {
 
       try {
         if (manualStop) {
-          await stopShelfIotApi({ warehouseCode: 'WH-006', shelfCode: session.shelfCode }).catch(() => {});
+          await stopShelfIotApi({ warehouseCode: warehouse, shelfCode: session.shelfCode }).catch(() => {});
         }
         const currentOrd = iotOrdersRef.current.find(o => o.id === session.orderId);
         if (!currentOrd) {
@@ -212,10 +215,10 @@ export const IoTTestCenter: React.FC = () => {
           ...currentOrd,
           items: updatedItems,
         };
-        setIotOrders(prev => prev.map(o => (o.id === currentOrd.id ? updatedOrd : o)));
         await updatePickedItemsApi(currentOrd.id, [
           { id: session.itemId, pickedQuantity: session.qty, status: 'PICKED' },
-        ]).catch(() => {});
+        ]);
+        setIotOrders(prev => prev.map(o => (o.id === currentOrd.id ? updatedOrd : o)));
 
         const iotItems = updatedItems.filter(it => extractDemoIotShelf(it.slotId || it.location) !== null);
         const remainingIot = iotItems.filter(
@@ -230,10 +233,11 @@ export const IoTTestCenter: React.FC = () => {
           }, 650);
         } else {
           isAdvancingRef.current = false;
-          showFeedback('success', `Đã hoàn thành lấy toàn bộ sản phẩm trong đơn ${session.orderCode}!`);
+          showFeedback('success', `Đã lấy đủ các dòng hàng tại kệ IoT của đơn ${session.orderCode}!`);
           await refreshAll();
         }
-      } catch {
+      } catch (e) {
+        showFeedback('error', e instanceof Error ? e.message : 'Chưa ghi nhận lấy hàng.');
         isAdvancingRef.current = false;
       }
     },
