@@ -84,7 +84,7 @@ export const Mobile3DWarehouseView: React.FC<Props> = ({
     };
   }, [propLots, propProducts, warehouseCode]);
 
-  // Compute live 26 racks populated with DB lots
+  // Compute live racks populated with DB lots
   const populatedRacks = useMemo(() => {
     return populateRacksWithDbLots(DEFAULT_RACKS, dbLots, dbProducts, warehouseCode);
   }, [dbLots, dbProducts, warehouseCode]);
@@ -215,15 +215,15 @@ export const Mobile3DWarehouseView: React.FC<Props> = ({
     scene.add(dirLight);
 
     // Floor Plane
-    const floorGeo = new THREE.PlaneGeometry(68, 58);
+    const floorGeo = new THREE.PlaneGeometry(68, 180);
     const floorMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
-    floor.position.set(16, 0, 14);
+    floor.position.set(16, 0, 76);
     scene.add(floor);
 
-    const gridHelper = new THREE.GridHelper(68, 38, 0x334155, 0x1e293b);
-    gridHelper.position.set(16, 0.01, 14);
+    const gridHelper = new THREE.GridHelper(180, 90, 0x334155, 0x1e293b);
+    gridHelper.position.set(16, 0.01, 76);
     scene.add(gridHelper);
 
     // Main Dynamic Racks Group
@@ -318,8 +318,8 @@ export const Mobile3DWarehouseView: React.FC<Props> = ({
     // 3 Main Warehouse Zones Demarcation (COOL, FROZEN, DRY)
     const allZones = [
       { id: 'COOL', name: 'KHO MÁT (0-4°C)', x: -2, z: 14, w: 15, d: 36, color: '#10b981', labelBg: '#047857' },
-      { id: 'FROZEN', name: 'ĐÔNG LẠNH (-18°C)', x: 16, z: 14, w: 15, d: 36, color: '#06b6d4', labelBg: '#0369a1' },
-      { id: 'DRY', name: 'KHO KHÔ (+25°C)', x: 34, z: 14, w: 17, d: 36, color: '#f59e0b', labelBg: '#b45309' },
+      { id: 'FROZEN', name: 'ĐÔNG LẠNH (-18°C)', x: 16, z: 79, w: 15, d: 166, color: '#06b6d4', labelBg: '#0369a1' },
+      { id: 'DRY', name: 'KHO KHÔ (+25°C)', x: 34, z: 79, w: 17, d: 166, color: '#f59e0b', labelBg: '#b45309' },
     ];
 
     const activeZones = selectedZone === 'ALL' ? allZones : allZones.filter((z) => z.id === selectedZone);
@@ -346,8 +346,10 @@ export const Mobile3DWarehouseView: React.FC<Props> = ({
     });
 
     const activeCenter = activeZones.length === 1
-      ? new THREE.Vector3(activeZones[0].x, 2.0, 14)
-      : new THREE.Vector3(16, 2.0, 14);
+      ? new THREE.Vector3(activeZones[0].x, 2.0, activeZones[0].z)
+      : new THREE.Vector3(16, 2.0, 76);
+
+    if (!currentTarget) sphericalCoords.current.radius = selectedZone === 'COOL' ? 42 : 220;
 
     // Start Dispatch Dock / Entrance (Anchored to active zone)
     const dockX = activeZones.length === 1 ? activeZones[0].x : 16;
@@ -698,7 +700,7 @@ export const Mobile3DWarehouseView: React.FC<Props> = ({
 
       sphericalCoords.current.radius = Math.max(
         10,
-        Math.min(65, sphericalCoords.current.radius + pinchDelta)
+        Math.min(280, sphericalCoords.current.radius + pinchDelta)
       );
       touchStartDist.current = currentDist;
     }
@@ -863,7 +865,7 @@ export const Mobile3DWarehouseView: React.FC<Props> = ({
         >
           <button
             onClick={() => {
-              sphericalCoords.current = { radius: 38, theta: Math.PI / 4, phi: Math.PI / 3.2 };
+              sphericalCoords.current = { radius: selectedZone === 'COOL' ? 42 : 220, theta: Math.PI / 4, phi: Math.PI / 3.2 };
             }}
             style={{
               padding: '5px 8px',
@@ -907,7 +909,7 @@ export const Mobile3DWarehouseView: React.FC<Props> = ({
 
           <button
             onClick={() => {
-              sphericalCoords.current = { radius: 48, theta: 0, phi: 0.05 };
+              sphericalCoords.current = { radius: selectedZone === 'COOL' ? 48 : 230, theta: 0, phi: 0.05 };
             }}
             style={{
               padding: '5px 8px',
@@ -961,7 +963,7 @@ export const Mobile3DWarehouseView: React.FC<Props> = ({
           </button>
           <button
             onClick={() => {
-              sphericalCoords.current.radius = Math.min(65, sphericalCoords.current.radius + 5);
+              sphericalCoords.current.radius = Math.min(280, sphericalCoords.current.radius + 5);
             }}
             style={{
               width: '28px',

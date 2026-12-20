@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   PackageCheck,
   Snowflake,
@@ -34,7 +34,6 @@ import {
   cancelOutboundOrderApi,
   updateOutboundStatus,
   ApiOutboundOrder,
-  API_URLS,
 } from '@/shared';
 import { useStaffWebSocket } from '@/features/dashboard';
 import { useAuth } from '@/features/auth';
@@ -152,12 +151,12 @@ const formatShelfLocation = (rawLoc?: string, zone?: string, fallbackIdx: number
 };
 
 export const PackingStation: React.FC = () => {
-  const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const targetOrderId = searchParams.get('orderId');
 
-  const { user } = useAuth();
+  const { user, activeWarehouse } = useAuth();
+  const warehouse = user?.warehouseCode || activeWarehouse || 'WH-006';
   const { isConnected, activeLocks, lockOrder, unlockOrder, lastEvent } = useStaffWebSocket();
 
   const [orders, setOrders] = useState<PackOrder[]>([]);
@@ -186,82 +185,11 @@ export const PackingStation: React.FC = () => {
   // Load Real Data from Backend Outbound Service
   const loadLivePackingOrders = useCallback(async (keepSelected: boolean = true) => {
     try {
-      const allOrders = await fetchOutboundOrders();
-      
-      const isOrderReadyForPacking = (ord: any) => {
-        const s = (ord.status || '').toUpperCase();
-        // Tuyệt đối loại bỏ các đơn đã hủy, giao thất bại hoặc đã hoàn kho (kể cả khi còn lưu localStorage)
-        if (['CANCELLED', 'CANCELED', 'RETURNED', 'RETURN_TO_WAREHOUSE', 'FAILED_DELIVERY'].includes(s)) {
-          try {
-            localStorage.removeItem(`citymart_order_ready_pack_${ord.id}`);
-            localStorage.removeItem(`citymart_order_ready_pack_${ord.orderCode}`);
-            localStorage.removeItem(`citymart_order_packed_${ord.id}`);
-            localStorage.removeItem(`citymart_order_packed_${ord.orderCode}`);
-          } catch {}
-          return false;
-        }
-        // If already packed/shipped/confirmed/ready for delivery
-        if (['PACKED', 'CONFIRMED', 'SHIPPED', 'DELIVERED', 'COMPLETED', 'READY_FOR_DELIVERY'].includes(s)) return true;
-        // If status is explicitly PICKED or PACKING
-        if (s === 'PICKED' || s === 'PACKING' || s === 'READY_FOR_PACKING') return true;
-        // If explicitly transferred or packed in current browser session
-        if (localStorage.getItem(`citymart_order_ready_pack_${ord.id}`) === 'true') return true;
-        if (localStorage.getItem(`citymart_order_ready_pack_${ord.orderCode}`) === 'true') return true;
-        if (localStorage.getItem(`citymart_order_packed_${ord.id}`) === 'true') return true;
-        if (localStorage.getItem(`citymart_order_packed_${ord.orderCode}`) === 'true') return true;
-        // If targeted via URL param
-        if (targetOrderId && (ord.id === targetOrderId || ord.orderCode === targetOrderId)) return true;
-        // If all items in this order have been picked
-        if (Array.isArray(ord.items) && ord.items.length > 0) {
-          const allPicked = ord.items.every((it: any) => Number(it.pickedQuantity || 0) >= Number(it.quantity || it.requestedQuantity || 1) && Number(it.quantity || it.requestedQuantity || 1) > 0);
-          if (allPicked) return true;
-        }
-        return false;
-      };
-
-      const packingReadyOrders = allOrders.filter(isOrderReadyForPacking);
-
-      // Map outbound orders that are ready with their packaging properties
+      const allOrders = await fetchOutboundOrders(warehouse);
+      const packingReadyOrders = allOrders.filter(o => ['PACKING','PACKED'].includes(o.status))
+        .sort((a,b) => a.createdAt.localeCompare(b.createdAt));
       const mapped: PackOrder[] = packingReadyOrders.map(ord => {
-        // Đồng bộ toàn bộ sản phẩm đã nhặt từ PickingWave qua navigation state
-        const stateItems: any[] = (location.state as any)?.items || [];
-        const stateOrder: any = (location.state as any)?.order;
-        const isTargetStateOrder = (stateOrder && (stateOrder.id === ord.id || stateOrder.orderCode === ord.orderCode)) ||
-                                   (targetOrderId && (targetOrderId === ord.id || targetOrderId === ord.orderCode));
-
-        const matchingStateItems = stateItems.filter((si: any) => 
-          (si.orderId && (si.orderId === ord.id || si.orderId === ord.orderCode)) ||
-          (si.orderCode && (si.orderCode === ord.id || si.orderCode === ord.orderCode)) ||
-          (isTargetStateOrder && stateItems.length > 0)
-        );
-
-        let sourceItems = (ord.items && ord.items.length > 0) ? [...ord.items] : [];
-
-        // Hợp nhất sản phẩm: đảm bảo mọi kiện hàng/mặt hàng đã nhặt đều hiển thị đầy đủ
-        if (matchingStateItems.length > 0) {
-          const itemMap = new Map<string, any>();
-          sourceItems.forEach((it: any) => itemMap.set(it.sku, it));
-          matchingStateItems.forEach((si: any) => {
-            if (!itemMap.has(si.sku)) {
-              itemMap.set(si.sku, {
-                sku: si.sku,
-                productName: si.productName || si.name,
-                requestedQuantity: si.quantity || si.requestedQuantity || 1,
-                pickedQuantity: si.pickedQuantity || si.quantity || 1,
-                slotId: si.shelfLocation,
-                zone: si.zone,
-                lotCode: si.lotCode,
-              });
-            } else {
-              const existing = itemMap.get(si.sku);
-              if (si.pickedQuantity && (!existing.pickedQuantity || existing.pickedQuantity === 0)) {
-                existing.pickedQuantity = si.pickedQuantity;
-              }
-            }
-          });
-          sourceItems = Array.from(itemMap.values());
-        }
-
+        const sourceItems = ord.items || [];
         const mappedItems: PackItem[] = sourceItems.map((it: any, idx: number) => {
           const rawShelf = it.slotId || it.location || it.shelfLocation;
           const zm = resolveStorageZone({
@@ -277,8 +205,8 @@ export const PackingStation: React.FC = () => {
             qty: Number(it.pickedQuantity || it.quantity || (it as any).requestedQuantity || 1),
             unit: it.unit || 'Đơn vị',
             sku: it.sku,
-            lotCode: it.lotCode || 'LOT-2026',
-            shelfLocation: formatShelfLocation(rawShelf, zm.zone, idx + 1),
+            lotCode: it.lotCode || 'Chưa có mã lô',
+            shelfLocation: rawShelf || 'Chưa có vị trí',
             zone: zm.zone,
             isCold: Boolean(isCold),
           };
@@ -307,11 +235,7 @@ export const PackingStation: React.FC = () => {
           customerName: ord.requesterName || ord.destination || 'Khách Hàng CityMart',
           address: ord.destination || 'TP. Hồ Chí Minh',
           items: mappedItems,
-          isPacked: (
-            ['PACKED', 'CONFIRMED', 'SHIPPED', 'DELIVERED', 'COMPLETED', 'READY_FOR_DELIVERY'].includes((ord.status || '').toUpperCase()) ||
-            (ord.id && localStorage.getItem(`citymart_order_packed_${ord.id}`) === 'true') ||
-            (ord.orderCode && localStorage.getItem(`citymart_order_packed_${ord.orderCode}`) === 'true')
-          ),
+          isPacked: ord.status === 'PACKED',
           iceGelCount: hasCold ? autoBoxes * boxOpt.defaultIceGelsPerBox : 0,
           boxType: defaultBoxId,
           boxCount: autoBoxes,
@@ -320,9 +244,6 @@ export const PackingStation: React.FC = () => {
         };
       });
 
-      // FIFO: Đơn đặt trước được soạn và đóng gói trước
-      mapped.sort((a, b) => new Date((a as any).createdAt || 0).getTime() - new Date((b as any).createdAt || 0).getTime());
-
       setOrders(mapped);
 
       // Selection logic
@@ -330,7 +251,7 @@ export const PackingStation: React.FC = () => {
       const targetFound = selectId ? mapped.find(o => o.id === selectId || o.orderCode === selectId) : null;
       
       setSelectedOrder(prevSelected => {
-        if (targetFound) {
+        if (targetFound && targetFound.id !== prevSelected?.id) {
           initOrderPackagingState(targetFound);
           return targetFound;
         }
@@ -349,11 +270,11 @@ export const PackingStation: React.FC = () => {
         return nextSelected;
       });
     } catch (e) {
-      console.warn('loadLivePackingOrders error:', e);
+      setToastMessage('Chưa tải được danh sách đóng gói.');
     } finally {
       setIsLoading(false);
     }
-  }, [targetOrderId]);
+  }, [targetOrderId, warehouse]);
 
   // Helper to initialize packaging form when selecting an order
   const initOrderPackagingState = (o: PackOrder) => {
@@ -424,35 +345,8 @@ export const PackingStation: React.FC = () => {
 
     setIsPacking(true);
     try {
-      // Officially update status to PACKED in backend DB and broadcast to Web
-      if (selectedOrder.id) {
-        await updateOutboundStatus(selectedOrder.id, 'PACKED').catch(() => {});
-        if (selectedOrder.orderCode && selectedOrder.orderCode !== selectedOrder.id) {
-          await updateOutboundStatus(selectedOrder.orderCode, 'PACKED').catch(() => {});
-        }
-        await unlockOrder(selectedOrder.id, user?.id || 'usr-staff').catch(() => {});
-        localStorage.setItem(`citymart_order_packed_${selectedOrder.id}`, 'true');
-        if (selectedOrder.orderCode) {
-          localStorage.setItem(`citymart_order_packed_${selectedOrder.orderCode}`, 'true');
-        }
-
-        // Đồng bộ trực tiếp trạng thái PACKED sang order-service (:3004) để Web Dashboard cập nhật tức thì
-        const cleanId = selectedOrder.id.replace(/^ECOMM-/, '').replace(/^OB-/, '');
-        fetch(`${API_URLS.ORDER}/orders/sync-status/${cleanId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'PACKED' }),
-        }).catch(() => {});
-        if (selectedOrder.orderCode) {
-          const cleanCode = selectedOrder.orderCode.replace(/^ECOMM-/, '').replace(/^OB-/, '');
-          fetch(`${API_URLS.ORDER}/orders/sync-status/${cleanCode}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ status: 'PACKED' }),
-          }).catch(() => {});
-        }
-      }
-
+      await updateOutboundStatus(selectedOrder.id, 'PACKED');
+      await unlockOrder(selectedOrder.id, user?.id || 'usr-staff').catch(() => {});
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new Event('staff_badge_refresh'));
       }
@@ -475,7 +369,7 @@ export const PackingStation: React.FC = () => {
       setTimeout(() => setToastMessage(null), 4000);
     } catch (e: any) {
       console.warn('Backend packing status sync error:', e);
-      setToastMessage('Đã hoàn tất đóng gói kiện hàng!');
+      setToastMessage(e?.message || 'Chưa ghi nhận đóng gói. Vui lòng thử lại.');
       setTimeout(() => setToastMessage(null), 3500);
     } finally {
       setIsPacking(false);
@@ -509,10 +403,17 @@ export const PackingStation: React.FC = () => {
 
     if (selectedOrder.id) {
       try {
-        await cancelOutboundOrderApi(selectedOrder.id);
+        const result = await cancelOutboundOrderApi(selectedOrder.id, undefined, true);
+        if (result.status !== 'CANCELLED') {
+          setToastMessage('Đã gửi yêu cầu hủy. Đang chờ kho đối chiếu trạng thái phiếu.');
+          setShowRestockModal(false);
+          await loadLivePackingOrders();
+          return;
+        }
         await unlockOrder(selectedOrder.id, user?.id || 'usr-staff');
       } catch (e) {
-        console.warn('Sync cancel/restock status to backend DB failed:', e);
+        setToastMessage(e instanceof Error ? e.message : 'Chưa ghi nhận hoàn kho.');
+        return;
       }
     }
 
@@ -1238,32 +1139,7 @@ export const PackingStation: React.FC = () => {
                 </button>
               )}
 
-              <button
-                disabled={isLockedByOther}
-                type="button"
-                onClick={() => {
-                  setRestockedChecklist({});
-                  setShowRestockModal(true);
-                }}
-                style={{
-                  width: '100%',
-                  backgroundColor: '#fef2f2',
-                  border: '1.5px solid #fecaca',
-                  color: '#dc2626',
-                  borderRadius: '12px',
-                  padding: '10px',
-                  fontSize: '12px',
-                  fontWeight: 800,
-                  cursor: isLockedByOther ? 'not-allowed' : 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '8px',
-                }}
-              >
-                <RotateCcw size={14} color="#dc2626" />
-                <span>Hủy Đơn & Hoàn Hàng Về Kệ Cũ (Restock)</span>
-              </button>
+
             </div>
           )}
         </div>
@@ -1322,7 +1198,7 @@ export const PackingStation: React.FC = () => {
             {/* Checklist of items to return */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {selectedOrder.items.map((it, idx) => {
-                const key = `${it.sku}_${it.lotCode}`;
+                const key = `${selectedOrder.id}_${idx}`;
                 const isChecked = Boolean(restockedChecklist[key]);
                 return (
                   <div
@@ -1389,6 +1265,7 @@ export const PackingStation: React.FC = () => {
                 Đóng
               </button>
               <button
+                disabled={!selectedOrder.items.length || !selectedOrder.items.every((_, i) => restockedChecklist[`${selectedOrder.id}_${i}`])}
                 onClick={handleConfirmRestockCallback}
                 style={{
                   flex: 2,

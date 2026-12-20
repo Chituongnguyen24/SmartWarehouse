@@ -1,3 +1,4 @@
+import { receivingVisible } from '@/shared/Workflow';
 import React, { useState, useEffect, useMemo } from 'react';
 import { ReceiptWorkflow, quantities } from '../../../../../shared-inbound/ReceiptWorkflow';
 import { API_URLS } from '@/shared/services/api';
@@ -83,7 +84,7 @@ export const InboundReceiving: React.FC = () => {
       }
       const data = await fetchInboundOrdersApi(warehouse);
       if (Array.isArray(data) && data.length > 0) {
-        const mapped: EnrichedInbound[] = data.filter((d:any)=>!d.status.startsWith('PURCHASE_')).map((d: any) => {
+        const mapped: EnrichedInbound[] = data.filter((d:any)=>receivingVisible(d.status)).map((d: any) => {
           const items = d.items || [];
           const discrepancy = items.some((i: any) => i.receivedQuantity != null &&
             (i.expectedQuantity !== i.receivedQuantity || (i.acceptedQuantity != null && i.receivedQuantity !== i.acceptedQuantity)));

@@ -1,106 +1,25 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import {
-  LayoutDashboard,
-  PackageCheck,
-  Download,
-  Search,
-  Compass,
-} from 'lucide-react';
-import { fetchOutboundOrders, fetchInboundOrdersApi } from '@/shared';
-import { useStaffWebSocket } from '@/features/dashboard';
-import { useAuth } from '@/features/auth';
+import { LayoutDashboard, PackageCheck, Download, Truck, Compass } from 'lucide-react';
+import { useWorkflow } from '../Workflow';
 
 export const BottomNavBar: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, activeWarehouse } = useAuth();
-  const { lastEvent } = useStaffWebSocket();
-
-  const effectiveWhCode = user?.warehouseCode || activeWarehouse || 'WH-006';
-
-  const [packingCount, setPackingCount] = useState<number>(0);
-  const [pickingCount, setPickingCount] = useState<number>(0);
-  const [inboundCount, setInboundCount] = useState<number>(0);
-
-  const loadBadgeCounts = useCallback(async () => {
-    try {
-      const [outbounds, inbounds] = await Promise.all([
-        fetchOutboundOrders(effectiveWhCode),
-        fetchInboundOrdersApi(effectiveWhCode),
-      ]);
-
-      if (Array.isArray(outbounds)) {
-        const isReadyOrDonePacking = (ord: any) => {
-          const s = (ord.status || '').toUpperCase();
-          if (['PICKED', 'PACKING', 'PACKED', 'CONFIRMED', 'SHIPPED', 'DELIVERED', 'COMPLETED', 'CANCELLED', 'READY_FOR_DELIVERY'].includes(s)) return true;
-          if (localStorage.getItem(`citymart_order_ready_pack_${ord.id}`) === 'true') return true;
-          if (localStorage.getItem(`citymart_order_ready_pack_${ord.orderCode}`) === 'true') return true;
-          if (Array.isArray(ord.items) && ord.items.length > 0) {
-            const allPicked = ord.items.every((it: any) => {
-              const cachedPicked = localStorage.getItem(`citymart_picked_qty_${it.id}`) || localStorage.getItem(`citymart_picked_qty_${ord.orderCode}_${it.sku}`);
-              const cur = Number(it.pickedQuantity > 0 ? it.pickedQuantity : (cachedPicked ? Number(cachedPicked) : 0));
-              const exactQty = Number((it as any).requestedQuantity !== undefined ? (it as any).requestedQuantity : it.quantity || 1);
-              return cur >= exactQty && exactQty > 0;
-            });
-            if (allPicked) return true;
-          }
-          return false;
-        };
-
-        const isPackingCompleted = (ord: any) => {
-          const s = (ord.status || '').toUpperCase();
-          if (['PACKED', 'CONFIRMED', 'SHIPPED', 'DELIVERED', 'COMPLETED', 'CANCELLED', 'READY_FOR_DELIVERY'].includes(s)) return true;
-          if (localStorage.getItem(`citymart_order_packed_${ord.id}`) === 'true') return true;
-          if (localStorage.getItem(`citymart_order_packed_${ord.orderCode}`) === 'true') return true;
-          return false;
-        };
-
-        const picking = outbounds.filter(o => 
-          (o.status === 'PENDING' || o.status === 'PICKING') && !isReadyOrDonePacking(o)
-        ).length;
-
-        const pendingPacking = outbounds.filter(o => 
-          isReadyOrDonePacking(o) && !isPackingCompleted(o)
-        ).length;
-
-        setPickingCount(picking);
-        setPackingCount(pendingPacking);
-      }
-
-      if (Array.isArray(inbounds)) {
-        const pendingInbound = inbounds.filter((i: any) => i.status !== 'STORED' && i.status !== 'COMPLETED' && i.status !== 'CANCELLED').length;
-        setInboundCount(pendingInbound);
-      }
-    } catch (e) {
-      // ignore
-    }
-  }, [effectiveWhCode]);
-
-  useEffect(() => {
-    loadBadgeCounts();
-    const interval = setInterval(loadBadgeCounts, 2500);
-    const onRefreshEvent = () => loadBadgeCounts();
-    window.addEventListener('staff_badge_refresh', onRefreshEvent);
-    window.addEventListener('storage', onRefreshEvent);
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('staff_badge_refresh', onRefreshEvent);
-      window.removeEventListener('storage', onRefreshEvent);
-    };
-  }, [loadBadgeCounts, location.pathname]);
-
-  useEffect(() => {
-    if (lastEvent) {
-      loadBadgeCounts();
-    }
-  }, [lastEvent, loadBadgeCounts]);
+  const { pickingCount, packingCount, inboundCount, shippingCount } = useWorkflow();
 
   const NAV_ITEMS = [
     { path: '/', label: 'Tổng Quan', icon: <LayoutDashboard size={20} /> },
     {
+      path: '/inbound',
+      label: 'Nhập Kho',
+      icon: <Download size={20} />,
+      badge: inboundCount > 0 ? String(inboundCount) : undefined,
+      badgeColor: '#059669',
+    },
+    {
       path: '/picking',
-      label: 'Lấy Hàng',
+      label: 'Soạn hàng',
       icon: <Compass size={20} />,
       badge: pickingCount > 0 ? String(pickingCount) : undefined,
       badgeColor: '#ea580c',
@@ -112,14 +31,7 @@ export const BottomNavBar: React.FC = () => {
       badge: packingCount > 0 ? String(packingCount) : undefined,
       badgeColor: '#9333ea',
     },
-    {
-      path: '/inbound',
-      label: 'Nhập Kho',
-      icon: <Download size={20} />,
-      badge: inboundCount > 0 ? String(inboundCount) : undefined,
-      badgeColor: '#059669',
-    },
-    { path: '/lookup', label: 'Kiểm Kê', icon: <Search size={20} /> },
+    { path: '/outbound', label: 'Bàn giao', icon: <Truck size={20} />, badge: shippingCount || undefined, badgeColor: '#0f766e' },
   ];
 
   return (

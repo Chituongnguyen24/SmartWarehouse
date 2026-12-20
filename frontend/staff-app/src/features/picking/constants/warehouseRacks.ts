@@ -463,6 +463,15 @@ export const DEFAULT_RACKS: ShelfRack[] = [
   },
 ];
 
+for (const [zone, letter] of [['FROZEN', 'B'], ['DRY', 'C']] as const) {
+  const template = DEFAULT_RACKS.find(r => r.zone === zone)!;
+  const existing = DEFAULT_RACKS.filter(r => r.zone === zone).length;
+  for (let number = existing + 1; number <= 50; number++) {
+    DEFAULT_RACKS.push({ ...template, id: 'RACK-' + zone + '-' + number,
+      name: 'Kệ ' + letter + number, items: [], currentCapacity: 0, hasAlert: false });
+  }
+}
+
 /**
  * Distribute DB inventory lots and products into the 26 warehouse racks
  */
@@ -472,7 +481,7 @@ export function populateRacksWithDbLots(
   products: any[] = [],
   warehouseCode?: string
 ): ShelfRack[] {
-  if (!lots || lots.length === 0) return baseRacks;
+  if (!lots || lots.length === 0) return baseRacks.map(r => ({ ...r, items: [], currentCapacity: 0, hasAlert: false }));
 
   const productMap: Record<string, any> = {};
   products.forEach((p: any) => {
@@ -513,11 +522,9 @@ export function populateRacksWithDbLots(
       if (directRackMatch) {
         const zoneChar = directRackMatch[1].toLowerCase();
         const rackNum = parseInt(directRackMatch[2], 10);
-        const maxZoneRacks = rack.zone === 'DRY' ? 10 : 8;
+        const maxZoneRacks = zoneRacks.length;
         const mappedSubIdx = ((rackNum - 1) % maxZoneRacks);
-        if (zoneChar === expectedZoneChar && mappedSubIdx === rackSubIdx) {
-          return true;
-        }
+        return zoneChar === expectedZoneChar && mappedSubIdx === rackSubIdx;
       }
 
       // 2. Numeric shelf match (e.g. "dry-shelf-14-slot-4", "shelf-14")

@@ -833,13 +833,17 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
           setTotalNearExpiryAll(alertLots.length);
 
           // Group live lots into Racks (áp dụng thêm/sửa/xóa kệ từ DB trước khi ghép lô)
-          setRacks(prevRacks => {
+          setRacks(() => {
             const whPrefix = `${whToQuery && whToQuery !== 'ALL' ? whToQuery : 'WH-006'}:`;
             const dbMap = new Map<string, any>();
             for (const s of dbShelves) {
               const rawCode = String(s.code || '');
-              const rackId = rawCode.startsWith(whPrefix) ? rawCode.slice(whPrefix.length) : rawCode;
-              dbMap.set(rackId, s);
+              const physical = rawCode.match(/^WH-\d+_(?:(FR|DR)-([A-Z])|([BC])(\d+))$/);
+              const number = physical?.[2] ? physical[2].charCodeAt(0)-64 : Number(physical?.[4]);
+              const rackId = physical ? 'RACK-' + s.zoneType + '-' + String(number).padStart(2,'0')
+                : rawCode.startsWith(whPrefix) ? rawCode.slice(whPrefix.length) : rawCode;
+              const letter = s.zoneType === 'FROZEN' ? 'B' : 'C';
+              dbMap.set(rackId, physical ? {...s,name:'Kệ ' + letter + number} : s);
             }
 
             const zoneLabels: Record<'COOL' | 'FROZEN' | 'DRY', string> = {
@@ -853,7 +857,7 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
               DRY: '+25.5°C',
             };
 
-            let mergedRacks = prevRacks
+            let mergedRacks = DEFAULT_RACKS
               .filter(r => !dbMap.get(r.id)?.isDeleted)
               .map(r => {
                 const dbRec = dbMap.get(r.id);
@@ -867,7 +871,7 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
                 };
               });
 
-            const existingIds = new Set(prevRacks.map(r => r.id));
+            const existingIds = new Set(DEFAULT_RACKS.map(r => r.id));
             for (const [rackId, dbRec] of dbMap.entries()) {
               if (!existingIds.has(rackId) && !dbRec.isDeleted) {
                 const z = ((dbRec.zoneType || 'COOL').toUpperCase() as 'COOL' | 'FROZEN' | 'DRY');

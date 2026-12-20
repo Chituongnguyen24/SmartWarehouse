@@ -1,3 +1,4 @@
+import { WorkflowProvider } from './shared/Workflow';
 import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { BottomNavBar, GlobalNotificationBanner } from '@/shared';
@@ -84,7 +85,7 @@ export const App: React.FC = () => {
     <AuthProvider>
       <WebSocketProvider>
         <Router>
-          <AppContent />
+          <WorkflowProvider><AppContent /></WorkflowProvider>
         </Router>
       </WebSocketProvider>
     </AuthProvider>

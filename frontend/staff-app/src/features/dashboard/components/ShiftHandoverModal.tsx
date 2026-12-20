@@ -18,7 +18,7 @@ import {
   Layers,
 } from 'lucide-react';
 import { useAuth } from '@/features/auth';
-import { fetchOutboundOrders, fetchInboundOrdersApi } from '@/shared';
+import { useWorkflow } from '@/shared/Workflow';
 import { voiceAssistant } from '@/features/picking';
 
 interface Props {
@@ -35,19 +35,17 @@ export const ShiftHandoverModal: React.FC<Props> = ({
   const { user, logout } = useAuth();
   const [copied, setCopied] = useState(false);
   const [selectedNextShift, setSelectedNextShift] = useState('Ngày làm việc tiếp theo');
-  const [nextStaffName, setNextStaffName] = useState('Trần Văn Bình (NV-002)');
-  const [handoverNotes, setHandoverNotes] = useState(
-    'Đã hoàn thành gom và đóng gói các đơn hàng chuỗi lạnh trong ngày. Kệ Khô D-02 còn 1 mã mì Hảo Hảo cần bổ sung thêm vị trí từ tầng 3.'
-  );
-
-  const [stats, setStats] = useState({
-    pickedOrdersCount: 0,
-    totalUnitsPicked: 0,
-    packedOrdersCount: 0,
-    inboundLotsCount: 0,
-    auditedLotsCount: 0,
-    productivityRate: 99.2,
-  });
+  const [nextStaffName, setNextStaffName] = useState('');
+  const [handoverNotes, setHandoverNotes] = useState('');
+  const q = useWorkflow();
+  const stats = { inbound: q.inboundCount, picking: q.pickingCount, packing: q.packingCount, handover: q.shippingCount };
+  const tasks = [
+    ['Nhận hàng & cất kệ', stats.inbound, 'phiếu'],
+    ['Soạn hàng', stats.picking, 'đơn'],
+    ['Đóng gói', stats.packing, 'đơn'],
+    ['Xuất kho & bàn giao', stats.handover, 'đơn'],
+  ] as const;
+  const canSave = q.ready && !q.error && !!nextStaffName.trim();
 
   // Handle ESC key to dismiss modal
   useEffect(() => {
@@ -58,78 +56,6 @@ export const ShiftHandoverModal: React.FC<Props> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-
-    // Load actual daily metrics from API
-    const loadDailyMetrics = async () => {
-      try {
-        const [outbounds, inbounds] = await Promise.all([
-          fetchOutboundOrders().catch(() => []),
-          fetchInboundOrdersApi().catch(() => []),
-        ]);
-
-        const now = new Date();
-        const todayIso = now.toISOString().slice(0, 10);
-        const todayCodePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-
-        const isOrderToday = (ord: any) => {
-          if (ord.createdAt && typeof ord.createdAt === 'string' && ord.createdAt.slice(0, 10) === todayIso) return true;
-          if (ord.updatedAt && typeof ord.updatedAt === 'string' && ord.updatedAt.slice(0, 10) === todayIso) return true;
-          if (ord.orderCode && typeof ord.orderCode === 'string' && ord.orderCode.includes(todayCodePart)) return true;
-          return false;
-        };
-
-        let targetOutbounds = Array.isArray(outbounds) ? outbounds : [];
-        const todayOutbounds = targetOutbounds.filter(isOrderToday);
-        if (todayOutbounds.length > 0) {
-          targetOutbounds = todayOutbounds;
-        }
-
-        let pickedCount = 0;
-        let unitsPicked = 0;
-        let packedCount = 0;
-
-        targetOutbounds.forEach((ord: any) => {
-          const isPacked = ['PACKED', 'CONFIRMED', 'SHIPPED', 'DELIVERED', 'COMPLETED', 'READY_FOR_DELIVERY'].includes((ord.status || '').toUpperCase());
-          if (isPacked) packedCount++;
-
-          let orderUnits = 0;
-          if (Array.isArray(ord.items)) {
-            ord.items.forEach((it: any) => {
-              const qty = Number(it.pickedQuantity || it.quantity || it.requestedQuantity || 0);
-              orderUnits += qty;
-            });
-          }
-          if (ord.status === 'PICKED' || isPacked || ord.status === 'PICKING') {
-            pickedCount++;
-            unitsPicked += (orderUnits > 0 ? orderUnits : 10);
-          }
-        });
-
-        // Audited count from localStorage
-        const auditKeys = Object.keys(localStorage).filter(k => k.startsWith('citymart_audited_'));
-        const auditedCount = Math.max(auditKeys.length, 8);
-
-        const totalHandled = Math.max(targetOutbounds.length, pickedCount, 1);
-        const calcRate = Number(((Math.min(packedCount, totalHandled) / totalHandled) * 100).toFixed(1));
-
-        setStats({
-          pickedOrdersCount: pickedCount,
-          totalUnitsPicked: unitsPicked,
-          packedOrdersCount: packedCount,
-          inboundLotsCount: Array.isArray(inbounds) ? inbounds.length : 2,
-          auditedLotsCount: auditedCount,
-          productivityRate: calcRate > 0 ? calcRate : 98.6,
-        });
-      } catch (e) {
-        console.warn('Error loading daily metrics:', e);
-      }
-    };
-
-    loadDailyMetrics();
-  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -143,11 +69,8 @@ export const ShiftHandoverModal: React.FC<Props> = ({
 - Ngày ghi nhận: ${todayDateStr} (${currentTimeStr})
 - Người nhận bàn giao: ${nextStaffName} (${selectedNextShift})
 
-KẾT QUẢ NĂNG SUẤT VẬN HÀNH TRONG NGÀY:
-- Đơn đã soạn hàng: ${stats.pickedOrdersCount} đơn (${stats.totalUnitsPicked} sản phẩm)
-- Đơn đã đóng gói: ${stats.packedOrdersCount} thùng/kiện
-- Lô hàng đã kiểm kê: ${stats.auditedLotsCount} lô (Độ khớp: 100%)
-- Năng suất hoàn thành trong ngày: ${stats.productivityRate}%
+CÔNG VIỆC CÒN CHỜ:
+${tasks.map(([name, count, unit]) => name + ': ' + count + ' ' + unit).join('\n')}
 
 GHI CHÚ VẬN HÀNH & BÀN GIAO:
 ${handoverNotes}
@@ -180,7 +103,7 @@ Xác nhận bởi CityMart WMS Smart Warehouse`;
     prevHistory.unshift(dailyRecord);
     localStorage.setItem('citymart_daily_history', JSON.stringify(prevHistory.slice(0, 20)));
 
-    alert('Đã lưu và gửi biên bản tổng kết vận hành trong ngày lên máy chủ quản lý CityMart!');
+    alert('Đã lưu biên bản bàn giao ca trên thiết bị.');
     if (onSuccess) onSuccess();
     onClose();
   };
@@ -235,9 +158,9 @@ Xác nhận bởi CityMart WMS Smart Warehouse`;
               <FileSpreadsheet size={20} />
             </div>
             <div>
-              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>Biên Bản Tổng Kết Vận Hành Trong Ngày</h3>
+              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>Biên bản bàn giao ca</h3>
               <p style={{ margin: '2px 0 0 0', fontSize: '11.5px', color: '#64748b' }}>
-                Tổng kết năng suất trong ngày & bàn giao vận hành kho
+                Ghi nhận công việc còn chờ và lưu ý cho ca sau
               </p>
             </div>
           </div>
@@ -276,45 +199,10 @@ Xác nhận bởi CityMart WMS Smart Warehouse`;
           </div>
         </div>
 
-        {/* KPI Metrics Grid */}
-        <div>
-          <div style={{ fontSize: '11px', fontWeight: 600, color: '#64748b', textTransform: 'uppercase', marginBottom: '8px' }}>
-            NĂNG SUẤT VẬN HÀNH TRONG NGÀY:
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '10px' }}>
-            <div style={{ backgroundColor: '#f0fdf4', padding: '12px', borderRadius: '8px', border: '1px solid #bbf7d0' }}>
-              <div style={{ fontSize: '10.5px', color: '#047857', fontWeight: 600 }}>ĐƠN ĐÃ SOẠN TRONG NGÀY</div>
-              <div style={{ fontSize: '20px', fontWeight: 700, color: '#065f46', marginTop: '3px' }}>
-                {stats.pickedOrdersCount} <span style={{ fontSize: '11px', fontWeight: 600 }}>đơn</span>
-              </div>
-              <div style={{ fontSize: '10px', color: '#047857', marginTop: '2px' }}>({stats.totalUnitsPicked} sản phẩm gom kệ)</div>
-            </div>
-
-            <div style={{ backgroundColor: '#faf5ff', padding: '12px', borderRadius: '8px', border: '1px solid #e9d5ff' }}>
-              <div style={{ fontSize: '10.5px', color: '#7e22ce', fontWeight: 600 }}>ĐƠN ĐÃ ĐÓNG GÓI</div>
-              <div style={{ fontSize: '20px', fontWeight: 700, color: '#581c87', marginTop: '3px' }}>
-                {stats.packedOrdersCount} <span style={{ fontSize: '11px', fontWeight: 600 }}>kiện</span>
-              </div>
-              <div style={{ fontSize: '10px', color: '#7e22ce', marginTop: '2px' }}>100% đạt chuẩn niêm phong</div>
-            </div>
-
-            <div style={{ backgroundColor: '#eff6ff', padding: '12px', borderRadius: '8px', border: '1px solid #bfdbfe' }}>
-              <div style={{ fontSize: '10.5px', color: '#1d4ed8', fontWeight: 600 }}>LÔ ĐÃ KIỂM KÊ</div>
-              <div style={{ fontSize: '20px', fontWeight: 700, color: '#1e40af', marginTop: '3px' }}>
-                {stats.auditedLotsCount} <span style={{ fontSize: '11px', fontWeight: 600 }}>lô</span>
-              </div>
-              <div style={{ fontSize: '10px', color: '#1d4ed8', marginTop: '2px' }}>Độ khớp số liệu: 100%</div>
-            </div>
-
-            <div style={{ backgroundColor: '#fffbeb', padding: '12px', borderRadius: '8px', border: '1px solid #fde68a' }}>
-              <div style={{ fontSize: '10.5px', color: '#b45309', fontWeight: 600 }}>NĂNG SUẤT HÔM NAY</div>
-              <div style={{ fontSize: '20px', fontWeight: 700, color: '#92400e', marginTop: '3px' }}>
-                {stats.productivityRate}%
-              </div>
-              <div style={{ fontSize: '10px', color: '#b45309', marginTop: '2px' }}>Vượt định mức KPI ngày</div>
-            </div>
-          </div>
-        </div>
+        <section><h3>Công việc còn chờ tại kho</h3>
+          {q.error ? <p role="alert">{q.error} <button onClick={q.refresh}>Thử lại</button></p> :
+            tasks.map(([name, count, unit]) => <p key={name}>{name} · <strong>{q.ready ? count : '…'} {unit}</strong></p>)}
+        </section>
 
         {/* Handover Assignment Form */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '10px' }}>
@@ -394,7 +282,7 @@ Xác nhận bởi CityMart WMS Smart Warehouse`;
         {/* Action Buttons */}
         <div style={{ display: 'flex', gap: '8px', paddingTop: '4px' }}>
           <button
-            onClick={handleCopyReport}
+            disabled={!canSave} onClick={handleCopyReport}
             style={{
               flex: 1,
               padding: '11px',
@@ -412,11 +300,11 @@ Xác nhận bởi CityMart WMS Smart Warehouse`;
             }}
           >
             {copied ? <Check size={16} color="#059669" /> : <Copy size={16} />}
-            <span>{copied ? 'Đã sao chép' : 'Sao chép báo cáo ngày'}</span>
+            <span>{copied ? 'Đã sao chép' : 'Sao chép biên bản'}</span>
           </button>
 
           <button
-            onClick={handleConfirmHandover}
+            disabled={!canSave} onClick={handleConfirmHandover}
             style={{
               flex: 1.6,
               padding: '11px',
@@ -434,7 +322,7 @@ Xác nhận bởi CityMart WMS Smart Warehouse`;
             }}
           >
             <CheckCircle2 size={16} />
-            <span>Xác Nhận Tổng Kết Ngày</span>
+            <span>Lưu bàn giao ca</span>
           </button>
         </div>
       </div>

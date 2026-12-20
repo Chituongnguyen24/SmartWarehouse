@@ -373,7 +373,7 @@ export const PickingWave: React.FC = () => {
         );
 
         // Retrieve persisted picked progress from localStorage or backend
-        const currentPicked = Number(it.pickedQuantity ?? localStorage.getItem('citymart_picked_qty_' + it.id) ?? 0);
+        const currentPicked = Number(it.pickedQuantity ?? 0);
         const isItemPicked = (currentPicked >= exactQty && exactQty > 0) || (it as any).status === 'PICKED';
 
         return {
@@ -487,7 +487,7 @@ export const PickingWave: React.FC = () => {
       // Quy tắc vận hành chuẩn WMS: Chỉ hiển thị các đơn đã được Quản lý xuất kho duyệt "Tiếp Nhận & Giao Kho" (PICKING hoặc PROCESSING)
       // Đơn mới tạo ở trạng thái PENDING phải chờ Quản lý kho duyệt tiếp nhận rồi mới được lấy hàng
       const pendingOrders = orders
-        .filter(o => o.status === 'PICKING' || o.status === 'PROCESSING')
+        .filter(o => o.status === 'PICKING')
         .sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
       setAvailableOrders(pendingOrders);
 
@@ -677,13 +677,6 @@ export const PickingWave: React.FC = () => {
       )
     );
 
-    try {
-      localStorage.setItem(`citymart_picked_qty_${targetItem.id}`, String(fullQty));
-      if (targetItem.orderCode && targetItem.sku) {
-        localStorage.setItem(`citymart_picked_qty_${targetItem.orderCode}_${targetItem.sku}`, String(fullQty));
-      }
-    } catch (e) {}
-
     const sameOrderItems = updatedOrdered.filter(
       it => it.orderId === targetItem.orderId || it.orderCode === targetItem.orderCode
     );
@@ -693,33 +686,7 @@ export const PickingWave: React.FC = () => {
     const sameOrderIotItems = sameOrderItems.filter(it => extractDemoIotShelf(it.shelfLocation) !== null);
     const remainingIotItems = sameOrderIotItems.filter(it => it.status !== 'PICKED');
 
-    if (targetItem.orderId) {
-      const targetStatus = isOrderFullyPicked ? 'PACKING' : 'PICKING';
-      updateOutboundStatus(targetItem.orderId, targetStatus).catch(() => {});
-
-      if (isOrderFullyPicked) {
-        try {
-          localStorage.setItem(`citymart_order_just_transferred_${targetItem.orderId}`, 'true');
-          localStorage.setItem(`citymart_order_ready_pack_${targetItem.orderId}`, 'true');
-          if (targetItem.orderCode) {
-            localStorage.setItem(`citymart_order_just_transferred_${targetItem.orderCode}`, 'true');
-            localStorage.setItem(`citymart_order_ready_pack_${targetItem.orderCode}`, 'true');
-          }
-        } catch (e) {}
-
-        const cleanId = targetItem.orderId.replace(/^ECOMM-/, '').replace(/^OB-/, '');
-        fetch(`${API_URLS.ORDER}/orders/sync-status/${cleanId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'PACKING' }),
-        }).catch(() => {});
-
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new Event('staff_badge_refresh'));
-        }
-        setIotCompletedOrderCode(targetItem.orderCode || targetItem.orderId);
-      }
-    }
+    if (isOrderFullyPicked) setIotCompletedOrderCode(targetItem.orderCode || targetItem.orderId);
 
     return {
       isOrderFullyPicked,
@@ -790,7 +757,6 @@ export const PickingWave: React.FC = () => {
         setIotCompletedOrderCode(null);
 
         if (targetItem.orderId) {
-          updateOutboundStatus(targetItem.orderId, 'PICKING').catch(() => {});
         }
 
         voiceAssistant.playTone('LOCATE');
@@ -971,7 +937,6 @@ export const PickingWave: React.FC = () => {
 
     if (item.orderId) {
       // Immediately notify backend that picking is in progress -> status turns to PICKING (Đang gom hàng) on Web instantly
-      updateOutboundStatus(item.orderId, 'PICKING').catch(() => {});
 
       const lockSuccess = await lockOrder(item.orderId, {
         userId: user?.id || 'usr-staff',
@@ -1035,12 +1000,6 @@ export const PickingWave: React.FC = () => {
 
 
 
-    // Save to localStorage so progress is never lost even if user navigates away or reloads
-    localStorage.setItem(`citymart_picked_qty_${scanLine.id}`, String(newPickedCount));
-    if (scanLine.orderCode && scanLine.sku) {
-      localStorage.setItem(`citymart_picked_qty_${scanLine.orderCode}_${scanLine.sku}`, String(newPickedCount));
-    }
-
     if (mode === 'LOT' || (pickedQty && pickedQty >= scanLine.quantity) || newPickedCount >= scanLine.quantity) {
       setToastMessage({
         type: 'SUCCESS',
@@ -1073,41 +1032,6 @@ export const PickingWave: React.FC = () => {
       });
     }
 
-    // Check if all items in this order are now fully picked
-    const updatedOrderItems = items
-      .filter(it => it.orderId === scanLine.orderId)
-      .map(it => it.id === scanLine.id ? { ...it, pickedQuantity: newPickedCount } : it);
-    const isOrderFullyPicked = updatedOrderItems.length > 0 && updatedOrderItems.every(it => (it.pickedQuantity || 0) >= it.quantity);
-
-    // Immediately notify backend -> If fully picked: status transitions to PACKING (Đang đóng gói)
-    // If partially picked: status transitions to PICKING (Đang gom hàng)
-    if (scanLine.orderId) {
-      const targetStatus = isOrderFullyPicked ? 'PACKING' : 'PICKING';
-      updateOutboundStatus(scanLine.orderId, targetStatus).catch(err => {
-        console.warn('Live backend picking status sync error:', err);
-      });
-
-      if (isOrderFullyPicked) {
-        localStorage.setItem(`citymart_order_just_transferred_${scanLine.orderId}`, 'true');
-        localStorage.setItem(`citymart_order_ready_pack_${scanLine.orderId}`, 'true');
-        if (scanLine.orderCode) {
-          localStorage.setItem(`citymart_order_just_transferred_${scanLine.orderCode}`, 'true');
-          localStorage.setItem(`citymart_order_ready_pack_${scanLine.orderCode}`, 'true');
-        }
-
-        const cleanId = scanLine.orderId.replace(/^ECOMM-/, '').replace(/^OB-/, '');
-        fetch(`${API_URLS.ORDER}/orders/sync-status/${cleanId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'PACKING' }),
-        }).catch(() => {});
-
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new Event('staff_badge_refresh'));
-        }
-      }
-    }
-
     setTimeout(() => setToastMessage(null), 3000);
   };
 
@@ -1124,34 +1048,10 @@ export const PickingWave: React.FC = () => {
       (it.lotCode?.toLowerCase() === clean || (!isLotCode && (it.barcode?.toLowerCase() === clean || it.sku.toLowerCase() === clean))));
 
     if (matchItem) {
-      if (matchItem.status === 'PICKED') {
-        voiceAssistant.playTone('ALERT');
-        return;
-      }
-
-      // If scanned code is LOT code or matches lotCode specifically: Full pick!
-      const isLotMatch = isLotCode || (matchItem.lotCode && matchItem.lotCode.toLowerCase() === clean);
-
-      if (isLotMatch) {
-        voiceAssistant.playTone('SUCCESS');
-        setActiveScanItem(matchItem);
-        void handleScanResult(scannedCode, true, 'LOT', matchItem.quantity, matchItem);
-        setToastMessage({
-          type: 'SUCCESS',
-          text: `Đã quét Mã Lô: Lấy trọn ${matchItem.quantity} ${matchItem.unit} ${matchItem.productName}`,
-        });
-      } else {
-        const newPickedCount = Math.min(matchItem.quantity, (matchItem.pickedQuantity || 0) + 1);
-        const isDone = newPickedCount >= matchItem.quantity;
-        voiceAssistant.playTone(isDone ? 'SUCCESS' : 'BEEP');
-        setActiveScanItem(matchItem);
-        void handleScanResult(scannedCode, true, 'ITEM', newPickedCount, matchItem);
-        setToastMessage({
-          type: 'SUCCESS',
-          text: `Đã quét +1 sản phẩm: ${matchItem.productName} (${newPickedCount}/${matchItem.quantity} ${matchItem.unit})`,
-        });
-      }
-      setTimeout(() => setToastMessage(null), 3000);
+      const isLotMatch = isLotCode || matchItem.lotCode?.toLowerCase() === clean;
+      const count = isLotMatch ? matchItem.quantity : Math.min(matchItem.quantity, (matchItem.pickedQuantity || 0) + 1);
+      setActiveScanItem(matchItem);
+      void handleScanResult(scannedCode, true, isLotMatch ? 'LOT' : 'ITEM', count, matchItem);
     } else {
       voiceAssistant.playTone('ERROR');
       setToastMessage({
@@ -1164,7 +1064,7 @@ export const PickingWave: React.FC = () => {
 
   useHardwareScanner({
     onScan: handleHardwareBarcodeScan,
-    enabled: true,
+    enabled: selectedOrderId !== 'ALL',
   });
 
   // Transfer Order(s) to Packing Station (Khâu Đóng Gói)
@@ -1172,30 +1072,11 @@ export const PickingWave: React.FC = () => {
     const orderIdsToUnlock = Array.from(new Set(items.map(it => it.orderId)));
     for (const ordId of orderIdsToUnlock) {
       try {
-        await updateOutboundStatus(ordId, 'PACKING').catch(() => {});
-        const cleanId = ordId.replace(/^ECOMM-/, '').replace(/^OB-/, '');
-        fetch(`${API_URLS.ORDER}/orders/sync-status/${cleanId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'PACKING' }),
-        }).catch(() => {});
-
-        localStorage.setItem(`citymart_order_just_transferred_${ordId}`, 'true');
-        localStorage.setItem(`citymart_order_ready_pack_${ordId}`, 'true');
-        const foundOrder = availableOrders.find(o => o.id === ordId);
-        if (foundOrder?.orderCode) {
-          localStorage.setItem(`citymart_order_just_transferred_${foundOrder.orderCode}`, 'true');
-          localStorage.setItem(`citymart_order_ready_pack_${foundOrder.orderCode}`, 'true');
-          const cleanCode = foundOrder.orderCode.replace(/^ECOMM-/, '').replace(/^OB-/, '');
-          fetch(`${API_URLS.ORDER}/orders/sync-status/${cleanCode}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ status: 'PACKING' }),
-          }).catch(() => {});
-        }
+        await updateOutboundStatus(ordId, 'PACKING');
         await unlockOrder(ordId, user?.id || 'usr-staff');
       } catch (e) {
-        console.warn('Unlock/update order error:', e);
+        setToastMessage({ type: 'ERROR', text: e instanceof Error ? e.message : 'Chưa chuyển được đơn sang đóng gói.' });
+        return;
       }
     }
 
@@ -1246,6 +1127,29 @@ export const PickingWave: React.FC = () => {
     }
   };
 
+  if (selectedOrderId === 'ALL') return (
+    <main style={{padding:12,paddingBottom:90,color:'#173044'}}>
+      <h2 style={{margin:'8px 0 3px'}}>Đơn cần soạn</h2>
+      <p style={{margin:'0 0 14px',color:'#526575'}}>{effectiveWhCode} · {availableOrders.length} đơn</p>
+      {availableOrders.length === 0 && <p>{isLoading ? 'Đang tải đơn…' : 'Chưa có đơn được giao soạn.'}</p>}
+      {availableOrders.map(order => {
+        const rows = allWaveItems.filter(item => item.orderId === order.id);
+        const products = new Set(rows.map(item => item.sku)).size;
+        const picked = rows.filter(item => item.status === 'PICKED').length;
+        return <button type="button" key={order.id} onClick={() => {
+          setActiveTab('ITEMS_LIST'); setZoneFilter('ALL'); setItemFilterTab('ALL');
+          handleSelectOrderFilter(order.id);
+        }} style={{display:'flex',alignItems:'center',gap:12,width:'100%',padding:14,marginBottom:8,
+          border:'1px solid #d3e2e2',borderRadius:10,background:'#fff',textAlign:'left',color:'inherit',cursor:'pointer'}}>
+          <Boxes size={21} color="#0f766e"/>
+          <span style={{flex:1}}><strong>{order.orderCode}</strong><br/>
+            <span>{order.requesterName} · {products} mặt hàng</span></span>
+          <small>Đã lấy {picked}/{rows.length} dòng</small><ChevronRight size={16}/>
+        </button>;
+      })}
+    </main>
+  );
+
   return (
     <div style={{ padding: '12px', paddingBottom: '90px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
 
@@ -1266,38 +1170,8 @@ export const PickingWave: React.FC = () => {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flex: 1, minWidth: 0 }}>
             <Boxes size={16} color="#0f766e" style={{ flexShrink: 0 }} />
-            {availableOrders.length > 0 ? (
-              <select
-                value={selectedOrderId}
-                onChange={e => handleSelectOrderFilter(e.target.value)}
-                style={{
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '6px',
-                  padding: '4px 8px',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  color: '#0f172a',
-                  backgroundColor: '#f8fafc',
-                  maxWidth: '100%',
-                  outline: 'none',
-                  cursor: 'pointer',
-                }}
-              >
-                <option value="ALL">
-                  Toàn bộ ({allWaveItems.length} món • {availableOrders.length} đơn)
-                </option>
-                {availableOrders.map(ord => {
-                  const ordCount = allWaveItems.filter(i => i.orderId === ord.id || i.orderCode === ord.orderCode).length;
-                  return (
-                    <option key={ord.id} value={ord.id}>
-                      {ord.orderCode} ({ordCount} món)
-                    </option>
-                  );
-                })}
-              </select>
-            ) : (
-              <span style={{ fontSize: '13px', fontWeight: 600, color: '#0f172a' }}>Danh Sách Soạn Hàng</span>
-            )}
+            <button type="button" onClick={() => handleSelectOrderFilter('ALL')} style={{border:0,background:'transparent',color:'#0f766e',cursor:'pointer'}}>← Danh sách đơn</button>
+            <strong>{availableOrders.find(o => o.id === selectedOrderId)?.orderCode}</strong>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>

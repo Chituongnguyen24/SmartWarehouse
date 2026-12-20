@@ -605,7 +605,7 @@ export const StockLookup: React.FC = () => {
         ...lot,
         zone: z,
         zoneMeta,
-        remainingQty: auditRec ? auditRec.actualQty : (lot.remainingQty ?? lot.quantity ?? 0),
+        remainingQty: lot.remainingQty ?? lot.quantity ?? 0,
         lastAuditedAt,
         lastAuditedBy,
         lastAuditActualQty,
@@ -2106,10 +2106,11 @@ export const StockLookup: React.FC = () => {
                   <span style={{ fontWeight: 800, color: '#059669' }}>{selectedLot.formattedLocation}</span>
                 </div>
                 <div>
-                  <span style={{ color: '#64748b', display: 'block', fontSize: '10px', textTransform: 'uppercase', fontWeight: 800 }}>Số Lượng Tồn</span>
+                  <span style={{ color: '#64748b', display: 'block', fontSize: '10px', textTransform: 'uppercase', fontWeight: 800 }}>Tồn khả dụng</span>
                   <span style={{ fontWeight: 900, color: '#047857', fontSize: '14px' }}>
                     {(selectedLot.remainingQty ?? selectedLot.quantity ?? 0).toLocaleString()} {selectedLot.unit}
                   </span>
+                  <p>Đang giữ cho đơn · {Number(selectedLot.reservedQty || 0).toLocaleString('vi-VN')} {selectedLot.unit}</p>
                 </div>
                 <div>
                   <span style={{ color: '#64748b', display: 'block', fontSize: '10px', textTransform: 'uppercase', fontWeight: 800 }}>Điều Kiện Bảo Quản</span>
