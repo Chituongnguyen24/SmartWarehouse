@@ -53,17 +53,22 @@ export function typeOfReceipt(input: any) {
 
 export function validateHeader(input: any) {
   const type = typeOfReceipt(input);
+  const pendingDraft = input.receiveNow === false;
   ensure(textValue(input.warehouseCode) && textValue(input.supplierName), 'Chọn kho và đơn vị giao hàng.');
-  ensure(textValue(input.invoiceNumber), 'Nhập số hóa đơn hoặc chứng từ gốc.');
+  if (!pendingDraft) {
+    ensure(textValue(input.invoiceNumber), 'Nhập số hóa đơn hoặc chứng từ gốc.');
+  }
   if (type === 'NHAP_MUA_NCC') {
-    ensure(
-      textValue(input.supplierId) && textValue(input.delivererName),
-      'Chọn nhà cung cấp và nhập người giao.',
-    );
-    ensure(
-      day(input.invoiceDate) <= new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10),
-      'Ngày hóa đơn không thể ở tương lai.',
-    );
+    ensure(textValue(input.supplierId), 'Chọn nhà cung cấp.');
+    if (!pendingDraft) {
+      ensure(textValue(input.delivererName), 'Nhập tên người giao hàng.');
+    }
+    if (input.invoiceDate) {
+      ensure(
+        day(input.invoiceDate) <= new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10),
+        'Ngày hóa đơn không thể ở tương lai.',
+      );
+    }
   }
   if (type === 'DIEU_CHUYEN')
     ensure(input.supplierId && input.supplierId !== input.warehouseCode, 'Chọn kho nguồn khác kho nhận.');

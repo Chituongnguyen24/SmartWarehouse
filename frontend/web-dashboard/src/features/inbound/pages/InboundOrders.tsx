@@ -569,7 +569,7 @@ const InboundOrders: React.FC = () => {
             style={{ padding: '9px 16px', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, fontSize: '0.85rem' }} 
             onClick={() => setShowCreateModal(true)}
           >
-            <Plus size={16} /> {inboundTypeFilter === 'ALL' ? 'Nhận hàng tại kho' : 'Tạo phiếu · ' + INBOUND_TYPE_CONFIG[inboundTypeFilter as InboundTransactionType].label}
+            <Plus size={16} /> {inboundTypeFilter === 'ALL' ? 'Tạo phiếu nhập kho' : 'Tạo phiếu · ' + INBOUND_TYPE_CONFIG[inboundTypeFilter as InboundTransactionType].label}
           </button>
 
           <button
@@ -1044,8 +1044,17 @@ const InboundOrders: React.FC = () => {
         onClose={() => {setShowCreateModal(false); setAuditDraft(undefined);}}
         onSuccess={(newOrder) => {
           setOrders(prev => [newOrder, ...prev.filter(o=>o.id!==newOrder.id)]);
-          setSelectedOrderId(newOrder.id);
-          showToast(newOrder.status === 'PURCHASE_OPEN' ? 'Đã lập đơn đặt mua.' : 'Đã ghi giờ nhận hàng. Tiếp tục kiểm đếm.', 'success');
+          if (newOrder.status !== 'PENDING' && newOrder.status !== 'PURCHASE_OPEN') {
+            setSelectedOrderId(newOrder.id);
+          }
+          showToast(
+            newOrder.status === 'PURCHASE_OPEN'
+              ? 'Đã lập đơn đặt mua.'
+              : newOrder.status === 'PENDING'
+                ? 'Đã tạo phiếu nhập kho (Chờ nhận hàng).'
+                : 'Đã ghi giờ nhận hàng. Tiếp tục kiểm đếm.',
+            'success'
+          );
         }}
         token={token}
         user={user}

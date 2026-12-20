@@ -403,9 +403,50 @@ export class InventoryService implements OnModuleInit {
       { signal: AbortSignal.timeout(6000) }).catch(() => null);
     if (!result?.ok) throw new ServiceUnavailableException('Chưa lấy được danh sách ô kệ từ dịch vụ kho.');
     const slots: ReceivingSlot[] = await result.json();
-    const lots = await this.lotRepository.find({ where: [{warehouseCode, remainingQty:MoreThan(0)}, {warehouseCode, reservedQty:MoreThan(0)}], select: ['location'] });
+    const lots = await this.lotRepository.find({
+      where: [{ warehouseCode, remainingQty: MoreThan(0) }, { warehouseCode, reservedQty: MoreThan(0) }],
+      select: ['location', 'zone', 'remainingQty', 'reservedQty'],
+    });
     const occupied = new Set(lots.map(l => l.location));
-    return slots.filter(s => s.warehouseCode === warehouseCode && s.availableKg > 0 && !occupied.has(s.code));
+    const resolveRack = (rawLoc?: string, zone?: string): string | null => {
+      const raw = String(rawLoc || '').toUpperCase().trim();
+      if (!raw) return null;
+      const bin = /^WH-\d+_(CL|FR|DR)-([A-Z])-\d+$/.exec(raw);
+      if (bin) return ({ CL: 'A', FR: 'B', DR: 'C' }[bin[1]] || '') + (bin[2].charCodeAt(0) - 64);
+      const coldMatch = raw.match(/(?:COOL|CLD|COLD|KHO\s*MÁT|LẠNH)[-_ ]*SHELF[-_ ]*0?(\d+)/i);
+      if (coldMatch) return `A${((parseInt(coldMatch[1], 10) - 1) % 8) + 1}`;
+      const frozenMatch = raw.match(/(?:FROZEN|FRZ|ĐÔNG|HẦM)[-_ ]*SHELF[-_ ]*0?(\d+)/i);
+      if (frozenMatch) return `B${((parseInt(frozenMatch[1], 10) - 1) % 8) + 1}`;
+      const dryMatch = raw.match(/(?:DRY|KHO\s*KHÔ)[-_ ]*SHELF[-_ ]*0?(\d+)/i);
+      if (dryMatch) return `C${((parseInt(dryMatch[1], 10) - 1) % 10) + 1}`;
+      const direct = raw.match(/(?:^|[^A-Z0-9])(?:KỆ|KE|SHELF)?[-_ ]*([ABC])[-_ ]*0?(\d{1,2})(?=$|[^0-9])/i);
+      if (direct) return `${direct[1].toUpperCase()}${parseInt(direct[2], 10)}`;
+      const genericShelf = raw.match(/(?:^|[^A-Z0-9])SHELF[-_ ]*0?(\d+)(?=$|[^0-9])/i);
+      if (genericShelf) {
+        const n = parseInt(genericShelf[1], 10);
+        const z = (zone || '').toUpperCase();
+        if (z === 'FROZEN') return `B${((n - 1) % 8) + 1}`;
+        if (z === 'DRY') return `C${((n - 1) % 10) + 1}`;
+        return `A${((n - 1) % 8) + 1}`;
+      }
+      return null;
+    };
+    const rackUsed = new Map<string, number>();
+    for (const lot of lots) {
+      const rack = resolveRack(lot.location, lot.zone);
+      if (!rack) continue;
+      const qty = Number(lot.remainingQty || 0) + Number(lot.reservedQty || 0);
+      rackUsed.set(rack, (rackUsed.get(rack) || 0) + qty);
+    }
+    return slots
+      .filter(s => s.warehouseCode === warehouseCode && s.availableKg > 0 && !occupied.has(s.code))
+      .map(s => {
+        const rackCode = resolveRack(s.code, s.zone) || undefined;
+        const rackMaxCapacity = s.zone === 'COLD' || s.zone === 'COOL' ? 600 : 500;
+        const rackUsedQty = rackCode ? Math.round((rackUsed.get(rackCode) || 0) * 100) / 100 : 0;
+        return { ...s, rackCode, rackUsedQty, rackMaxCapacity };
+      })
+      .sort((a, b) => (a.rackUsedQty ?? 0) - (b.rackUsedQty ?? 0) || a.code.localeCompare(b.code));
   }
 
   async postReceipt(input: InventoryReceipt, operator: string) {

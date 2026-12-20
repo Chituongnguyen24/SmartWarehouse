@@ -78,6 +78,35 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
   // Shortage error banner
   const [submitting,setSubmitting] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{
+    requesterName?: string;
+    receiverPhone?: string;
+    destination?: string;
+  }>({});
+
+  const validateRequesterName = (v: string) => {
+    const t = v.trim();
+    if (!t) return 'Vui lòng nhập họ và tên người nhận.';
+    if (t.length < 2 || !/^[\p{L}\s.'-]+$/u.test(t))
+      return 'Tên phải từ 2 ký tự, chỉ gồm chữ cái và khoảng trắng.';
+    return '';
+  };
+
+  const validateReceiverPhone = (v: string) => {
+    const p = v.replace(/[\s.-]/g, '');
+    if (!p) return 'Vui lòng nhập số điện thoại.';
+    if (!/^(0|\+84)[35789]\d{8}$/.test(p))
+      return 'SĐT không hợp lệ (đúng 10 số VN, VD: 0908123456).';
+    return '';
+  };
+
+  const validateDestination = (v: string) => {
+    const t = v.trim();
+    if (!t) return 'Vui lòng nhập địa chỉ điểm đến.';
+    if (t.length < 5 || !/\p{L}/u.test(t))
+      return 'Địa chỉ phải từ 5 ký tự và có tên đường/khu vực hợp lệ.';
+    return '';
+  };
 
   // Dynamic Items List
   const [items, setItems] = useState<OutboundItemInput[]>([
@@ -293,17 +322,42 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
     reader.readAsText(file);
   };
 
-  // Submit Handler with Stock Shortage Verification
+  // Submit Handler with Stock Shortage & Input Verification
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!token || !operatorName) return setValidationError('Vui lòng đăng nhập lại để lập phiếu xuất.');
     setValidationError(null);
+
+    const trimmedName = requesterName.trim();
+    const normalizedPhone = receiverPhone.replace(/[\s.-]/g, '');
+    const trimmedDest = destination.trim();
+
+    const nameErr = validateRequesterName(requesterName);
+    const phoneErr = validateReceiverPhone(receiverPhone);
+    const destErr = validateDestination(destination);
+    setFieldErrors({ requesterName: nameErr, receiverPhone: phoneErr, destination: destErr });
+
+    if (nameErr || phoneErr || destErr) {
+      setValidationError(nameErr || phoneErr || destErr);
+      return;
+    }
 
     const finalItems = activeTab === 'FILE' && fileParsedItems.length > 0 ? fileParsedItems : items;
 
     if (!finalItems.length) {
       setValidationError('Vui lòng thêm ít nhất 1 mặt hàng xuất kho!');
       return;
+    }
+
+    for (const it of finalItems) {
+      if (!Number.isFinite(it.requestedQuantity) || it.requestedQuantity < 1) {
+        setValidationError(`Số lượng xuất của "${it.productName || it.sku}" phải lớn hơn hoặc bằng 1.`);
+        return;
+      }
+      if (!Number.isFinite(it.unitPrice) || it.unitPrice < 0) {
+        setValidationError(`Đơn giá của "${it.productName || it.sku}" không được âm.`);
+        return;
+      }
     }
 
     // 4. Check for Stock Shortages & Anomalies
@@ -333,8 +387,8 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
       const payload = {
         warehouseCode,
         warehouseId: warehouseCode,
-        requesterName,
-        destination: `${destination} (SĐT: ${receiverPhone})`,
+        requesterName: trimmedName,
+        destination: `${trimmedDest} (SĐT: ${normalizedPhone})`,
         notes: `[Lý do: ${reason}] ${notes ? '- Ghi chú: ' + notes : ''}`,
         items: finalItems.map(it => ({
           sku: it.sku,
@@ -545,10 +599,17 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                   required
                   type="text"
                   value={requesterName}
-                  onChange={e => setRequesterName(e.target.value)}
-                  placeholder="Ví dụ: Lê Chung"
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.9rem' }}
+                  onChange={e => {
+                    const val = e.target.value;
+                    setRequesterName(val);
+                    setFieldErrors(prev => ({ ...prev, requesterName: validateRequesterName(val) }));
+                  }}
+                  placeholder="VD: Nguyễn Văn An (tối thiểu 2 chữ cái)"
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: `1px solid ${fieldErrors.requesterName ? '#dc2626' : '#cbd5e1'}`, fontSize: '0.9rem' }}
                 />
+                {fieldErrors.requesterName && (
+                  <div style={{ color: '#dc2626', fontSize: '0.75rem', marginTop: '4px' }}>{fieldErrors.requesterName}</div>
+                )}
               </div>
 
               <div>
@@ -559,10 +620,17 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                   required
                   type="text"
                   value={receiverPhone}
-                  onChange={e => setReceiverPhone(e.target.value)}
-                  placeholder="0908xxxxxx"
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.9rem' }}
+                  onChange={e => {
+                    const val = e.target.value;
+                    setReceiverPhone(val);
+                    setFieldErrors(prev => ({ ...prev, receiverPhone: validateReceiverPhone(val) }));
+                  }}
+                  placeholder="VD: 0908123456 (10 số di động VN)"
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: `1px solid ${fieldErrors.receiverPhone ? '#dc2626' : '#cbd5e1'}`, fontSize: '0.9rem' }}
                 />
+                {fieldErrors.receiverPhone && (
+                  <div style={{ color: '#dc2626', fontSize: '0.75rem', marginTop: '4px' }}>{fieldErrors.receiverPhone}</div>
+                )}
               </div>
 
               <div>
@@ -589,10 +657,17 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                   required
                   type="text"
                   value={destination}
-                  onChange={e => setDestination(e.target.value)}
-                  placeholder="Số nhà, tên đường, phường/xã, quận/huyện..."
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.9rem' }}
+                  onChange={e => {
+                    const val = e.target.value;
+                    setDestination(val);
+                    setFieldErrors(prev => ({ ...prev, destination: validateDestination(val) }));
+                  }}
+                  placeholder="VD: 120 Quang Trung, P.10, Q.Gò Vấp, TP.HCM"
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: `1px solid ${fieldErrors.destination ? '#dc2626' : '#cbd5e1'}`, fontSize: '0.9rem' }}
                 />
+                {fieldErrors.destination && (
+                  <div style={{ color: '#dc2626', fontSize: '0.75rem', marginTop: '4px' }}>{fieldErrors.destination}</div>
+                )}
               </div>
 
               <div>

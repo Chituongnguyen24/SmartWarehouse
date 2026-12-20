@@ -4,6 +4,7 @@ export type CatalogProduct = {
   name: string;
   unit: string;
   storageType: string;
+  shelfLifeDays?: number | null;
 };
 export type DraftLine = {
   sku: string;
@@ -11,6 +12,7 @@ export type DraftLine = {
   price: string;
   batchNumber: string;
   expiryDate: string;
+  noExpiry?: boolean;
 };
 export const blankLine = (): DraftLine => ({
   sku: '',
@@ -18,6 +20,7 @@ export const blankLine = (): DraftLine => ({
   price: '',
   batchNumber: '',
   expiryDate: '',
+  noExpiry: false,
 });
 export const columns = ['SKU', 'SoLuong', 'DonGia', 'SoLo', 'HanSuDung'];
 export const normalize = (s: string) =>
@@ -58,13 +61,17 @@ export function csvRows(source: string) {
 
 export function checkLine(line: DraftLine, product: CatalogProduct | undefined, purchase: boolean) {
   if (!product) return 'SKU không có trong danh mục.';
-  if (!/^\d+(\.\d{1,3})?$/.test(line.quantity) || +line.quantity <= 0)
-    return 'Số lượng phải dương, tối đa 3 chữ số thập phân.';
-  if (!/^(kg|l|g|lít|lit|ml)$/i.test(product.unit) && !Number.isInteger(+line.quantity))
-    return 'Đơn vị này phải nhập số nguyên.';
+  if (!/^\d+$/.test(line.quantity) || +line.quantity <= 0)
+    return 'Số lượng phải là số nguyên dương (>= 1), không nhập số thập phân.';
+  if (+line.quantity > 999999)
+    return 'Số lượng một dòng tối đa 999.999.';
   if ((purchase && !(+line.price > 0)) || (line.price && !/^\d+$/.test(line.price)))
-    return 'Kiểm tra đơn giá theo đồng, không dùng dấu phân cách.';
-  if (line.expiryDate) {
+    return 'Đơn giá phải lớn hơn 0 và là số nguyên dương.';
+  if (line.price && +line.price > 1000000000)
+    return 'Đơn giá vượt quá giới hạn cho phép.';
+  if (line.batchNumber && !/^[A-Za-z0-9][A-Za-z0-9\-_/]{0,38}[A-Za-z0-9]$/.test(line.batchNumber.trim()))
+    return 'Số lô NSX từ 2–40 ký tự, chỉ gồm chữ, số và -, _, / (không dấu cách).';
+  if (!line.noExpiry && line.expiryDate) {
     const date = new Date(line.expiryDate);
     if (
       !Number.isFinite(+date) ||

@@ -117,12 +117,88 @@ function NewReceipt({
       : [blankLine()],
   );
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [showSuggest, setShowSuggest] = useState(false);
+  const searchWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(query);
+      if (query.trim()) setShowSuggest(true);
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  useEffect(() => {
+    const onDocClick = (ev: MouseEvent) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(ev.target as Node)) {
+        setShowSuggest(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
   const [manual, setManual] = useState(true);
   const [file, setFile] = useState('');
   const [loading, setLoading] = useState(true);
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<{
+    partner?: string;
+    reference?: string;
+    invoiceDate?: string;
+    deliveryNote?: string;
+    deliverer?: string;
+    notes?: string;
+  }>({});
+
+  const validatePartner = (v: string) => {
+    const t = v.trim();
+    if (!t) return 'Vui lòng nhập tên đối tác / bộ phận.';
+    if (t.length < 2 || !/^[\p{L}0-9\s.'-]{2,100}$/u.test(t) || !/\p{L}/u.test(t))
+      return 'Từ 2–100 ký tự, phải có chữ cái và không chứa ký tự đặc biệt.';
+    return '';
+  };
+
+  const validateNotes = (v: string) => {
+    const t = v.trim();
+    if (!t) return '';
+    if (t.length > 300) return 'Ghi chú tối đa 300 ký tự.';
+    if (!/[\p{L}0-9]/u.test(t)) return 'Ghi chú không hợp lệ.';
+    return '';
+  };
+
+  const validateReference = (v: string) => {
+    const t = v.trim();
+    if (!t) return '';
+    if (!/^[A-Za-z0-9][A-Za-z0-9\-_/.]{1,48}[A-Za-z0-9]$/.test(t) || (t.match(/\d/g) || []).length < 3)
+      return 'Số chứng từ từ 3–50 ký tự, phải có ít nhất 3 chữ số (VD: HD-2026-00123 hoặc 0000123).';
+    return '';
+  };
+
+  const validateInvoiceDate = (v: string) => {
+    if (!v) return '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v < '2020-01-01' || v > today())
+      return 'Ngày chứng từ phải từ 2020 đến hôm nay.';
+    return '';
+  };
+
+  const validateDeliveryNote = (v: string) => {
+    const t = v.trim();
+    if (!t) return '';
+    if (!/^[A-Za-z0-9][A-Za-z0-9\-_/.]{1,28}[A-Za-z0-9]$/.test(t) || (t.match(/\d/g) || []).length < 2)
+      return 'Số phiếu giao hàng từ 3–30 ký tự, có ít nhất 2 chữ số (VD: GH-01 hoặc PGH-2026-01).';
+    return '';
+  };
+
+  const validateDeliverer = (v: string) => {
+    const t = v.trim();
+    if (!t) return '';
+    if (!/^[\p{L}\s.'-]{2,80}$/u.test(t))
+      return 'Tên người giao từ 2 ký tự, không chứa số hoặc ký tự đặc biệt.';
+    return '';
+  };
   const [confirmed, setConfirmed] = useState(false);
   const submitting = useRef(false);
   const purchase = kind === 'NHAP_MUA_NCC';
@@ -134,11 +210,26 @@ function NewReceipt({
   const bySku = new Map(products.map((p) => [p.sku, p]));
   const previous = (p: CatalogProduct) => history.includes(p.id) || history.includes(p.sku);
   const outside = purchase && rows.some((r) => r.sku && bySku.has(r.sku) && !previous(bySku.get(r.sku)!));
+  const queryTokens = normalize(debouncedQuery).split(/\s+/).filter(Boolean);
   const visible = products
-    .filter(
-      (p) => (!onlyPrevious || previous(p)) && normalize(p.name + ' ' + p.sku).includes(normalize(query)),
-    )
+    .filter((p) => {
+      if (onlyPrevious && !previous(p)) return false;
+      if (!queryTokens.length) return true;
+      const hay = normalize(p.name + ' ' + p.sku);
+      return queryTokens.every((tok) => hay.includes(tok));
+    })
     .sort((a, b) => Number(previous(b)) - Number(previous(a)));
+
+  const pickProduct = (p: CatalogProduct) => {
+    const free = rows.findIndex((r) => !r.sku);
+    const next = { ...blankLine(), sku: p.sku };
+    if (free === -1) changeRows([...rows, next]);
+    else edit(free, next);
+    setQuery('');
+    setDebouncedQuery('');
+    setShowSuggest(false);
+    requestAnimationFrame(() => document.getElementById('draft-qty-' + (free < 0 ? rows.length : free))?.focus());
+  };
   const total = rows.reduce((s, r) => s + Math.round(Number(r.quantity) * Number(r.price)), 0);
   const changeRows = (r: DraftLine[]) => {
     setRows(r);
@@ -280,12 +371,53 @@ function NewReceipt({
       setError('Kiểm tra kho nhận và đơn vị giao.');
       return;
     }
+    const refErr = validateReference(reference);
+    if (refErr) {
+      setError(refErr);
+      return;
+    }
+    const invDateErr = validateInvoiceDate(invoiceDate);
+    if (invDateErr) {
+      setError(invDateErr);
+      return;
+    }
+    if (purchase) {
+      const dnErr = validateDeliveryNote(deliveryNote);
+      if (dnErr) {
+        setError(dnErr);
+        return;
+      }
+    }
+    const delivErr = validateDeliverer(deliverer);
+    if (delivErr) {
+      setError(delivErr);
+      return;
+    }
+    if (!purchase && !transfer) {
+      const pErr = validatePartner(partner);
+      if (pErr) {
+        setError(pErr);
+        return;
+      }
+    }
+    const notesErr = validateNotes(notes);
+    if (notesErr) {
+      setError(notesErr);
+      return;
+    }
+    const seenBatchKeys = new Set<string>();
     for (const [index, row] of rows.entries()) {
       const problem = checkLine(row, bySku.get(row.sku), purchase);
       if (problem) {
         setError(`Dòng ${index + 1} · ${problem}`);
         return;
       }
+      const bKey = `${row.sku}|${row.batchNumber.trim().toUpperCase()}|${row.noExpiry ? 'NONE' : row.expiryDate}`;
+      if (seenBatchKeys.has(bKey)) {
+        setError(`Dòng ${index + 1} bị trùng SKU, số lô và hạn dùng với dòng trước đó.`);
+        return;
+      }
+      seenBatchKeys.add(bKey);
     }
     submitting.current = true;
     setSaving(true);
@@ -302,9 +434,9 @@ function NewReceipt({
             ? warehouses.find((w) => w.code === supplierId)?.name
             : partner.trim(),
         delivererName: deliverer.trim(),
-        invoiceNumber: reference.trim(),
-        invoiceDate: purchase ? invoiceDate : undefined,
-        receiveNow: !purchaseOnly,
+        invoiceNumber: reference.trim() || undefined,
+        invoiceDate: purchase && invoiceDate ? invoiceDate : undefined,
+        receiveNow: false,
         notes: notes.trim(),
         deliveryNote: purchase ? deliveryNote.trim() : undefined,
         items: rows.map((i) => ({
@@ -340,13 +472,13 @@ function NewReceipt({
         className="rc-create"
         role="dialog"
         aria-modal="true"
-        aria-label="Nhận hàng tại kho"
+        aria-label="Tạo phiếu nhập kho"
         onSubmit={submit}
       >
         <header>
           <div className="rc-title-icon"><PackagePlus size={23}/></div>
           <div className="rc-heading">
-            <h2>{purchaseOnly ? 'Lập đơn đặt mua' : 'Nhận hàng tại kho'}</h2>
+            <h2>{purchaseOnly ? 'Lập đơn đặt mua' : 'Tạo phiếu nhập kho'}</h2>
             <span>{documentCode}{!purchaseOnly && ' · Mẫu 01-VT'}</span>
           </div>
           <div className="rc-operator"><UserRound size={16}/> Người lập <b>{operator?.name || operator?.email}</b></div>
@@ -444,52 +576,96 @@ function NewReceipt({
               ) : (
                 <label>
                   {kind === 'HANG_TRA_LAI' ? 'Khách trả hàng' : 'Bộ phận kiểm kê'} *
-                  <input required placeholder={kind==='HANG_TRA_LAI' ? 'Lấy từ đơn gốc hoặc nhập tên' : 'Tên bộ phận'} value={partner} onChange={(e) => setPartner(e.target.value)} />
+                  <input
+                    required
+                    placeholder={kind==='HANG_TRA_LAI' ? 'VD: Siêu thị Mini A (từ 2 ký tự)' : 'VD: Tổ kiểm kê kho (từ 2 ký tự)'}
+                    style={fieldErrors.partner ? { borderColor: '#dc2626' } : undefined}
+                    value={partner}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setPartner(val);
+                      setFieldErrors(prev => ({ ...prev, partner: validatePartner(val) }));
+                    }}
+                  />
+                  {fieldErrors.partner && <small style={{ color: '#dc2626' }}>{fieldErrors.partner}</small>}
                 </label>
               )}
               {!purchaseOnly && <>
               <div className="rc-reference">
-                <label htmlFor="rc-document">{refs[kind]} *</label>
+                <label htmlFor="rc-document">{refs[kind]}</label>
                 <div className="rc-inline">
-                  <input id="rc-document" required placeholder={kind === 'HANG_TRA_LAI' ? 'ECOMM-1234ABCD' : transfer ? 'Mã phiếu xuất' : purchase ? 'Nhập số hóa đơn' : 'Nhập số biên bản'}
-
-                    value={reference} onChange={e=>{sourceRequest.current++; setReference(e.target.value); if(kind==='HANG_TRA_LAI'){lastSource.current='';setPartner('');changeRows([blankLine()]);}}}
+                  <input id="rc-document" placeholder={kind === 'HANG_TRA_LAI' ? 'VD: OB-20261220-001' : transfer ? 'VD: PX-2026-001' : purchase ? 'VD: HD-2026-00123 (có thể bổ sung khi nhận)' : 'VD: BBKK-2026-01'}
+                    style={fieldErrors.reference ? { borderColor: '#dc2626' } : undefined}
+                    value={reference} onChange={e=>{sourceRequest.current++; const val = e.target.value; setReference(val); setFieldErrors(prev => ({ ...prev, reference: validateReference(val) })); if(kind==='HANG_TRA_LAI'){lastSource.current='';setPartner('');changeRows([blankLine()]);}}}
                     onKeyDown={e=>{if(sourceLookup && e.key==='Enter'){e.preventDefault();if(reference.trim() && !reading && !loading) void loadSource();}}}/>
                   {transfer && <button type="button" disabled={!reference.trim() || reading || loading}
                     onClick={()=>void loadSource()}><Search size={15}/>{reading ? 'Đang tải…' : 'Lấy hàng'}</button>}
                 </div>
+                {fieldErrors.reference && <small style={{ color: '#dc2626' }}>{fieldErrors.reference}</small>}
                 {kind==='HANG_TRA_LAI' && <small role="status">{reading ? 'Đang lấy thông tin đơn hàng…' : 'Nhập mã đơn để tự điền khách hàng, sản phẩm, số lượng và giá.'}</small>}
               </div>
               {purchase && (
                 <div className="rc-reference">
-                  <label htmlFor="rc-invoice">Ngày chứng từ *</label>
+                  <label htmlFor="rc-invoice">Ngày chứng từ</label>
                   <input
                     type="date"
-                    required
                     id="rc-invoice" max={today()} onInvalid={(e) => e.currentTarget.setCustomValidity('Ngày chứng từ không thể ở tương lai.')} onInput={(e) => e.currentTarget.setCustomValidity('')}
+                    style={fieldErrors.invoiceDate ? { borderColor: '#dc2626' } : undefined}
                     value={invoiceDate}
-                    onChange={(e) => setInvoiceDate(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setInvoiceDate(val);
+                      setFieldErrors(prev => ({ ...prev, invoiceDate: validateInvoiceDate(val) }));
+                    }}
                   />
+                  {fieldErrors.invoiceDate && <small style={{ color: '#dc2626' }}>{fieldErrors.invoiceDate}</small>}
                 </div>
               )}
               {purchase && (
                 <label>
                   Số phiếu giao hàng
                   <input
-                    placeholder="Khi giao nhiều đợt"
+                    placeholder="VD: GH-01 hoặc PGH-2026-01"
+                    style={fieldErrors.deliveryNote ? { borderColor: '#dc2626' } : undefined}
                     value={deliveryNote}
-                    onChange={(e) => setDeliveryNote(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDeliveryNote(val);
+                      setFieldErrors(prev => ({ ...prev, deliveryNote: validateDeliveryNote(val) }));
+                    }}
                   />
+                  {fieldErrors.deliveryNote && <small style={{ color: '#dc2626' }}>{fieldErrors.deliveryNote}</small>}
                 </label>
               )}
               </>}
               {!purchaseOnly && <label>
-                Người giao {purchase ? '*' : ''}
-                <input placeholder="Tên người giao" required={purchase} value={deliverer} onChange={(e) => setDeliverer(e.target.value)} />
+                Người giao
+                <input
+                  placeholder="VD: Trần Văn Bình (có thể bổ sung khi nhận hàng)"
+                  style={fieldErrors.deliverer ? { borderColor: '#dc2626' } : undefined}
+                  value={deliverer}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setDeliverer(val);
+                    setFieldErrors(prev => ({ ...prev, deliverer: validateDeliverer(val) }));
+                  }}
+                />
+                {fieldErrors.deliverer && <small style={{ color: '#dc2626' }}>{fieldErrors.deliverer}</small>}
               </label>}
               <label className={purchaseOnly ? undefined : "rc-wide"}>
                 Ghi chú và lý do nhập
-                <input placeholder="Nhập ghi chú nếu có" value={notes} onChange={(e) => setNotes(e.target.value)} />
+                <input
+                  placeholder="VD: Nhập bổ sung hàng tươi cuối tuần (tối đa 300 ký tự)"
+                  maxLength={300}
+                  style={fieldErrors.notes ? { borderColor: '#dc2626' } : undefined}
+                  value={notes}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setNotes(val);
+                    setFieldErrors(prev => ({ ...prev, notes: validateNotes(val) }));
+                  }}
+                />
+                {fieldErrors.notes && <small style={{ color: '#dc2626' }}>{fieldErrors.notes}</small>}
               </label>
             </div>
           </section>
@@ -532,24 +708,80 @@ function NewReceipt({
             ) : manual ? (
               <>
                 <div className="rc-tools">
-                  <div className="rc-search"><Search size={18} aria-hidden="true"/><input
-                    aria-label="Tìm sản phẩm"
-                    type="search"
-                    placeholder="Tìm sản phẩm theo tên hoặc SKU"
-                    onKeyDown={e=>{
-                      if(e.key !== 'Enter') return;
-                      e.preventDefault();
-                      const p=products.find(v=>normalize(v.sku)===normalize(query)) || (visible.length===1 ? visible[0] : undefined);
-                      if (!p) {setError('Nhập đúng SKU hoặc tìm một mặt hàng duy nhất.');return;}
-                      const free=rows.findIndex(r=>!r.sku);
-                      const next={...blankLine(),sku:p.sku};
-                      if (free===-1) changeRows([...rows,next]); else edit(free,next);
-                      setQuery('');
-                      requestAnimationFrame(()=>document.getElementById('draft-qty-'+(free<0?rows.length:free))?.focus());
-                    }}
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                  /></div>
+                  <div className="rc-search" ref={searchWrapRef} style={{ position: 'relative' }}>
+                    <Search size={18} aria-hidden="true"/>
+                    <input
+                      aria-label="Tìm sản phẩm"
+                      type="search"
+                      placeholder="Tìm tương đối theo tên hoặc SKU (VD: thit heo, sua 1l...)"
+                      onFocus={() => { if (query.trim()) setShowSuggest(true); }}
+                      onKeyDown={e => {
+                        if (e.key === 'Escape') {
+                          setShowSuggest(false);
+                          return;
+                        }
+                        if (e.key !== 'Enter') return;
+                        e.preventDefault();
+                        const p = products.find(v => normalize(v.sku) === normalize(query)) || (visible.length === 1 ? visible[0] : undefined);
+                        if (!p) { setError('Nhập đúng SKU hoặc chọn sản phẩm từ danh sách gợi ý.'); return; }
+                        pickProduct(p);
+                      }}
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                    />
+                    {showSuggest && debouncedQuery.trim() && (
+                      <div
+                        role="listbox"
+                        style={{
+                          position: 'absolute',
+                          top: 'calc(100% + 4px)',
+                          left: 0,
+                          right: 0,
+                          zIndex: 50,
+                          background: '#fff',
+                          border: '1px solid #cbd5e1',
+                          borderRadius: '10px',
+                          boxShadow: '0 10px 25px rgba(15, 23, 42, 0.12)',
+                          maxHeight: '260px',
+                          overflowY: 'auto',
+                        }}
+                      >
+                        {visible.length === 0 ? (
+                          <div style={{ padding: '10px 14px', fontSize: '0.85rem', color: '#64748b' }}>
+                            Không tìm thấy sản phẩm phù hợp với &ldquo;{debouncedQuery}&rdquo;.
+                          </div>
+                        ) : (
+                          visible.slice(0, 15).map((p) => (
+                            <button
+                              key={p.id || p.sku}
+                              type="button"
+                              onClick={() => pickProduct(p)}
+                              style={{
+                                width: '100%',
+                                textAlign: 'left',
+                                padding: '9px 14px',
+                                border: 'none',
+                                borderBottom: '1px solid #f1f5f9',
+                                background: 'transparent',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                gap: '12px',
+                              }}
+                              onMouseEnter={(e) => { e.currentTarget.style.background = '#f0fdf9'; }}
+                              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                            >
+                              <span style={{ fontWeight: 600, color: '#0f172a', fontSize: '0.88rem' }}>{p.name}</span>
+                              <span style={{ fontSize: '0.78rem', color: '#0f766e', whiteSpace: 'nowrap' }}>
+                                {p.sku} · {p.unit}
+                              </span>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
                   {purchase && history.length > 0 && (
                     <button type="button" onClick={() => setOnlyPrevious(!onlyPrevious)}>
                       {onlyPrevious ? 'Xem cả danh mục' : 'Chỉ hàng từng nhập từ NCC'}
@@ -632,36 +864,99 @@ function NewReceipt({
                               aria-label="Số lượng"
                               type="number"
                               required
-                              min="0.001" max="999999999999" step={p?.unit && /^(kg|g|l|lít|lit|ml)$/i.test(p.unit) ? '0.001' : '1'}
+                              min="1"
+                              max="999999999999"
+                              step="1"
+                              placeholder="VD: 10"
                               value={r.quantity}
-                              onChange={(e) => edit(index, { quantity: e.target.value })}
+                              onKeyDown={(e) => {
+                                if (['.', ',', 'e', 'E', '+', '-'].includes(e.key)) e.preventDefault();
+                              }}
+                              onChange={(e) => {
+                                const cleaned = e.target.value.replace(/\D/g, '').replace(/^0+/, '');
+                                edit(index, { quantity: cleaned });
+                              }}
                             />
                           </td>
                           <td data-label="Đơn giá (₫)">
                             <input
                               aria-label="Đơn giá"
-                              type="number"
+                              type="text"
+                              inputMode="numeric"
                               required={purchase}
-                              min={purchase ? 1 : 0} max="999999999999"
-                              step="1"
-                              value={r.price}
-                              onChange={(e) => edit(index, { price: e.target.value })}
+                              placeholder="VD: 150.000"
+                              value={r.price ? Number(r.price).toLocaleString('vi-VN') : ''}
+                              onChange={(e) => {
+                                const raw = e.target.value.replace(/\D/g, '').slice(0, 12);
+                                edit(index, { price: raw });
+                              }}
                             />
                           </td>
                           <td data-label="Lô nhà sản xuất">
                             <input
                               aria-label="Số lô"
+                              placeholder="VD: LOT-CP-01"
+                              style={r.batchNumber && !/^[A-Za-z0-9][A-Za-z0-9\-_/]{0,38}[A-Za-z0-9]$/.test(r.batchNumber.trim()) ? { borderColor: '#dc2626' } : undefined}
                               value={r.batchNumber}
-                              onChange={(e) => edit(index, { batchNumber: e.target.value })}
+                              onChange={(e) => edit(index, { batchNumber: e.target.value.replace(/\s+/g, '') })}
                             />
+                            {r.batchNumber && !/^[A-Za-z0-9][A-Za-z0-9\-_/]{0,38}[A-Za-z0-9]$/.test(r.batchNumber.trim()) && (
+                              <small style={{ color: '#dc2626' }}>2–40 ký tự (chữ, số, -, _, /)</small>
+                            )}
                           </td>
                           <td data-label="Hạn dùng">
                             <input
                               aria-label="Hạn dùng"
                               type="date"
-                              value={r.expiryDate}
+                              min={today()}
+                              disabled={!!r.noExpiry}
+                              style={
+                                r.noExpiry
+                                  ? { opacity: 0.45, cursor: 'not-allowed' }
+                                  : r.expiryDate && r.expiryDate <= today()
+                                    ? { borderColor: '#dc2626' }
+                                    : undefined
+                              }
+                              value={r.noExpiry ? '' : r.expiryDate}
                               onChange={(e) => edit(index, { expiryDate: e.target.value })}
                             />
+                            {!r.noExpiry && r.expiryDate && r.expiryDate <= today() && (
+                              <small style={{ color: '#dc2626', display: 'block' }}>HSD phải sau hôm nay</small>
+                            )}
+                            <label
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                fontSize: '0.75rem',
+                                color: '#475569',
+                                marginTop: '5px',
+                                cursor: 'pointer',
+                                fontWeight: 500,
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={!!r.noExpiry}
+                                style={{
+                                  width: '14px',
+                                  height: '14px',
+                                  minWidth: '14px',
+                                  padding: 0,
+                                  margin: 0,
+                                  accentColor: '#0f766e',
+                                  flexShrink: 0,
+                                }}
+                                onChange={(e) =>
+                                  edit(index, {
+                                    noExpiry: e.target.checked,
+                                    expiryDate: e.target.checked ? '' : r.expiryDate,
+                                  })
+                                }
+                              />
+                              Không có HSD
+                            </label>
                           </td>
                           <td data-label="Thành tiền">{r.quantity && r.price ? vnd(Math.round(+r.quantity * +r.price)) : '—'}</td>
                           <td data-label="">
@@ -713,7 +1008,7 @@ function NewReceipt({
                 type="submit"
                 disabled={saving || loading || reading || !rows.length || (!manual && !file)}
               >
-                <ListPlus size={17}/> {saving ? 'Đang tạo…' : purchaseOnly ? 'Lập đơn mua' : 'Nhận hàng và kiểm đếm'}
+                <ListPlus size={17}/> {saving ? 'Đang tạo…' : purchaseOnly ? 'Lập đơn mua' : 'Tạo phiếu nhập kho'}
               </button>
             </div>
           </div>

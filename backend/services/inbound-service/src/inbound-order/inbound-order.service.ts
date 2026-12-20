@@ -215,7 +215,7 @@ export class InboundOrderService {
       returnKey = createHash('sha256').update('TRANSFER:' + source.id).digest('hex');
     }
     const documentKey =
-      !purchase && transactionType === 'NHAP_MUA_NCC'
+      !purchase && transactionType === 'NHAP_MUA_NCC' && textValue(dto.invoiceNumber)
         ? createHash('sha256')
             .update(
               JSON.stringify([

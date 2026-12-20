@@ -51,7 +51,11 @@ export class StorageSlotService implements OnModuleInit {
       .andWhere("slot.status = 'EMPTY' AND slot.lotId IS NULL")
       .select('slot.code', 'code')
       .addSelect('zone.type', 'zone')
+      .addSelect('zone.name', 'zoneName')
+      .addSelect('shelf.name', 'shelfName')
       .addSelect('warehouse.code', 'warehouseCode')
+      .addSelect('slot.maxWeightKg', 'maxWeightKg')
+      .addSelect('slot.currentWeightKg', 'currentWeightKg')
       .addSelect('slot.maxWeightKg - slot.currentWeightKg', 'availableKg')
       .orderBy('slot.code', 'ASC').getRawMany();
   }

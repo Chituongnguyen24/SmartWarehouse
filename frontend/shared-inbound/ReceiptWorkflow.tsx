@@ -60,7 +60,18 @@ type Receipt = {
   transactionType?: string;
   requestedBy?: string;
 };
-type Slot = { code: string; zone: string; availableKg: number };
+type Slot = {
+  code: string;
+  zone: string;
+  zoneName?: string;
+  shelfName?: string;
+  rackCode?: string;
+  rackUsedQty?: number;
+  rackMaxCapacity?: number;
+  availableKg: number;
+  maxWeightKg?: number;
+  currentWeightKg?: number;
+};
 type Props = {
   role?: string;
   twin?: boolean;
@@ -72,7 +83,25 @@ type Props = {
 };
 
 const money = (n: number) => n.toLocaleString('vi-VN') + ' ₫';
-const zoneName: Record<string, string> = { COLD: 'Mát', FROZEN: 'Đông lạnh', DRY: 'Khô' };
+const zoneName: Record<string, string> = { COLD: 'Kho Mát', COOL: 'Kho Mát', FROZEN: 'Kho Đông', DRY: 'Kho Khô' };
+const slotZoneLabel = (s: Slot) => zoneName[s.zone?.toUpperCase()] || (s.zoneName ? s.zoneName.split(' - ')[0] : s.zone);
+const shortSlotCode = (code: string) => code.replace(/^WH-\d+_/, '');
+const slotOptionLabel = (s: Slot) => {
+  const cap =
+    s.rackUsedQty != null && s.rackMaxCapacity != null
+      ? `${s.rackUsedQty}/${s.rackMaxCapacity}`
+      : `còn ${s.availableKg} kg`;
+  return `${s.rackCode ? `Kệ ${s.rackCode} · ` : ''}${shortSlotCode(s.code)} · ${slotZoneLabel(s)} · ${cap}`;
+};
+const slotCapacity = (s: Slot) => {
+  if (s.rackUsedQty != null && s.rackMaxCapacity != null) {
+    const left = Math.max(0, Math.round((s.rackMaxCapacity - s.rackUsedQty) * 100) / 100);
+    return `Sức chứa kệ ${s.rackUsedQty}/${s.rackMaxCapacity} (còn ${left})`;
+  }
+  return s.maxWeightKg != null && s.currentWeightKg != null
+    ? `Ô còn ${s.availableKg}/${s.maxWeightKg} kg`
+    : `Ô còn ${s.availableKg} kg`;
+};
 const returnConditions: Record<string, string> = {
   INTACT: 'Đúng sản phẩm, còn nguyên niêm phong',
   OPENED: 'Đã mở niêm phong',
@@ -132,10 +161,10 @@ function Purchase({order, save}: Props) {
     }}>
       <h3>Tạo đợt nhận hàng</h3>
       <div className="rc-fields">
-        <label>Số phiếu giao<input name="deliveryNote" required /></label>
-        <label>Người giao<input name="delivererName" required /></label>
-        <label>Hóa đơn<input name="invoiceNumber" required /></label>
-        <label>Ngày hóa đơn<input name="invoiceDate" required type="date" /></label>
+        <label>Số phiếu giao *<input name="deliveryNote" required /></label>
+        <label>Người giao *<input name="delivererName" required /></label>
+        <label>Hóa đơn *<input name="invoiceNumber" required /></label>
+        <label>Ngày hóa đơn *<input name="invoiceDate" required type="date" /></label>
       </div>
       {lines.map((l,n)=><div className="rc-actions" key={n}>
         <label>{l.sku} · SL đợt này<input type="number" min="0" step="0.001" placeholder="0" value={l.qty}
@@ -192,14 +221,14 @@ function SlotMap({
       <summary>Chọn trên sơ đồ · {options.length} ô phù hợp</summary>
       {[...groups].map(([rack, slots]) => (
         <div key={rack}>
-          <strong>{rack}</strong>
+          <strong>{rack} · {slots[0]?.shelfName || (slots[0] ? slotZoneLabel(slots[0]) : '')}</strong>
           <div>
             {slots.map((s) => (
               <button
                 key={s.code}
                 type="button"
                 aria-label={s.code}
-                title={s.code + ' · ' + s.availableKg + ' kg'}
+                title={`${s.code} · ${slotZoneLabel(s)} · ${slotCapacity(s)}`}
                 aria-pressed={s.code === selected}
                 onClick={() => choose(s.code)}
               >
@@ -256,11 +285,20 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
     rows.filter(i=>i.scannedSlot && i.scannedSlot.toUpperCase()===i.assignedSlotId?.toUpperCase()).map(i=>[i.id,i.scannedSlot!])));
   const hasGoods = rows.some((i) => Number(i.receivedQuantity) > 0);
   const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+  const minMfgDate = `${Number(today.slice(0, 4)) - 5}${today.slice(4)}`;
+  const mfgError = (mfg?: string | null, exp?: string | null) => {
+    if (!mfg) return '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(mfg)) return 'Ngày sản xuất không hợp lệ.';
+    if (mfg < minMfgDate) return `Ngày sản xuất quá cũ (tối thiểu từ ${minMfgDate}).`;
+    if (mfg > today) return 'Ngày sản xuất không được ở tương lai.';
+    if (exp && mfg >= exp) return 'Ngày sản xuất phải trước hạn sử dụng.';
+    return '';
+  };
   const qualityIssue = (i: (typeof rows)[number]) => {
     if (isReturn && i.returnCondition !== 'INTACT') return i.returnCondition ? 'Cần cách ly lô hàng trả' : 'Cần kiểm đếm lại để kiểm hàng trả';
     if (!i.batchNumber?.trim() || !i.expiryDate) return 'Thiếu mã lô hoặc hạn dùng';
-    if (i.manufacturedDate && (i.manufacturedDate > today || i.manufacturedDate >= i.expiryDate))
-      return 'Ngày sản xuất không hợp lệ';
+    if (mfgError(i.manufacturedDate, i.expiryDate))
+      return mfgError(i.manufacturedDate, i.expiryDate);
     const days = (Date.parse(i.expiryDate) - Date.parse(today)) / 86400000;
     if (days < (i.minShelfLifeDays || 1)) return 'Hết hạn hoặc thiếu hạn còn lại';
     if (['COLD', 'FROZEN'].includes(i.storageType || '') && (i.minTemp == null || i.maxTemp == null))
@@ -301,6 +339,25 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
       });
     return () => abort.abort();
   }, [warehouseCode, inventoryUrl, storing, refresh]);
+
+  useEffect(() => {
+    if (!storing || loading || !slots.length) return;
+    setRows((prev) => {
+      if (!prev.some((i) => Number(i.acceptedQuantity) > 0 && !i.assignedSlotId)) return prev;
+      const used = new Set(prev.map((i) => i.assignedSlotId).filter(Boolean));
+      let changed = false;
+      const next = prev.map((i) => {
+        if (!Number(i.acceptedQuantity) || i.assignedSlotId) return i;
+        const slot = slots.find((s) => !used.has(s.code) && fits(s, i));
+        if (!slot) return i;
+        used.add(slot.code);
+        changed = true;
+        return { ...i, assignedSlotId: slot.code };
+      });
+      if (changed) setInfo('Đã tự động gợi ý ô kệ theo phân khu và sức chứa. Kiểm tra vị trí thực tế trước khi ghi sổ.');
+      return changed ? next : prev;
+    });
+  }, [storing, loading, slots]);
 
   const edit = (id: string, changes: Partial<(typeof rows)[number]>) => {
     setRows((prev) => prev.map((i) => (i.id === id ? { ...i, ...changes } : i)));
@@ -403,12 +460,17 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
         {order.checkedBy && <p>QC · {order.checkedBy}</p>}
         {order.notes && <p>{order.notes}</p>}
       </details>
+      {(receiving || inspecting || qc || storing) && (
+        <p className="rc-caption">
+          Các trường có dấu <span style={{ color: '#dc2626', fontWeight: 700 }}>*</span> là bắt buộc nhập, không được bỏ trống.
+        </p>
+      )}
       {inspecting && <p className="rc-caption">Đối chiếu đơn gốc và ghi tình trạng từng lô.</p>}
       {storing && order.transactionType==='KIEM_KE_THUA' && <p>Quản lý kho xác nhận biên bản và ghi tồn phần thừa.</p>}
       {storing && (
         <div className="rc-actions">
           <button type="button" disabled={loading || busy} onClick={suggest}>
-            Gợi ý ô trống
+            Tự động gợi ý ô phù hợp
           </button>
           <button type="button" disabled={loading || busy} onClick={() => setRefresh((x) => x + 1)}>
             {loading ? 'Đang tải…' : 'Tải lại ô kệ'}
@@ -507,37 +569,83 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
             {receiving && (
               <div className="rc-fields">
                 <label>
-                  Thực nhận ({row.unit})
+                  Thực nhận ({row.unit}) *
                   <input
                     id={'count-' + row.id}
                     type="number"
                     min="0"
-                    step={step}
+                    step="1"
                     value={row.receivedQuantity}
-                    onChange={(e) => edit(row.id, { receivedQuantity: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (['.', ',', 'e', 'E', '+', '-'].includes(e.key)) e.preventDefault();
+                    }}
+                    onChange={(e) => {
+                      const raw = e.target.value.replace(/\D/g, '');
+                      const cleaned = raw === '' ? '' : String(Number(raw));
+                      edit(row.id, { receivedQuantity: cleaned });
+                    }}
                   />
+                  {row.receivedQuantity === '' && (
+                    <small style={{ color: '#dc2626' }}>Bắt buộc nhập</small>
+                  )}
                 </label>
+                {+row.receivedQuantity < row.expectedQuantity && row.receivedQuantity !== '' && (
+                  <label style={{ gridColumn: '1 / -1' }}>
+                    Lý do chênh lệch / không nhận đủ *
+                    <input
+                      placeholder="VD: Giao thiếu, ngày sản xuất quá cũ hoặc bao bì hư hỏng"
+                      value={row.varianceReason || ''}
+                      onChange={(e) => edit(row.id, { varianceReason: e.target.value })}
+                    />
+                    {!row.varianceReason?.trim() && (
+                      <small style={{ color: '#dc2626' }}>Bắt buộc nhập khi có chênh lệch</small>
+                    )}
+                  </label>
+                )}
                 {+row.receivedQuantity > 0 && (
                   <>
                     <label>
-                      Số lô nhà sản xuất
+                      Số lô nhà sản xuất *
                       <input
+                        placeholder="VD: LOT-CP-01"
+                        style={row.batchNumber && !/^[A-Za-z0-9][A-Za-z0-9\-_/]{0,38}[A-Za-z0-9]$/.test(row.batchNumber.trim()) ? { borderColor: '#dc2626' } : undefined}
                         value={row.batchNumber || ''}
-                        onChange={(e) => edit(row.id, { batchNumber: e.target.value })}
+                        onChange={(e) => edit(row.id, { batchNumber: e.target.value.replace(/\s+/g, '') })}
                       />
+                      {!row.batchNumber?.trim() ? (
+                        <small style={{ color: '#dc2626' }}>Bắt buộc nhập</small>
+                      ) : !/^[A-Za-z0-9][A-Za-z0-9\-_/]{0,38}[A-Za-z0-9]$/.test(row.batchNumber.trim()) ? (
+                        <small style={{ color: '#dc2626' }}>2–40 ký tự (chữ, số, -, _, /)</small>
+                      ) : null}
                     </label>
                     <label>
                       Ngày sản xuất (nếu có)
-                      <input type="date" max={today} value={row.manufacturedDate}
-                        onChange={e => edit(row.id, { manufacturedDate: e.target.value })} />
-                    </label>
-                    <label>
-                      Hạn sử dụng
                       <input
                         type="date"
+                        min={minMfgDate}
+                        max={today}
+                        style={mfgError(row.manufacturedDate, row.expiryDate) ? { borderColor: '#dc2626' } : undefined}
+                        value={row.manufacturedDate}
+                        onChange={e => edit(row.id, { manufacturedDate: e.target.value })}
+                      />
+                      {mfgError(row.manufacturedDate, row.expiryDate) && (
+                        <small style={{ color: '#dc2626' }}>{mfgError(row.manufacturedDate, row.expiryDate)}</small>
+                      )}
+                    </label>
+                    <label>
+                      Hạn sử dụng *
+                      <input
+                        type="date"
+                        min={today}
+                        style={row.expiryDate && row.expiryDate <= today ? { borderColor: '#dc2626' } : undefined}
                         value={row.expiryDate}
                         onChange={(e) => edit(row.id, { expiryDate: e.target.value })}
                       />
+                      {!row.expiryDate ? (
+                        <small style={{ color: '#dc2626' }}>Bắt buộc nhập</small>
+                      ) : row.expiryDate <= today ? (
+                        <small style={{ color: '#dc2626' }}>HSD phải sau hôm nay</small>
+                      ) : null}
                     </label>
                   </>
                 )}
@@ -564,12 +672,13 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
             </>}
             {!inspecting && row.returnCondition && <p>Kiểm hàng trả · {returnConditions[row.returnCondition]} · {row.returnReason}</p>}
             {receiving && !isReturn && counted && delta < 0 && (
-              <label>Phần giao thiếu
+              <label>Phần giao thiếu *
                 <select value={row.shortageAction} onChange={e => edit(row.id, { shortageAction: e.target.value })}>
                   <option value="">Chọn cách xử lý</option>
                   <option value="AWAIT_REPLACEMENT">Chờ giao bù</option>
                   <option value="CLOSE_SHORT">Chốt theo thực nhận</option>
                 </select>
+                {!row.shortageAction && <small style={{ color: '#dc2626' }}>Bắt buộc chọn</small>}
               </label>
             )}
             {!receiving && row.shortageAction && <p>{row.shortageAction === 'CLOSE_SHORT' ? 'Đã chốt thiếu' : 'Chờ giao bù'}</p>}
@@ -578,17 +687,21 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
               <>
                 <div className="rc-fields">
                   <label>Nhiệt độ (°C) {row.minTemp != null || row.maxTemp != null
-                    ? `· ${row.minTemp ?? '…'} đến ${row.maxTemp ?? '…'}` : '· nếu có'}
+                    ? `· ${row.minTemp ?? '…'} đến ${row.maxTemp ?? '…'} *` : '· nếu có'}
                     <input type="number" step="0.1" value={row.measuredTemperature}
                       onChange={e => edit(row.id, { measuredTemperature: e.target.value })} />
+                    {(row.minTemp != null || row.maxTemp != null) && !row.measuredTemperature.trim() && (
+                      <small style={{ color: '#dc2626' }}>Bắt buộc nhập</small>
+                    )}
                   </label>
-                  <label>Bao bì và ngoại quan
+                  <label>Bao bì và ngoại quan *
                     <select value={row.packageCondition} onChange={e => edit(row.id, { packageCondition: e.target.value })}>
                       <option value="">Chưa kiểm tra</option>
                       <option value="PACKED_OK">Phần nhận đạt yêu cầu</option>
                       <option value="NEEDS_PACKING">Cần đóng gói lại</option>
                       <option value="DAMAGED">Hư hỏng / rò rỉ</option>
                     </select>
+                    {!row.packageCondition && <small style={{ color: '#dc2626' }}>Bắt buộc chọn</small>}
                   </label>
                 </div>
                 <p>Hạn còn lại tối thiểu {row.minShelfLifeDays || 1} ngày
@@ -596,8 +709,9 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
                 {qualityIssue(row) && <p role="alert" style={{ color: '#b45309' }}>
                   {qualityIssue(row)}. Kiểm tra lại hoặc ghi số đạt bằng 0.
                 </p>}
-                {(rejecting || (accepted && held > 0)) && <label>Lý do loại hoặc trả thừa của lô
+                {(rejecting || (accepted && held > 0)) && <label>Lý do loại hoặc trả thừa của lô *
                   <input value={row.qcReason} onChange={e => edit(row.id, { qcReason: e.target.value })} />
+                  {!row.qcReason.trim() && <small style={{ color: '#dc2626' }}>Bắt buộc nhập</small>}
                 </label>}
               </>
             )}
@@ -608,7 +722,7 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
             </p>}
             {qc && !rejecting && (
               <label>
-                Số đạt để nhập ({row.unit})
+                Số đạt để nhập ({row.unit}) *
                 <input
                   type="number"
                   min="0"
@@ -618,6 +732,9 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
                   value={row.acceptedQuantity}
                   onChange={(e) => edit(row.id, { acceptedQuantity: e.target.value })}
                 />
+                {row.acceptedQuantity === '' && (
+                  <small style={{ color: '#dc2626' }}>Bắt buộc nhập</small>
+                )}
                 {delta > 0 && (
                   <small>
                     Tối đa {row.expectedQuantity} {row.unit} theo chứng từ. Xử lý riêng phần giao thừa.
@@ -627,11 +744,14 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
             )}
             {receiving ? (counted && delta !== 0 && (
               <label>
-                Lý do chênh lệch
+                Lý do chênh lệch *
                 <input
                   value={row.varianceReason || ''}
                   onChange={(e) => edit(row.id, { varianceReason: e.target.value })}
                 />
+                {!row.varianceReason?.trim() && (
+                  <small style={{ color: '#dc2626' }}>Bắt buộc nhập</small>
+                )}
               </label>
             )) : (
               row.varianceReason && <p>{row.varianceReason}</p>
@@ -639,7 +759,7 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
             {storing && good > 0 ? (
               <>
                 <label>
-                  Ô kệ thực tế
+                  Ô kệ thực tế *
                   <select
                     disabled={loading}
                     value={slot}
@@ -653,10 +773,34 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
                     )}
                     {options.map((s) => (
                       <option key={s.code} value={s.code}>
-                        {s.code} · {zoneName[s.zone]} · {s.availableKg} kg
+                        {slotOptionLabel(s)}
                       </option>
                     ))}
                   </select>
+                  {!slot && <small style={{ color: '#dc2626' }}>Bắt buộc chọn ô kệ</small>}
+                  {(() => {
+                    const chosen = options.find((s) => s.code === slot);
+                    const rec = options[0];
+                    if (chosen) {
+                      return (
+                        <small style={{ color: '#0f766e' }}>
+                          Vị trí: {chosen.rackCode ? `Kệ ${chosen.rackCode}` : chosen.shelfName || ''} ({slotZoneLabel(chosen)}) · {slotCapacity(chosen)}
+                          {rec && chosen.code === rec.code ? ' · Đề xuất phù hợp nhất' : ''}
+                        </small>
+                      );
+                    }
+                    if (rec) {
+                      return (
+                        <small>
+                          Gợi ý: <strong>{rec.code}</strong> ({rec.rackCode ? `Kệ ${rec.rackCode} · ` : ''}{slotZoneLabel(rec)} · {slotCapacity(rec)}){' '}
+                          <button type="button" onClick={() => edit(row.id, { assignedSlotId: rec.code })}>
+                            Áp dụng gợi ý
+                          </button>
+                        </small>
+                      );
+                    }
+                    return null;
+                  })()}
                 </label>
                 {!loading &&
                   (options.length ? (
@@ -701,7 +845,13 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
             ) : (
               slot && (
                 <p>
-                  Vị trí {slot} {row.lotCode && ' · ' + row.lotCode}
+                  Vị trí:{' '}
+                  {slot === 'QUARANTINE_SHELF'
+                    ? 'Kệ cách ly'
+                    : slot === 'TRANSIT'
+                      ? 'Khu trung chuyển'
+                      : slot}{' '}
+                  {row.lotCode && ' · ' + row.lotCode}
                 </p>
               )
             )}
@@ -728,7 +878,7 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
           {(rejecting || partial) && (
             <div className="rc-fields">
               <label>
-                {rejecting ? 'Lý do từ chối toàn phiếu' : 'Lý do loại một phần hàng'}
+                {rejecting ? 'Lý do từ chối toàn phiếu *' : 'Lý do loại một phần hàng *'}
                 <input
                   value={rejection}
                   onChange={(e) => {
@@ -736,6 +886,7 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
                     setConfirmed(false);
                   }}
                 />
+                {!rejection.trim() && <small style={{ color: '#dc2626' }}>Bắt buộc nhập</small>}
               </label>
               {hasGoods && (
                 <label>

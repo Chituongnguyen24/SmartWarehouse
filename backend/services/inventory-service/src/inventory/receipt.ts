@@ -23,6 +23,13 @@ export interface ReceivingSlot {
   code: string;
   warehouseCode: string;
   zone: string;
+  zoneName?: string;
+  shelfName?: string;
+  rackCode?: string;
+  rackUsedQty?: number;
+  rackMaxCapacity?: number;
+  maxWeightKg?: number;
+  currentWeightKg?: number;
   availableKg: number;
 }
 
