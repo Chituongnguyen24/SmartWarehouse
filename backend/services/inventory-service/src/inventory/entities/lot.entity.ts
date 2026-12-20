@@ -1,5 +1,5 @@
 import { amountColumn } from '../../quantities';
-import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, Index } from 'typeorm';
+import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, Index, Check } from 'typeorm';
 
 export enum LotStatus {
   NORMAL = 'NORMAL',
@@ -8,6 +8,7 @@ export enum LotStatus {
 }
 
 @Entity('lots')
+@Check('lots_nonnegative_balances', 'remaining_qty >= 0 AND reserved_qty >= 0')
 @Index(['warehouseCode', 'expiryDate'])
 @Index(['productId'])
 export class Lot {
@@ -37,7 +38,10 @@ export class Lot {
   quantity: number;
 
   @Column({ ...amountColumn, name: 'remaining_qty' })
-  remainingQty: number;
+  remainingQty: number; // available to promise
+
+  @Column({ ...amountColumn, name: 'reserved_qty', default: 0 })
+  reservedQty: number; // physical balance = remainingQty + reservedQty
 
   @Column()
   zone: string; // COLD, FROZEN, DRY

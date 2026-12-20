@@ -1,5 +1,5 @@
 import {
-  Controller,
+  Ip, Controller,
   Get,
   Post,
   Put,
@@ -232,6 +232,15 @@ export class OrderController {
       }
     }
     return order;
+  }
+
+  @Post(':id/resize-hold')
+  resize(@Param('id') id: string, @Body() body: Parameters<OrderService['resizeHold']>[1],
+    @Ip() ip: string, @Headers('origin') origin: string, @Headers('x-warehouse-key') key: string) {
+    const secret = process.env.WAREHOUSE_INTERNAL_KEY;
+    const local = process.env.NODE_ENV !== 'production' && !origin && ['::1','127.0.0.1','::ffff:127.0.0.1'].includes(ip);
+    if (secret ? key !== secret : !local || key !== 'local-service') throw new ForbiddenException();
+    return this.orderService.resizeHold(id,body);
   }
 
   @Patch(':id/status')

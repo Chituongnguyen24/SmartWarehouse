@@ -312,9 +312,7 @@ const Inventory = () => {
         const filtered = lots.filter((l: any) => {
           const isCorrectWh = !l.warehouseCode || l.warehouseCode === wh.code;
           const remQty = l.remainingQty !== undefined ? l.remainingQty : l.quantity;
-          const existingOutbound = outMap[l.lotCode] || outMap[l.id];
-          const isAlreadyDelivered = existingOutbound && (existingOutbound.status === 'DELIVERED' || existingOutbound.status === 'COMPLETED');
-          return isCorrectWh && remQty > 0 && !isAlreadyDelivered;
+          return isCorrectWh && (remQty > 0 || l.reservedQty > 0);
         });
         
         let dryCount = 0;
@@ -607,7 +605,7 @@ const Inventory = () => {
       result = result.filter(lot => (lot.remainingQty || 0) <= 0);
     } else {
       if (hideDepletedLots) {
-        result = result.filter(lot => (lot.remainingQty || 0) > 0);
+        result = result.filter(lot => (lot.remainingQty || 0) > 0 || lot.reservedQty > 0);
       }
       if (selectedRiskFilter === 'AUDITED') {
         result = result.filter(lot => !!lot.lastAuditedAt);
@@ -947,29 +945,8 @@ const Inventory = () => {
       if (res.ok) {
         const order = await res.json();
         
-        // Update local outboundLotMap immediately
-        setOutboundLotMap(prev => ({
-          ...prev,
-          [lot.lotCode]: { orderCode: order.orderCode, status: order.status || 'PENDING', isDisposal: isDanger, id: order.id },
-          [lot.id]: { orderCode: order.orderCode, status: order.status || 'PENDING', isDisposal: isDanger, id: order.id }
-        }));
-
-        // Deduct lot quantity in local state immediately so all inventory views reflect the disposal order
-        setWhLots(prev => prev.map(l => {
-          if (l.id === lot.id || l.lotCode === lot.lotCode) {
-            const newQty = Math.max(0, (l.remainingQty || 0) - exportQty);
-            return { ...l, remainingQty: newQty };
-          }
-          return l;
-        }));
-
-        // Sync product-service stock immediately
-        fetch(`${getApiHost(3010)}/products/sync-stock`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sku: lot.displaySku || lot.productId || lot.sku })
-        }).catch(() => {});
-
+        // FEFO can split one request across several lots.
+        if (viewingWh) await handleViewStock(viewingWh,true);
         window.dispatchEvent(new CustomEvent('sfwms:product_refresh'));
 
         setConfirmExportModal(null);
@@ -1606,7 +1583,7 @@ const Inventory = () => {
                 <th style={{ padding: '11px 16px', fontWeight: 600 }}>Sản phẩm</th>
                 <th style={{ padding: '11px 16px', fontWeight: 600 }}>Mã lô</th>
                 <th style={{ padding: '11px 16px', fontWeight: 600 }}>Hạn sử dụng</th>
-                <th style={{ padding: '11px 16px', fontWeight: 600, textAlign: 'right' }}>Tồn kho</th>
+                <th style={{ padding: '11px 16px', fontWeight: 600, textAlign: 'right' }}>Khả dụng / Đang giữ</th>
                 <th style={{ padding: '11px 16px', fontWeight: 600 }}>Trạng thái</th>
                 <th style={{ padding: '11px 16px', fontWeight: 600, textAlign: 'right' }}>Thao tác</th>
               </tr>
@@ -1683,6 +1660,7 @@ const Inventory = () => {
                       {/* Remaining Qty */}
                       <td style={{ padding: '12px 16px', textAlign: 'right', fontWeight: 700, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
                         {lot.remainingQty} SP
+                        <div style={{color:'#0f766e',fontSize:12}}>Giữ {lot.reservedQty || 0} SP</div>
                       </td>
 
                       {/* Status Badge */}

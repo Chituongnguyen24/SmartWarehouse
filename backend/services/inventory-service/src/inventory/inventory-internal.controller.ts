@@ -9,12 +9,10 @@ export class InventoryInternalController {
 
   @Post('reserve')
   @ApiOperation({ summary: 'Reserve inventory for an order (Internal API)' })
-  async reserve(@Body() body: { items: { sku: string; quantity: number }[], warehouseId?: string; reservationId?: string }) {
-    if (!body.items || body.items.length === 0) {
-      throw new BadRequestException('Items array is required');
-    }
-    const allocations = await this.inventoryService.reserveInventory(body.items, body.warehouseId, body.reservationId);
-    return { message: 'Inventory reserved successfully', allocations };
+  async reserve(@Body() body: Parameters<InventoryService['changeReservation']>[0], @Ip() ip: string,
+    @Headers('x-warehouse-key') key: string, @Headers('origin') origin?: string) {
+    this.checkInternal(ip, key, origin);
+    return this.inventoryService.changeReservation(body);
   }
 
   @Post('release-reservation')

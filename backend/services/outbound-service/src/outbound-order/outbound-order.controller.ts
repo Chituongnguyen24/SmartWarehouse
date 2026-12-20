@@ -39,11 +39,15 @@ export class OutboundOrderController {
 
   @Post()
   @ApiOperation({ summary: 'Bước 1: Tạo yêu cầu xuất kho' })
-  async create(@Body() body: any, @Headers('authorization') authorization?: string) {
-    // Existing automated orders and customer checkout supply their own requester ID.
-    const externalOrder = /^(ECOMM-|TRF-EXP-|ORD-(WEB-)?\d+$)/.test(body.orderCode || '');
-    if (!authorization && externalOrder && body.requestedBy) return this.service.create(body);
+  async create(@Body() body: any, @Headers('authorization') authorization: string,
+    @Ip() ip:string, @Headers('x-warehouse-key') key:string, @Headers('origin') origin?:string) {
+    if (/^(ECOMM-|TRF-EXP-)/.test(body.orderCode || '')) {
+      this.checkInternal(ip,key,origin);
+      if (!body.reservationId || !body.requestedBy) throw new ForbiddenException('Thiếu phân bổ của đơn gốc.');
+      return this.service.create(body);
+    }
     const actor = await this.currentOperator(authorization);
+    if (actor.warehouse && actor.warehouse !== body.warehouseCode) throw new ForbiddenException();
     return this.service.create({
       ...body,
       requestedBy: actor.name,
@@ -53,7 +57,9 @@ export class OutboundOrderController {
 
   @Post('split-create')
   @ApiOperation({ summary: 'Tạo yêu cầu xuất kho với logic chia tách (Split Order) tự động' })
-  splitCreate(@Body() body: any) {
+  async splitCreate(@Body() body: any, @Headers('authorization') auth:string) {
+    const actor = await this.currentOperator(auth);
+    if (actor.warehouse || /^(ECOMM-|TRF-EXP-)/.test(body.orderCode || '')) throw new ForbiddenException();
     return this.service.splitCreate(body);
   }
 
@@ -157,7 +163,8 @@ export class OutboundOrderController {
 
   @Post(':id/saga')
   @ApiOperation({ summary: 'Kích hoạt Distributed Saga Orchestrator cho đơn xuất kho (Reserve -> Transport -> Approve/Compensate)' })
-  executeSaga(@Param('id') id: string) {
+  async executeSaga(@Param('id') id: string, @Headers('authorization') auth:string) {
+    await this.operatorFor(id,auth);
     return this.service.executeSaga(id);
   }
 
@@ -249,13 +256,17 @@ export class OutboundOrderController {
 
   @Patch(':id')
   @ApiOperation({ summary: 'Chỉnh sửa thông tin phiếu xuất kho' })
-  update(@Param('id') id: string, @Body() body: any) {
+  async update(@Param('id') id: string, @Body() body: any, @Headers('authorization') auth:string) {
+    const actor = await this.operatorFor(id,auth);
+    if (actor.warehouse && body.warehouseCode && body.warehouseCode !== actor.warehouse) throw new ForbiddenException();
     return this.service.updateOrder(id, body);
   }
 
   @Put(':id')
   @ApiOperation({ summary: 'Chỉnh sửa thông tin phiếu xuất kho' })
-  updatePut(@Param('id') id: string, @Body() body: any) {
+  async updatePut(@Param('id') id: string, @Body() body: any, @Headers('authorization') auth:string) {
+    const actor = await this.operatorFor(id,auth);
+    if (actor.warehouse && body.warehouseCode && body.warehouseCode !== actor.warehouse) throw new ForbiddenException();
     return this.service.updateOrder(id, body);
   }
 
@@ -268,9 +279,9 @@ export class OutboundOrderController {
 
   @Put(':id/cancel')
   @ApiOperation({ summary: 'Hủy đơn xuất kho & Hoàn kho (PUT)' })
-  async cancel(@Param('id') id: string, @Headers('authorization') auth: string) {
+  async cancel(@Param('id') id: string, @Headers('authorization') auth: string, @Body() input?: {returnedToShelf?:boolean}) {
     await this.operatorFor(id, auth);
-    return this.service.cancel(id, auth);
+    return this.service.cancel(id, auth, input?.returnedToShelf === true);
   }
 
   @Post(':id/cancel')

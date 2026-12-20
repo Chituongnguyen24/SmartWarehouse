@@ -1,3 +1,5 @@
+import { CheckoutJob } from './entities/checkout-job.entity';
+import { LessThan } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
@@ -35,6 +37,47 @@ export class OrderService {
     private readonly thirdPartyDispatcherService: ThirdPartyDispatcherService,
     private readonly s3StorageService: S3StorageService,
   ) {}
+
+  private recoveryTimer: NodeJS.Timeout;
+  private recovering = false;
+
+  onModuleInit() {
+    this.recoveryTimer = setInterval(() => this.recoverStock().catch(e => this.logger.error(e.message)), 20000);
+  }
+
+  onModuleDestroy() { clearInterval(this.recoveryTimer); }
+
+  private async recoverStock() {
+    if (this.recovering) return;
+    this.recovering = true;
+    try {
+      const jobs = await this.orderRepository.manager.findBy(CheckoutJob,{updatedAt:LessThan(new Date(Date.now()-30000))});
+      for (const job of jobs) await this.sendCheckout(job.id).catch(e => this.logger.warn(e.message));
+      const cancelling = await this.orderRepository.find({where:{restockStatus:'CANCELLING'},loadEagerRelations:false});
+      for (const order of cancelling) await this.cancelOrder(order.id,{cancelledBy:order.cancelledBy,reason:order.cancelReason})
+        .catch(e => this.logger.warn(e.message));
+      const cancelled = await this.orderRepository.find({where:{status:OrderStatus.CANCELLED,restockStatus:'PENDING_RELEASE'},loadEagerRelations:false});
+      for (const order of cancelled) await this.finishRestock(order.id,'ORDER_CANCEL').catch(e => this.logger.warn(e.message));
+    } finally {
+      this.recovering = false;
+    }
+  }
+
+  private async sendCheckout(id: string) {
+    await this.orderRepository.manager.transaction(async manager => {
+      const job = await manager.findOne(CheckoutJob,{where:{id},lock:{mode:'pessimistic_write'}});
+      if (!job) return;
+      if (!job.requests.length) await this.releaseReservation(id,'CHECKOUT_ROLLBACK');
+      for (const request of job.requests) {
+        const response = await fetch(request.url,{
+          method:'POST', headers:{'Content-Type':'application/json','x-warehouse-key':process.env.WAREHOUSE_INTERNAL_KEY || 'local-service'},
+          signal:AbortSignal.timeout(12000),body:JSON.stringify(request.body),
+        });
+        if (!response.ok) throw new ServiceUnavailableException('Chờ đồng bộ phiếu kho cho ' + id);
+      }
+      await manager.delete(CheckoutJob,id);
+    });
+  }
 
   private readonly generating = new Map<string, Promise<Order>>();
 
@@ -391,130 +434,107 @@ export class OrderService {
     let savedOrder: Order;
     const heldLots = new Map<string, {sku:string; lotId:string; lotCode:string; slotId:string;
       expiryDate:string; requestedQuantity:number; productName:string}[]>();
-    let held = false;
+    const jobs = this.orderRepository.manager.getRepository(CheckoutJob);
+    await jobs.insert({id:reservationId,requests:[]});
     try {
-      for (const [warehouseId, lines] of warehouseAllocations) {
-        const res = await fetch(this.inventoryApi, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ reservationId, warehouseId, items: lines.map(({ sku, quantity }) => ({ sku, quantity })) }),
-          signal: AbortSignal.timeout(15000),
+      await this.orderRepository.manager.transaction(async manager => {
+        const job = await manager.findOne(CheckoutJob,{where:{id:reservationId}, lock:{mode:'pessimistic_write'}});
+        if (!job) throw new ConflictException('Yêu cầu đã hết hiệu lực.');
+        const requested = [...warehouseAllocations].flatMap(([warehouseId,lines]) =>
+          lines.map(({sku,quantity}) => ({warehouseId,sku,quantity:+quantity.toFixed(3)})));
+        const res = await fetch(this.inventoryApi,{
+          method:'POST',signal:AbortSignal.timeout(15000),
+          headers:{'Content-Type':'application/json','x-warehouse-key':process.env.WAREHOUSE_INTERNAL_KEY || 'local-service'},
+          body:JSON.stringify({reservationId,revision:reservationId,action:'hold',items:requested}),
         });
-        if (!res.ok) throw new BadRequestException(`Kho ${warehouseId} không đủ hàng còn hạn hoặc không thể giữ hàng.`);
-        held = true;
-        const {allocations} = await res.json();
-        if (!Array.isArray(allocations) || !allocations.length)
-          throw new BadRequestException('Kho chưa trả về phân bổ theo lô.');
-        heldLots.set(warehouseId, allocations.map(lot => ({
-          ...lot, productName:lines.find(line => line.sku === lot.sku)?.itemDto.productName || lot.sku,
-        })));
-      }
-      savedOrder = await this.orderRepository.save(order);
+        const data = await res.json();
+        if (!res.ok || data.state !== 'HELD' || !data.allocations?.length)
+          throw new BadRequestException(data.message || 'Chưa giữ được hàng theo lô.');
+        for (const lot of data.allocations) {
+          const name = warehouseAllocations.get(lot.warehouseId)?.find(line => line.sku === lot.sku)?.itemDto.productName;
+          if (!heldLots.has(lot.warehouseId)) heldLots.set(lot.warehouseId,[]);
+          heldLots.get(lot.warehouseId).push({...lot,productName:name || lot.sku});
+        }
+        savedOrder = await manager.save(Order,order);
+        const cleanId = savedOrder.id.slice(0, 8).toUpperCase();
+
+        // 1. Luôn tạo đơn xuất kho chính tại kho phục vụ đích (WH-006)
+        const outboundPayload = {
+          reservationId,
+          orderCode: `ECOMM-${cleanId}`,
+          requestedBy: demoActor || savedOrder.customerId || 'order-service',
+          requesterName: savedOrder.customerName || 'Khách hàng',
+          customerPhone: savedOrder.customerPhone || '0909000111',
+          destination: savedOrder.customerAddress || 'TP.HCM',
+          latitude: savedOrder.shippingLat ? Number(savedOrder.shippingLat) : undefined,
+          longitude: savedOrder.shippingLng ? Number(savedOrder.shippingLng) : undefined,
+          warehouseCode: primaryAllocWh,
+          warehouseId: primaryAllocWh,
+          status: isTransferRequired ? 'PROCESSING' : 'PENDING',
+          notes: `[ORDER_ID:${savedOrder.id}] ${isTransferRequired ? '[CHỜ HÀNG ĐIỀU CHUYỂN TỪ ' + otherWarehousesInvolved.join(', ') + '] ' : ''}Đơn giao hàng #${cleanId}${savedOrder.note ? ' - ' + savedOrder.note : ''}`,
+          totalAmount: Number(savedOrder.totalAmount || 0),
+          items: [...heldLots].flatMap(([warehouse, lots]) => warehouse === primaryAllocWh ? lots :
+            lots.map(lot => ({...lot, slotId:'TRANSFER_DOCK'}))),
+        };
+
+        job.requests.push({url:'http://localhost:3007/outbound-orders',body:outboundPayload});
+
+        // 2. Nếu cần điều chuyển liên kho: Tự động sinh Lệnh Xuất Điều Chuyển ở Kho Nguồn và Phiếu Nhập Điều Chuyển ở Kho Đích
+        if (isTransferRequired) {
+          for (const sourceWh of otherWarehousesInvolved) {
+            const transferItems = warehouseAllocations.get(sourceWh) || [];
+            if (transferItems.length === 0) continue;
+
+            // A. Lệnh Xuất Điều Chuyển tại Kho Nguồn (sourceWh)
+            const trfOutboundPayload = {
+              reservationId,
+              orderCode: `TRF-EXP-${cleanId}-${sourceWh}`,
+              requestedBy: 'system-transfer',
+              requesterName: `Điều chuyển phục vụ đơn #${cleanId}`,
+              customerPhone: '0909000111',
+              destination: `Kho Phân Phối ${primaryAllocWh} - Trạm Đóng Gói TMĐT`,
+              warehouseCode: sourceWh,
+              warehouseId: sourceWh,
+              status: 'PROCESSING',
+              notes: `[LỆNH XUẤT ĐIỀU CHUYỂN] Chuyển hàng sang kho ${primaryAllocWh} phục vụ đơn TMĐT #${cleanId}`,
+              totalAmount: transferItems.reduce((sum, i) => sum + (Number(i.itemDto.price || 0) * i.quantity), 0),
+              items: heldLots.get(sourceWh),
+            };
+
+            job.requests.push({url:'http://localhost:3007/outbound-orders',body:trfOutboundPayload});
+
+            // B. Phiếu Nhập Điều Chuyển tại Kho Đích (primaryAllocWh)
+            const trfInboundPayload = {
+              orderCode: `TRF-IMP-${cleanId}-${sourceWh}`,
+              warehouseCode: primaryAllocWh,
+              warehouseId: primaryAllocWh,
+              supplierId: sourceWh,
+              supplierName: `Kho Tổng C.T Mart (${sourceWh})`,
+              delivererName: `Xe Trung Chuyển Tuyến ${sourceWh} ➔ ${primaryAllocWh}`,
+              invoiceNumber: `TRF-EXP-${cleanId}-${sourceWh}`,
+              status: 'PENDING',
+              notes: `[ĐIỀU CHUYỂN LIÊN KHO] Nhập hàng về trạm đệm/đóng gói phục vụ đơn hàng #${cleanId}`,
+              expectedDate: new Date(Date.now() + 24 * 60 * 60 * 1000),
+              items: transferItems.map((i) => ({
+                sku: i.sku,
+                productName: i.itemDto.productName,
+                expectedQuantity: i.quantity,
+                unit: 'Cái',
+                unitPrice: Number(i.itemDto.price || 0),
+              })),
+            };
+
+            job.requests.push({url:'http://localhost:3006/inbound-orders',body:trfInboundPayload});
+          }
+        }
+        await manager.save(job);
+      });
     } catch (error) {
-      if (held || !(error instanceof BadRequestException)) {
-        await this.releaseReservation(reservationId, 'CHECKOUT_ROLLBACK').catch(err =>
-          this.logger.error(`Cần đối chiếu giữ hàng ${reservationId}: ${err.message}`));
-      }
+      await this.sendCheckout(reservationId).catch(e => this.logger.warn(e.message));
       throw error;
     }
-
-    try {
-      this.orderGateway.emitNewOrder(savedOrder);
-    } catch (e) {}
-
-    // Tự động tạo yêu cầu xuất kho OutboundOrder sang outbound-service (port 3007)
-    // Áp dụng mô hình Chuỗi cung ứng Gộp đơn điều chuyển (Transfer & Consolidate / Cross-Docking)
-    try {
-      const cleanId = savedOrder.id.slice(0, 8).toUpperCase();
-
-      // 1. Luôn tạo đơn xuất kho chính tại kho phục vụ đích (WH-006)
-      const outboundPayload = {
-        orderCode: `ECOMM-${cleanId}`,
-        requestedBy: demoActor || savedOrder.customerId || 'order-service',
-        requesterName: savedOrder.customerName || 'Khách hàng',
-        customerPhone: savedOrder.customerPhone || '0909000111',
-        destination: savedOrder.customerAddress || 'TP.HCM',
-        latitude: savedOrder.shippingLat ? Number(savedOrder.shippingLat) : undefined,
-        longitude: savedOrder.shippingLng ? Number(savedOrder.shippingLng) : undefined,
-        warehouseCode: primaryAllocWh,
-        warehouseId: primaryAllocWh,
-        status: isTransferRequired ? 'PROCESSING' : 'PENDING',
-        notes: `[ORDER_ID:${savedOrder.id}] ${isTransferRequired ? '[CHỜ HÀNG ĐIỀU CHUYỂN TỪ ' + otherWarehousesInvolved.join(', ') + '] ' : ''}Đơn giao hàng #${cleanId}${savedOrder.note ? ' - ' + savedOrder.note : ''}`,
-        totalAmount: Number(savedOrder.totalAmount || 0),
-        items: [...heldLots].flatMap(([warehouse, lots]) => warehouse === primaryAllocWh ? lots :
-          lots.map(lot => ({...lot, slotId:'TRANSFER_DOCK'}))),
-      };
-
-      await fetch('http://localhost:3007/outbound-orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(outboundPayload),
-      }).catch((err) => {
-        this.logger.warn(`[OrderService -> OutboundService] Lỗi tạo đơn xuất kho: ${err.message}`);
-      });
-
-      // 2. Nếu cần điều chuyển liên kho: Tự động sinh Lệnh Xuất Điều Chuyển ở Kho Nguồn và Phiếu Nhập Điều Chuyển ở Kho Đích
-      if (isTransferRequired) {
-        for (const sourceWh of otherWarehousesInvolved) {
-          const transferItems = warehouseAllocations.get(sourceWh) || [];
-          if (transferItems.length === 0) continue;
-
-          // A. Lệnh Xuất Điều Chuyển tại Kho Nguồn (sourceWh)
-          const trfOutboundPayload = {
-            orderCode: `TRF-EXP-${cleanId}-${sourceWh}`,
-            requestedBy: 'system-transfer',
-            requesterName: `Điều chuyển phục vụ đơn #${cleanId}`,
-            customerPhone: '0909000111',
-            destination: `Kho Phân Phối ${primaryAllocWh} - Trạm Đóng Gói TMĐT`,
-            warehouseCode: sourceWh,
-            warehouseId: sourceWh,
-            status: 'PROCESSING',
-            notes: `[LỆNH XUẤT ĐIỀU CHUYỂN] Chuyển hàng sang kho ${primaryAllocWh} phục vụ đơn TMĐT #${cleanId}`,
-            totalAmount: transferItems.reduce((sum, i) => sum + (Number(i.itemDto.price || 0) * i.quantity), 0),
-            items: heldLots.get(sourceWh),
-          };
-
-          await fetch('http://localhost:3007/outbound-orders', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(trfOutboundPayload),
-          }).catch((err) => {
-            this.logger.warn(`[OrderService -> OutboundService] Lỗi tạo phiếu xuất điều chuyển: ${err.message}`);
-          });
-
-          // B. Phiếu Nhập Điều Chuyển tại Kho Đích (primaryAllocWh)
-          const trfInboundPayload = {
-            orderCode: `TRF-IMP-${cleanId}-${sourceWh}`,
-            warehouseCode: primaryAllocWh,
-            warehouseId: primaryAllocWh,
-            supplierId: sourceWh,
-            supplierName: `Kho Tổng C.T Mart (${sourceWh})`,
-            delivererName: `Xe Trung Chuyển Tuyến ${sourceWh} ➔ ${primaryAllocWh}`,
-            invoiceNumber: `TRF-EXP-${cleanId}-${sourceWh}`,
-            status: 'PENDING',
-            notes: `[ĐIỀU CHUYỂN LIÊN KHO] Nhập hàng về trạm đệm/đóng gói phục vụ đơn hàng #${cleanId}`,
-            expectedDate: new Date(Date.now() + 24 * 60 * 60 * 1000),
-            items: transferItems.map((i) => ({
-              sku: i.sku,
-              productName: i.itemDto.productName,
-              expectedQuantity: i.quantity,
-              unit: 'Cái',
-              unitPrice: Number(i.itemDto.price || 0),
-            })),
-          };
-
-          await fetch('http://localhost:3006/inbound-orders', {
-            method: 'POST',
-            headers: { 'x-warehouse-key': process.env.WAREHOUSE_INTERNAL_KEY || 'local-service', 'Content-Type': 'application/json' },
-            body: JSON.stringify(trfInboundPayload),
-          }).catch((err) => {
-            this.logger.warn(`[OrderService -> InboundService] Lỗi tạo phiếu nhập điều chuyển: ${err.message}`);
-          });
-        }
-      }
-    } catch (err: any) {
-      this.logger.warn(`[OrderService] Exception khi trigger outbound-service: ${err.message}`);
-    }
+    await this.sendCheckout(reservationId).catch(e => this.logger.warn(e.message));
+    this.orderGateway.emitNewOrder(savedOrder);
 
     this.logger.log(
       `[OrderService] Tạo đơn mới #${savedOrder.id.slice(0, 8)} -> Định tuyến về: ${savedOrder.assignedWarehouseName}`,
@@ -655,6 +675,40 @@ export class OrderService {
     if (!response.ok) throw new ConflictException('Cần đối chiếu với lô gốc trước khi hoàn kho.');
   }
 
+  async resizeHold(id:string, input:{previous:string; revision:string; items:{sku:string; quantity:number; warehouseId:string}[]}) {
+    return this.orderRepository.manager.transaction(async manager => {
+      const order = await manager.findOne(Order,{where:{id},lock:{mode:'pessimistic_write'},loadEagerRelations:false});
+      if (!order || order.reservationId !== id || order.status !== OrderStatus.PENDING || order.isPaid ||
+          order.voucherCode || order.idempotencyKey?.startsWith('csv:') || order.note?.includes('[ĐIỀU CHUYỂN KHO:'))
+        throw new ConflictException('Chỉ sửa đơn chưa thanh toán, chưa soạn, không dùng voucher, không nhập CSV hoặc điều chuyển.');
+      const rows = await manager.find(OrderItem,{where:{order:{id}}});
+      const quantities = new Map<string,number>();
+      for (const line of input.items) {
+        if (line.warehouseId !== order.assignedWarehouseCode || !Number.isSafeInteger(line.quantity) || line.quantity <= 0)
+          throw new BadRequestException('Cần số lượng nguyên dương tại kho ban đầu.');
+        quantities.set(line.sku,(quantities.get(line.sku) || 0) + line.quantity);
+      }
+      if (!rows.length || rows.length !== quantities.size || new Set(rows.map(r => r.sku || r.productId)).size !== rows.length)
+        throw new BadRequestException('Kiểm tra lại số dòng và SKU trên đơn bán.');
+      let total = Number(order.shippingFee);
+      for (const row of rows) {
+        row.quantity = quantities.get(row.sku || row.productId);
+        if (!row.quantity || row.quantity > 2147483647) throw new BadRequestException('Số lượng không hợp lệ.');
+        total += Number(row.price) * row.quantity;
+      }
+      if (!Number.isFinite(total) || total >= 1e10) throw new BadRequestException('Tổng tiền vượt giới hạn.');
+      const res = await fetch(this.inventoryApi,{method:'POST',signal:AbortSignal.timeout(12000),
+        headers:{'Content-Type':'application/json','x-warehouse-key':process.env.WAREHOUSE_INTERNAL_KEY || 'local-service'},
+        body:JSON.stringify({...input,reservationId:id,action:'hold'})});
+      const hold = await res.json();
+      if (res.status >= 500) throw new ServiceUnavailableException();
+      if (!res.ok) throw new ConflictException(hold.message);
+      await manager.save(OrderItem,rows);
+      await manager.update(Order,id,{totalAmount:total});
+      return hold;
+    });
+  }
+
   async finishRestock(id: string, actor: string, warehouse?: string) {
     const order = await this.findOne(id);
     if (warehouse && warehouse !== order.assignedWarehouseCode)
@@ -670,9 +724,9 @@ export class OrderService {
 
   async cancelOrder(id: string, body?: { reason?: string; cancelledBy?: string }): Promise<Order> {
     const target = await this.findOne(id);
-    const cancelledBy = body?.cancelledBy === 'STAFF' ? 'STAFF' : 'CUSTOMER';
+    let cancelledBy = body?.cancelledBy === 'STAFF' ? 'STAFF' : 'CUSTOMER';
     const previousStatus = target.status;
-    let saved = await this.orderRepository.manager.transaction(async manager => {
+    await this.orderRepository.manager.transaction(async manager => {
       const order = await manager.findOne(Order, {
         where: { id: target.id }, lock: { mode: 'pessimistic_write' }, loadEagerRelations: false,
       });
@@ -683,20 +737,39 @@ export class OrderService {
         throw new BadRequestException('Đơn đang xử lý hàng hoàn tại kho.');
       if (!returned && !['PENDING', 'PROCESSING', 'WAITING_TRANSFER', 'PICKING', 'PACKING'].includes(order.status))
         throw new BadRequestException('Đơn đã đóng gói hoặc đã bàn giao. Vui lòng liên hệ bộ phận hỗ trợ.');
+      if (await manager.findOneBy(CheckoutJob,{id:order.id}))
+        throw new ConflictException('Đang đồng bộ phiếu kho. Vui lòng thử lại sau.');
+      if (order.restockStatus !== 'CANCELLING') {
+        order.restockStatus = 'CANCELLING';
+        order.cancelReason = body?.reason?.trim() || 'Hủy đơn hàng';
+        order.cancelledBy = cancelledBy;
+        await manager.save(order);
+      }
+    });
+    let saved = await this.orderRepository.manager.transaction(async manager => {
+      const order = await manager.findOne(Order, {
+        where:{id:target.id},lock:{mode:'pessimistic_write'},loadEagerRelations:false,
+      });
+      if (order.status === OrderStatus.CANCELLED) return order;
+      if (order.restockStatus !== 'CANCELLING') throw new ConflictException('Kho đã từ chối hủy.');
+      cancelledBy = order.cancelledBy;
+      const returned = [OrderStatus.FAILED_DELIVERY,OrderStatus.RETURN_TO_WAREHOUSE].includes(order.status);
       const code = 'ECOMM-' + order.id.slice(0, 8).toUpperCase();
       const stop = await fetch(`http://localhost:3007/outbound-orders/${code}/stop-fulfillment`, {
         method: 'POST', headers: { 'x-warehouse-key': process.env.WAREHOUSE_INTERNAL_KEY || 'local-service', 'Content-Type': 'application/json' },
         body: JSON.stringify({ returned }), signal: AbortSignal.timeout(10000),
       }).catch(() => null);
       if (!stop?.ok) {
-        if (stop?.status === 409) throw new ConflictException('Kho đã đóng gói hoặc đang điều chuyển. Cần liên hệ kho.');
+        if (stop?.status === 409) {
+          await manager.update(Order,order.id,{restockStatus:null,cancelReason:null,cancelledBy:null});
+          return null;
+        }
         throw new ServiceUnavailableException('Chưa xác nhận được việc dừng xuất kho. Hãy thử lại.');
       }
       const { picked } = await stop.json();
-      const needsPutaway = picked || ['PICKING', 'PACKING'].includes(order.status);
+      const needsPutaway = picked || order.status === 'PACKING';
       order.restockStatus = returned ? 'RETURN_QC' : !order.reservationId ? 'REVIEW' :
         needsPutaway ? 'WAITING_PUTAWAY' : 'PENDING_RELEASE';
-      order.cancelReason = body?.reason?.trim() || 'Hủy đơn hàng';
       order.cancelledAt = new Date();
       order.cancelledBy = cancelledBy;
       order.status = OrderStatus.CANCELLED;
@@ -709,6 +782,7 @@ export class OrderService {
       }
       return manager.save(Order, order);
     });
+    if (!saved) throw new ConflictException('Kho đã đóng gói, đang cập nhật hoặc điều chuyển. Cần liên hệ kho.');
     if (saved.restockStatus === 'PENDING_RELEASE') {
       try {
         await this.finishRestock(saved.id, 'ORDER_CANCEL');
@@ -849,6 +923,10 @@ export class OrderService {
           where: { id: order.id }, lock: { mode: 'pessimistic_write' }, loadEagerRelations: false,
         });
         if (!current || current.status === OrderStatus.CANCELLED) throw new ConflictException('Đơn đã hủy.');
+        if (current.restockStatus === 'CANCELLING') throw new ConflictException('Đơn đang hủy.');
+        // Status synchronization must not overwrite an edit with a stale eager item snapshot.
+        delete order.items;
+        order.totalAmount = current.totalAmount;
         return manager.save(Order, order);
       });
       try {

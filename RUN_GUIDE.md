@@ -115,11 +115,8 @@ npm run staff:phone
 
 ---
 
-### D. Cổng Khách Hàng (Customer Web & Customer App)
+### D. Cổng Khách Hàng (Customer App)
 ```bash
-# Website mua sắm khách hàng (Customer Web)
-npm run customer-web:start
-
 # Ứng dụng di động khách hàng (Customer App Expo)
 npm run customer:start
 ```

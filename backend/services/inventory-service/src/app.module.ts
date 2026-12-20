@@ -1,3 +1,4 @@
+import { Reservation } from './inventory/entities/reservation.entity';
 import { InventoryQuantities1797500000000 } from './quantities';
 import { PostedReceipt } from './inventory/entities/posted-receipt.entity';
 import { Module } from '@nestjs/common';
@@ -24,7 +25,7 @@ import { AuthModule } from './auth/auth.module';
         username: config.get<string>('DB_USER', 'postgres'),
         password: config.get<string>('DB_PASSWORD', 'postgres'),
         database: config.get<string>('DB_NAME', 'sfwms_inventory'),
-        entities: [Lot, Supplier, StockMovement, InventoryOutboxEvent, PostedReceipt],
+        entities: [Reservation, Lot, Supplier, StockMovement, InventoryOutboxEvent, PostedReceipt],
         migrations: [InventoryQuantities1797500000000],
         migrationsRun: true,
         synchronize: true,

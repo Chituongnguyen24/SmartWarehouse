@@ -1,3 +1,4 @@
+import { CheckoutJob } from './order/entities/checkout-job.entity';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -25,7 +26,7 @@ import { ChatMessage } from './chat/entities/chat-message.entity';
         username: config.get<string>('DB_USER', 'postgres'),
         password: config.get<string>('DB_PASSWORD', 'postgres'),
         database: config.get<string>('DB_NAME', 'sfwms_order'),
-        entities: [Order, OrderItem, CodSettlement, ChatSession, ChatMessage],
+        entities: [CheckoutJob, Order, OrderItem, CodSettlement, ChatSession, ChatMessage],
         autoLoadEntities: true,
         synchronize: true, // DEV ONLY
       }),

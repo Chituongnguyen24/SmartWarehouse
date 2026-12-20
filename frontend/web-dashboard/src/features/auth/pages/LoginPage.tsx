@@ -5,7 +5,7 @@ import { getApiHost } from '@/shared/utils/apiConfig';
 import { Eye, EyeOff, LogIn, AlertCircle, Phone, KeyRound, X, Check, RefreshCw, Lock } from 'lucide-react';
 
 const LoginPage: React.FC = () => {
-  const { login, isAuthenticated, user } = useAuth();
+  const { login, isAuthenticated } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -142,9 +142,6 @@ const LoginPage: React.FC = () => {
   };
 
   if (isAuthenticated) {
-    if (user?.role === 'CUSTOMER') {
-      return <Navigate to="/store" replace />;
-    }
     return <Navigate to="/" replace />;
   }
 

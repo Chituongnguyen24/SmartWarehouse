@@ -21,6 +21,7 @@ export const setAuthToken = (token: string | null) => {
 export const getAuthToken = () => currentAuthToken;
 
 export interface ApiOutboundOrder {
+  reservationId?:string;
   id: string;
   orderCode: string;
   destination: string;
@@ -199,10 +200,11 @@ export const updatePickedItemsApi = async (
       body: JSON.stringify({ items, status: 'PICKING' }),
     });
     if (res.ok) return await res.json();
+    throw new Error((await res.json().catch(() => ({}))).message || 'Không thể lưu số lượng lấy.');
   } catch (e) {
     console.warn('updatePickedItemsApi error:', e);
+    throw e;
   }
-  return { success: true };
 };
 
 // Fetch picking tasks mapped from live Outbound Service & Inventory Lots

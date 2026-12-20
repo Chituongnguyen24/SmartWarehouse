@@ -1,0 +1,1350 @@
+{
+  "node": "v22.14.0",
+  "tests": [
+    {
+      "key": "C7",
+      "points": [
+        {
+          "id": "A",
+          "name": "A",
+          "lat": 10.8231,
+          "lng": 106.6397,
+          "demand": 6,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "B",
+          "name": "B",
+          "lat": 10.8231,
+          "lng": 106.6497,
+          "demand": 5,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "C",
+          "name": "C",
+          "lat": 10.8231,
+          "lng": 106.6597,
+          "demand": 4,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "D",
+          "name": "D",
+          "lat": 10.8431,
+          "lng": 106.6297,
+          "demand": 3,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "E",
+          "name": "E",
+          "lat": 10.8531,
+          "lng": 106.6297,
+          "demand": 7,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "F",
+          "name": "F",
+          "lat": 10.8331,
+          "lng": 106.6197,
+          "demand": 2,
+          "requiredVehicleType": "NORMAL"
+        }
+      ],
+      "cap": 7,
+      "drivers": [],
+      "routes": [
+        {
+          "routeId": "ROUTE-01",
+          "assignedDriver": "Tài xế Đội 1",
+          "stopsCount": 1,
+          "totalDemandKg": 6,
+          "capacityUtilizationPercent": 86,
+          "estimatedDistanceKm": 2.2,
+          "estimatedTimeMinutes": 18,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "A",
+              "demandKg": 6,
+              "lat": 10.8231,
+              "lng": 106.6397
+            }
+          ]
+        },
+        {
+          "routeId": "ROUTE-02",
+          "assignedDriver": "Tài xế Đội 2",
+          "stopsCount": 2,
+          "totalDemandKg": 5,
+          "capacityUtilizationPercent": 71,
+          "estimatedDistanceKm": 5.4,
+          "estimatedTimeMinutes": 39,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "F",
+              "demandKg": 2,
+              "lat": 10.8331,
+              "lng": 106.6197
+            },
+            {
+              "sequence": 2,
+              "name": "D",
+              "demandKg": 3,
+              "lat": 10.8431,
+              "lng": 106.6297
+            }
+          ]
+        },
+        {
+          "routeId": "ROUTE-03",
+          "assignedDriver": "Tài xế Đội 3",
+          "stopsCount": 1,
+          "totalDemandKg": 5,
+          "capacityUtilizationPercent": 71,
+          "estimatedDistanceKm": 4.4,
+          "estimatedTimeMinutes": 26,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "B",
+              "demandKg": 5,
+              "lat": 10.8231,
+              "lng": 106.6497
+            }
+          ]
+        },
+        {
+          "routeId": "ROUTE-04",
+          "assignedDriver": "Tài xế Đội 4",
+          "stopsCount": 1,
+          "totalDemandKg": 7,
+          "capacityUtilizationPercent": 100,
+          "estimatedDistanceKm": 6.7,
+          "estimatedTimeMinutes": 33,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "E",
+              "demandKg": 7,
+              "lat": 10.8531,
+              "lng": 106.6297
+            }
+          ]
+        },
+        {
+          "routeId": "ROUTE-05",
+          "assignedDriver": "Tài xế Đội 5",
+          "stopsCount": 1,
+          "totalDemandKg": 4,
+          "capacityUtilizationPercent": 57,
+          "estimatedDistanceKm": 6.7,
+          "estimatedTimeMinutes": 33,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "C",
+              "demandKg": 4,
+              "lat": 10.8231,
+              "lng": 106.6597
+            }
+          ]
+        }
+      ],
+      "km": 25.4,
+      "covers": true,
+      "load": true
+    },
+    {
+      "key": "C8",
+      "points": [
+        {
+          "id": "A",
+          "name": "A",
+          "lat": 10.8231,
+          "lng": 106.6397,
+          "demand": 6,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "B",
+          "name": "B",
+          "lat": 10.8231,
+          "lng": 106.6497,
+          "demand": 5,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "C",
+          "name": "C",
+          "lat": 10.8231,
+          "lng": 106.6597,
+          "demand": 4,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "D",
+          "name": "D",
+          "lat": 10.8431,
+          "lng": 106.6297,
+          "demand": 3,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "E",
+          "name": "E",
+          "lat": 10.8531,
+          "lng": 106.6297,
+          "demand": 7,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "F",
+          "name": "F",
+          "lat": 10.8331,
+          "lng": 106.6197,
+          "demand": 2,
+          "requiredVehicleType": "NORMAL"
+        }
+      ],
+      "cap": 8,
+      "drivers": [],
+      "routes": [
+        {
+          "routeId": "ROUTE-01",
+          "assignedDriver": "Tài xế Đội 1",
+          "stopsCount": 2,
+          "totalDemandKg": 8,
+          "capacityUtilizationPercent": 100,
+          "estimatedDistanceKm": 5.2,
+          "estimatedTimeMinutes": 38,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "A",
+              "demandKg": 6,
+              "lat": 10.8231,
+              "lng": 106.6397
+            },
+            {
+              "sequence": 2,
+              "name": "F",
+              "demandKg": 2,
+              "lat": 10.8331,
+              "lng": 106.6197
+            }
+          ]
+        },
+        {
+          "routeId": "ROUTE-02",
+          "assignedDriver": "Tài xế Đội 2",
+          "stopsCount": 2,
+          "totalDemandKg": 8,
+          "capacityUtilizationPercent": 100,
+          "estimatedDistanceKm": 7.6,
+          "estimatedTimeMinutes": 47,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "B",
+              "demandKg": 5,
+              "lat": 10.8231,
+              "lng": 106.6497
+            },
+            {
+              "sequence": 2,
+              "name": "D",
+              "demandKg": 3,
+              "lat": 10.8431,
+              "lng": 106.6297
+            }
+          ]
+        },
+        {
+          "routeId": "ROUTE-03",
+          "assignedDriver": "Tài xế Đội 3",
+          "stopsCount": 1,
+          "totalDemandKg": 7,
+          "capacityUtilizationPercent": 88,
+          "estimatedDistanceKm": 6.7,
+          "estimatedTimeMinutes": 33,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "E",
+              "demandKg": 7,
+              "lat": 10.8531,
+              "lng": 106.6297
+            }
+          ]
+        },
+        {
+          "routeId": "ROUTE-04",
+          "assignedDriver": "Tài xế Đội 4",
+          "stopsCount": 1,
+          "totalDemandKg": 4,
+          "capacityUtilizationPercent": 50,
+          "estimatedDistanceKm": 6.7,
+          "estimatedTimeMinutes": 33,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "C",
+              "demandKg": 4,
+              "lat": 10.8231,
+              "lng": 106.6597
+            }
+          ]
+        }
+      ],
+      "km": 26.2,
+      "covers": true,
+      "load": true
+    },
+    {
+      "key": "C10",
+      "points": [
+        {
+          "id": "A",
+          "name": "A",
+          "lat": 10.8231,
+          "lng": 106.6397,
+          "demand": 6,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "B",
+          "name": "B",
+          "lat": 10.8231,
+          "lng": 106.6497,
+          "demand": 5,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "C",
+          "name": "C",
+          "lat": 10.8231,
+          "lng": 106.6597,
+          "demand": 4,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "D",
+          "name": "D",
+          "lat": 10.8431,
+          "lng": 106.6297,
+          "demand": 3,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "E",
+          "name": "E",
+          "lat": 10.8531,
+          "lng": 106.6297,
+          "demand": 7,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "F",
+          "name": "F",
+          "lat": 10.8331,
+          "lng": 106.6197,
+          "demand": 2,
+          "requiredVehicleType": "NORMAL"
+        }
+      ],
+      "cap": 10,
+      "drivers": [],
+      "routes": [
+        {
+          "routeId": "ROUTE-01",
+          "assignedDriver": "Tài xế Đội 1",
+          "stopsCount": 2,
+          "totalDemandKg": 10,
+          "capacityUtilizationPercent": 100,
+          "estimatedDistanceKm": 6.7,
+          "estimatedTimeMinutes": 43,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "A",
+              "demandKg": 6,
+              "lat": 10.8231,
+              "lng": 106.6397
+            },
+            {
+              "sequence": 2,
+              "name": "C",
+              "demandKg": 4,
+              "lat": 10.8231,
+              "lng": 106.6597
+            }
+          ]
+        },
+        {
+          "routeId": "ROUTE-02",
+          "assignedDriver": "Tài xế Đội 2",
+          "stopsCount": 3,
+          "totalDemandKg": 10,
+          "capacityUtilizationPercent": 100,
+          "estimatedDistanceKm": 8.5,
+          "estimatedTimeMinutes": 60,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "F",
+              "demandKg": 2,
+              "lat": 10.8331,
+              "lng": 106.6197
+            },
+            {
+              "sequence": 2,
+              "name": "D",
+              "demandKg": 3,
+              "lat": 10.8431,
+              "lng": 106.6297
+            },
+            {
+              "sequence": 3,
+              "name": "B",
+              "demandKg": 5,
+              "lat": 10.8231,
+              "lng": 106.6497
+            }
+          ]
+        },
+        {
+          "routeId": "ROUTE-03",
+          "assignedDriver": "Tài xế Đội 3",
+          "stopsCount": 1,
+          "totalDemandKg": 7,
+          "capacityUtilizationPercent": 70,
+          "estimatedDistanceKm": 6.7,
+          "estimatedTimeMinutes": 33,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "E",
+              "demandKg": 7,
+              "lat": 10.8531,
+              "lng": 106.6297
+            }
+          ]
+        }
+      ],
+      "km": 21.9,
+      "covers": true,
+      "load": true
+    },
+    {
+      "key": "C12",
+      "points": [
+        {
+          "id": "A",
+          "name": "A",
+          "lat": 10.8231,
+          "lng": 106.6397,
+          "demand": 6,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "B",
+          "name": "B",
+          "lat": 10.8231,
+          "lng": 106.6497,
+          "demand": 5,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "C",
+          "name": "C",
+          "lat": 10.8231,
+          "lng": 106.6597,
+          "demand": 4,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "D",
+          "name": "D",
+          "lat": 10.8431,
+          "lng": 106.6297,
+          "demand": 3,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "E",
+          "name": "E",
+          "lat": 10.8531,
+          "lng": 106.6297,
+          "demand": 7,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "F",
+          "name": "F",
+          "lat": 10.8331,
+          "lng": 106.6197,
+          "demand": 2,
+          "requiredVehicleType": "NORMAL"
+        }
+      ],
+      "cap": 12,
+      "drivers": [],
+      "routes": [
+        {
+          "routeId": "ROUTE-01",
+          "assignedDriver": "Tài xế Đội 1",
+          "stopsCount": 2,
+          "totalDemandKg": 11,
+          "capacityUtilizationPercent": 92,
+          "estimatedDistanceKm": 4.4,
+          "estimatedTimeMinutes": 36,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "A",
+              "demandKg": 6,
+              "lat": 10.8231,
+              "lng": 106.6397
+            },
+            {
+              "sequence": 2,
+              "name": "B",
+              "demandKg": 5,
+              "lat": 10.8231,
+              "lng": 106.6497
+            }
+          ]
+        },
+        {
+          "routeId": "ROUTE-02",
+          "assignedDriver": "Tài xế Đội 2",
+          "stopsCount": 3,
+          "totalDemandKg": 12,
+          "capacityUtilizationPercent": 100,
+          "estimatedDistanceKm": 7.6,
+          "estimatedTimeMinutes": 57,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "F",
+              "demandKg": 2,
+              "lat": 10.8331,
+              "lng": 106.6197
+            },
+            {
+              "sequence": 2,
+              "name": "D",
+              "demandKg": 3,
+              "lat": 10.8431,
+              "lng": 106.6297
+            },
+            {
+              "sequence": 3,
+              "name": "E",
+              "demandKg": 7,
+              "lat": 10.8531,
+              "lng": 106.6297
+            }
+          ]
+        },
+        {
+          "routeId": "ROUTE-03",
+          "assignedDriver": "Tài xế Đội 3",
+          "stopsCount": 1,
+          "totalDemandKg": 4,
+          "capacityUtilizationPercent": 33,
+          "estimatedDistanceKm": 6.7,
+          "estimatedTimeMinutes": 33,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "C",
+              "demandKg": 4,
+              "lat": 10.8231,
+              "lng": 106.6597
+            }
+          ]
+        }
+      ],
+      "km": 18.7,
+      "covers": true,
+      "load": true
+    },
+    {
+      "key": "C15",
+      "points": [
+        {
+          "id": "A",
+          "name": "A",
+          "lat": 10.8231,
+          "lng": 106.6397,
+          "demand": 6,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "B",
+          "name": "B",
+          "lat": 10.8231,
+          "lng": 106.6497,
+          "demand": 5,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "C",
+          "name": "C",
+          "lat": 10.8231,
+          "lng": 106.6597,
+          "demand": 4,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "D",
+          "name": "D",
+          "lat": 10.8431,
+          "lng": 106.6297,
+          "demand": 3,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "E",
+          "name": "E",
+          "lat": 10.8531,
+          "lng": 106.6297,
+          "demand": 7,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "F",
+          "name": "F",
+          "lat": 10.8331,
+          "lng": 106.6197,
+          "demand": 2,
+          "requiredVehicleType": "NORMAL"
+        }
+      ],
+      "cap": 15,
+      "drivers": [],
+      "routes": [
+        {
+          "routeId": "ROUTE-01",
+          "assignedDriver": "Tài xế Đội 1",
+          "stopsCount": 3,
+          "totalDemandKg": 15,
+          "capacityUtilizationPercent": 100,
+          "estimatedDistanceKm": 6.7,
+          "estimatedTimeMinutes": 53,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "A",
+              "demandKg": 6,
+              "lat": 10.8231,
+              "lng": 106.6397
+            },
+            {
+              "sequence": 2,
+              "name": "B",
+              "demandKg": 5,
+              "lat": 10.8231,
+              "lng": 106.6497
+            },
+            {
+              "sequence": 3,
+              "name": "C",
+              "demandKg": 4,
+              "lat": 10.8231,
+              "lng": 106.6597
+            }
+          ]
+        },
+        {
+          "routeId": "ROUTE-02",
+          "assignedDriver": "Tài xế Đội 2",
+          "stopsCount": 3,
+          "totalDemandKg": 12,
+          "capacityUtilizationPercent": 80,
+          "estimatedDistanceKm": 7.6,
+          "estimatedTimeMinutes": 57,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "F",
+              "demandKg": 2,
+              "lat": 10.8331,
+              "lng": 106.6197
+            },
+            {
+              "sequence": 2,
+              "name": "D",
+              "demandKg": 3,
+              "lat": 10.8431,
+              "lng": 106.6297
+            },
+            {
+              "sequence": 3,
+              "name": "E",
+              "demandKg": 7,
+              "lat": 10.8531,
+              "lng": 106.6297
+            }
+          ]
+        }
+      ],
+      "km": 14.3,
+      "covers": true,
+      "load": true
+    },
+    {
+      "key": "C27",
+      "points": [
+        {
+          "id": "A",
+          "name": "A",
+          "lat": 10.8231,
+          "lng": 106.6397,
+          "demand": 6,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "B",
+          "name": "B",
+          "lat": 10.8231,
+          "lng": 106.6497,
+          "demand": 5,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "C",
+          "name": "C",
+          "lat": 10.8231,
+          "lng": 106.6597,
+          "demand": 4,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "D",
+          "name": "D",
+          "lat": 10.8431,
+          "lng": 106.6297,
+          "demand": 3,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "E",
+          "name": "E",
+          "lat": 10.8531,
+          "lng": 106.6297,
+          "demand": 7,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "F",
+          "name": "F",
+          "lat": 10.8331,
+          "lng": 106.6197,
+          "demand": 2,
+          "requiredVehicleType": "NORMAL"
+        }
+      ],
+      "cap": 27,
+      "drivers": [],
+      "routes": [
+        {
+          "routeId": "ROUTE-01",
+          "assignedDriver": "Tài xế Đội 1",
+          "stopsCount": 6,
+          "totalDemandKg": 27,
+          "capacityUtilizationPercent": 100,
+          "estimatedDistanceKm": 12.5,
+          "estimatedTimeMinutes": 104,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "A",
+              "demandKg": 6,
+              "lat": 10.8231,
+              "lng": 106.6397
+            },
+            {
+              "sequence": 2,
+              "name": "B",
+              "demandKg": 5,
+              "lat": 10.8231,
+              "lng": 106.6497
+            },
+            {
+              "sequence": 3,
+              "name": "C",
+              "demandKg": 4,
+              "lat": 10.8231,
+              "lng": 106.6597
+            },
+            {
+              "sequence": 4,
+              "name": "D",
+              "demandKg": 3,
+              "lat": 10.8431,
+              "lng": 106.6297
+            },
+            {
+              "sequence": 5,
+              "name": "E",
+              "demandKg": 7,
+              "lat": 10.8531,
+              "lng": 106.6297
+            },
+            {
+              "sequence": 6,
+              "name": "F",
+              "demandKg": 2,
+              "lat": 10.8331,
+              "lng": 106.6197
+            }
+          ]
+        }
+      ],
+      "km": 12.5,
+      "covers": true,
+      "load": true
+    },
+    {
+      "key": "B0",
+      "points": [
+        {
+          "id": "X",
+          "name": "X",
+          "lat": 10.8231,
+          "lng": 106.6397,
+          "demand": 0,
+          "requiredVehicleType": "NORMAL"
+        }
+      ],
+      "cap": 10,
+      "drivers": [],
+      "error": "Khối lượng điểm giao \"X\" phải lớn hơn 0 kg"
+    },
+    {
+      "key": "B1",
+      "points": [
+        {
+          "id": "X",
+          "name": "X",
+          "lat": 10.8231,
+          "lng": 106.6397,
+          "demand": -1,
+          "requiredVehicleType": "NORMAL"
+        }
+      ],
+      "cap": 10,
+      "drivers": [],
+      "error": "Khối lượng điểm giao \"X\" phải lớn hơn 0 kg"
+    },
+    {
+      "key": "B2",
+      "points": [
+        {
+          "id": "X",
+          "name": "X",
+          "lat": 10.8231,
+          "lng": 106.6397,
+          "demand": 11,
+          "requiredVehicleType": "NORMAL"
+        }
+      ],
+      "cap": 10,
+      "drivers": [],
+      "error": "Điểm giao \"X\" (11 kg) vượt quá tải trọng tối đa của xe (10 kg)"
+    },
+    {
+      "key": "B3",
+      "points": [
+        {
+          "id": "X",
+          "name": "X",
+          "lat": 10.8231,
+          "lng": 106.6397,
+          "demand": 10,
+          "requiredVehicleType": "NORMAL"
+        }
+      ],
+      "cap": 10,
+      "drivers": [],
+      "routes": [
+        {
+          "routeId": "ROUTE-01",
+          "assignedDriver": "Tài xế Đội 1",
+          "stopsCount": 1,
+          "totalDemandKg": 10,
+          "capacityUtilizationPercent": 100,
+          "estimatedDistanceKm": 2.2,
+          "estimatedTimeMinutes": 18,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "X",
+              "demandKg": 10,
+              "lat": 10.8231,
+              "lng": 106.6397
+            }
+          ]
+        }
+      ],
+      "km": 2.2,
+      "covers": true,
+      "load": true
+    },
+    {
+      "key": "T0",
+      "points": [
+        {
+          "id": "K",
+          "name": "K",
+          "lat": 10.8231,
+          "lng": 106.6397,
+          "demand": 8,
+          "requiredVehicleType": "REFRIGERATED"
+        },
+        {
+          "id": "N",
+          "name": "N",
+          "lat": 10.8231,
+          "lng": 106.6497,
+          "demand": 6,
+          "requiredVehicleType": "NORMAL"
+        }
+      ],
+      "cap": 10,
+      "drivers": [
+        {
+          "name": "Thuong",
+          "vehicleType": "NORMAL"
+        }
+      ],
+      "error": "Đơn hàng lạnh/đông bắt buộc phải điều phối phương tiện REFRIGERATED"
+    },
+    {
+      "key": "T1",
+      "points": [
+        {
+          "id": "K",
+          "name": "K",
+          "lat": 10.8231,
+          "lng": 106.6397,
+          "demand": 8,
+          "requiredVehicleType": "REFRIGERATED"
+        },
+        {
+          "id": "N",
+          "name": "N",
+          "lat": 10.8231,
+          "lng": 106.6497,
+          "demand": 6,
+          "requiredVehicleType": "NORMAL"
+        }
+      ],
+      "cap": 10,
+      "drivers": [
+        {
+          "name": "Thuong",
+          "vehicleType": "NORMAL"
+        },
+        {
+          "name": "Lanh",
+          "vehicleType": "REFRIGERATED"
+        }
+      ],
+      "routes": [
+        {
+          "routeId": "ROUTE-01",
+          "assignedDriver": "Thuong",
+          "stopsCount": 1,
+          "totalDemandKg": 8,
+          "capacityUtilizationPercent": 80,
+          "estimatedDistanceKm": 2.2,
+          "estimatedTimeMinutes": 18,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "K",
+              "demandKg": 8,
+              "lat": 10.8231,
+              "lng": 106.6397
+            }
+          ]
+        },
+        {
+          "routeId": "ROUTE-02",
+          "assignedDriver": "Lanh",
+          "stopsCount": 1,
+          "totalDemandKg": 6,
+          "capacityUtilizationPercent": 60,
+          "estimatedDistanceKm": 4.4,
+          "estimatedTimeMinutes": 26,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "N",
+              "demandKg": 6,
+              "lat": 10.8231,
+              "lng": 106.6497
+            }
+          ]
+        }
+      ],
+      "km": 6.6,
+      "covers": true,
+      "load": true
+    },
+    {
+      "key": "T2",
+      "points": [
+        {
+          "id": "K",
+          "name": "K",
+          "lat": 10.8231,
+          "lng": 106.6397,
+          "demand": 8,
+          "requiredVehicleType": "REFRIGERATED"
+        },
+        {
+          "id": "N",
+          "name": "N",
+          "lat": 10.8231,
+          "lng": 106.6497,
+          "demand": 6,
+          "requiredVehicleType": "NORMAL"
+        }
+      ],
+      "cap": 10,
+      "drivers": [
+        {
+          "name": "Lanh",
+          "vehicleType": "REFRIGERATED"
+        },
+        {
+          "name": "Thuong",
+          "vehicleType": "NORMAL"
+        }
+      ],
+      "routes": [
+        {
+          "routeId": "ROUTE-01",
+          "assignedDriver": "Lanh",
+          "stopsCount": 1,
+          "totalDemandKg": 8,
+          "capacityUtilizationPercent": 80,
+          "estimatedDistanceKm": 2.2,
+          "estimatedTimeMinutes": 18,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "K",
+              "demandKg": 8,
+              "lat": 10.8231,
+              "lng": 106.6397
+            }
+          ]
+        },
+        {
+          "routeId": "ROUTE-02",
+          "assignedDriver": "Thuong",
+          "stopsCount": 1,
+          "totalDemandKg": 6,
+          "capacityUtilizationPercent": 60,
+          "estimatedDistanceKm": 4.4,
+          "estimatedTimeMinutes": 26,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "N",
+              "demandKg": 6,
+              "lat": 10.8231,
+              "lng": 106.6497
+            }
+          ]
+        }
+      ],
+      "km": 6.6,
+      "covers": true,
+      "load": true
+    },
+    {
+      "key": "T3",
+      "points": [
+        {
+          "id": "K",
+          "name": "K",
+          "lat": 10.8231,
+          "lng": 106.6397,
+          "demand": 8,
+          "requiredVehicleType": "REFRIGERATED"
+        },
+        {
+          "id": "N",
+          "name": "N",
+          "lat": 10.8231,
+          "lng": 106.6497,
+          "demand": 6,
+          "requiredVehicleType": "NORMAL"
+        }
+      ],
+      "cap": 10,
+      "drivers": [],
+      "routes": [
+        {
+          "routeId": "ROUTE-01",
+          "assignedDriver": "Tài xế Đội 1",
+          "stopsCount": 1,
+          "totalDemandKg": 8,
+          "capacityUtilizationPercent": 80,
+          "estimatedDistanceKm": 2.2,
+          "estimatedTimeMinutes": 18,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "K",
+              "demandKg": 8,
+              "lat": 10.8231,
+              "lng": 106.6397
+            }
+          ]
+        },
+        {
+          "routeId": "ROUTE-02",
+          "assignedDriver": "Tài xế Đội 2",
+          "stopsCount": 1,
+          "totalDemandKg": 6,
+          "capacityUtilizationPercent": 60,
+          "estimatedDistanceKm": 4.4,
+          "estimatedTimeMinutes": 26,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "N",
+              "demandKg": 6,
+              "lat": 10.8231,
+              "lng": 106.6497
+            }
+          ]
+        }
+      ],
+      "km": 6.6,
+      "covers": true,
+      "load": true
+    },
+    {
+      "key": "D0",
+      "points": [
+        {
+          "id": "P",
+          "name": "P",
+          "lat": 10.8231,
+          "lng": 106.6397,
+          "demand": 6,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "Q",
+          "name": "Q",
+          "lat": 10.8231,
+          "lng": 106.6197,
+          "demand": 6,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "R",
+          "name": "R",
+          "lat": 10.8231,
+          "lng": 106.6497,
+          "demand": 4,
+          "requiredVehicleType": "NORMAL"
+        }
+      ],
+      "cap": 10,
+      "drivers": [],
+      "routes": [
+        {
+          "routeId": "ROUTE-01",
+          "assignedDriver": "Tài xế Đội 1",
+          "stopsCount": 2,
+          "totalDemandKg": 10,
+          "capacityUtilizationPercent": 100,
+          "estimatedDistanceKm": 4.4,
+          "estimatedTimeMinutes": 36,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "P",
+              "demandKg": 6,
+              "lat": 10.8231,
+              "lng": 106.6397
+            },
+            {
+              "sequence": 2,
+              "name": "R",
+              "demandKg": 4,
+              "lat": 10.8231,
+              "lng": 106.6497
+            }
+          ]
+        },
+        {
+          "routeId": "ROUTE-02",
+          "assignedDriver": "Tài xế Đội 2",
+          "stopsCount": 1,
+          "totalDemandKg": 6,
+          "capacityUtilizationPercent": 60,
+          "estimatedDistanceKm": 2.2,
+          "estimatedTimeMinutes": 18,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "Q",
+              "demandKg": 6,
+              "lat": 10.8231,
+              "lng": 106.6197
+            }
+          ]
+        }
+      ],
+      "km": 6.6,
+      "covers": true,
+      "load": true
+    },
+    {
+      "key": "D1",
+      "points": [
+        {
+          "id": "Q",
+          "name": "Q",
+          "lat": 10.8231,
+          "lng": 106.6197,
+          "demand": 6,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "P",
+          "name": "P",
+          "lat": 10.8231,
+          "lng": 106.6397,
+          "demand": 6,
+          "requiredVehicleType": "NORMAL"
+        },
+        {
+          "id": "R",
+          "name": "R",
+          "lat": 10.8231,
+          "lng": 106.6497,
+          "demand": 4,
+          "requiredVehicleType": "NORMAL"
+        }
+      ],
+      "cap": 10,
+      "drivers": [],
+      "routes": [
+        {
+          "routeId": "ROUTE-01",
+          "assignedDriver": "Tài xế Đội 1",
+          "stopsCount": 2,
+          "totalDemandKg": 10,
+          "capacityUtilizationPercent": 100,
+          "estimatedDistanceKm": 6.7,
+          "estimatedTimeMinutes": 43,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "Q",
+              "demandKg": 6,
+              "lat": 10.8231,
+              "lng": 106.6197
+            },
+            {
+              "sequence": 2,
+              "name": "R",
+              "demandKg": 4,
+              "lat": 10.8231,
+              "lng": 106.6497
+            }
+          ]
+        },
+        {
+          "routeId": "ROUTE-02",
+          "assignedDriver": "Tài xế Đội 2",
+          "stopsCount": 1,
+          "totalDemandKg": 6,
+          "capacityUtilizationPercent": 60,
+          "estimatedDistanceKm": 2.2,
+          "estimatedTimeMinutes": 18,
+          "stops": [
+            {
+              "sequence": 1,
+              "name": "P",
+              "demandKg": 6,
+              "lat": 10.8231,
+              "lng": 106.6397
+            }
+          ]
+        }
+      ],
+      "km": 8.9,
+      "covers": true,
+      "load": true
+    }
+  ],
+  "counts": [
+    [
+      "",
+      "reject",
+      "reject"
+    ],
+    [
+      "0",
+      0,
+      0
+    ],
+    [
+      "1.25",
+      1.25,
+      "reject"
+    ],
+    [
+      "1,25",
+      "reject",
+      "reject"
+    ],
+    [
+      "6.125",
+      6.125,
+      "reject"
+    ],
+    [
+      "6.1251",
+      "reject",
+      "reject"
+    ],
+    [
+      "-1",
+      "reject",
+      "reject"
+    ],
+    [
+      "1e2",
+      "reject",
+      "reject"
+    ],
+    [
+      "1000000000000",
+      "reject",
+      "reject"
+    ],
+    [
+      null,
+      "reject",
+      "reject"
+    ]
+  ]
+}

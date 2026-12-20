@@ -1,3 +1,4 @@
+import { PickWaves } from '../components/PickWaves';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { io } from 'socket.io-client';
@@ -111,6 +112,8 @@ const extractDemoIotShelf = (slotId?: string | null, productName?: string, sku?:
 };
 
 interface OutboundOrderItem {
+  zone?:string;
+  unit?:string;
   id: string;
   sku: string;
   productName: string;
@@ -124,7 +127,9 @@ interface OutboundOrderItem {
   riskScore?: number;
 }
 
-interface OutboundOrder {
+export interface OutboundOrder {
+  reservationId?:string;
+  holdCommand?:unknown;
   podPhotoUrl?:string;
   cancelReason?:string;
   id: string;
@@ -346,11 +351,11 @@ const OutboundOrders: React.FC = () => {
       destination: order.destination || '',
       warehouseCode: order.warehouseCode || 'WH-006',
       notes: order.notes || '',
-      items: order.items?.map(it => ({
+      items: order.items?.filter((it,n,rows) => rows.findIndex(row => row.sku === it.sku) === n).map(it => ({
         id: it.id,
         sku: it.sku,
         productName: it.productName,
-        requestedQuantity: it.requestedQuantity,
+        requestedQuantity: +order.items.filter(row => row.sku === it.sku).reduce((sum,row) => sum+Number(row.requestedQuantity),0).toFixed(3),
         lotCode: it.lotCode || '',
         slotId: it.slotId || '',
       })) || [],
@@ -367,7 +372,7 @@ const OutboundOrders: React.FC = () => {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(editFormData),
+        body: JSON.stringify({...editFormData, bySku:true}),
       });
 
       if (res.ok) {
@@ -551,7 +556,7 @@ const OutboundOrders: React.FC = () => {
     try {
       setBusyOrder(orderId);
       const res = await fetch(`${API_BASE}/outbound-orders/${orderId}/${action}`, {
-        method: 'PUT',
+        method: action === 'status' ? 'PATCH' : 'PUT',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type':'application/json' },
         body: action === 'status' ? JSON.stringify({status:'PACKED'}) : repick ? JSON.stringify({repick:true}) : undefined,
       });
@@ -1000,6 +1005,31 @@ const OutboundOrders: React.FC = () => {
     );
   };
 
+  const cancelAndRelease = async (order:OutboundOrder) => {
+    const picked = order.items.some(i => i.pickedQuantity > 0);
+    const question = picked && !order.orderCode.startsWith('ECOMM-')
+      ? 'Xác nhận đã trả đủ hàng về đúng kệ trước khi hủy ' + order.orderCode + '?'
+      : 'Hủy ' + order.orderCode + ' và hoàn giữ hàng theo lô?';
+    if (!window.confirm(question)) return;
+    setBusyOrder(order.id);
+    try {
+      const res = await fetch(API_BASE + '/outbound-orders/' + order.id + '/cancel',{
+        method:'PUT',headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},
+        body:JSON.stringify({returnedToShelf:picked && !order.orderCode.startsWith('ECOMM-')}),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Chưa thể hủy phiếu.');
+      if (data.restockStatus === 'WAITING_PUTAWAY') showToast('Đã hủy. Xác nhận trả kệ ở đơn bán sau khi đưa hàng về đúng lô.', 'info');
+      else if (data.restockStatus === 'PENDING_RELEASE') showToast('Đã dừng soạn. Hệ thống đang thử lại bước hoàn giữ hàng.', 'info');
+      else showToast('Đã hủy phiếu và hoàn giữ hàng theo lô.');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Lỗi khi hủy phiếu.', 'error');
+    } finally {
+      await fetchOrders(false);
+      setBusyOrder('');
+    }
+  };
+
   const handleApproveOrder = async (orderId: string) => {
     try {
       const res = await fetch(`${API_BASE}/outbound-orders/${orderId}/approve`, {
@@ -1014,7 +1044,7 @@ const OutboundOrders: React.FC = () => {
         }
         fetchOrders(true);
       } else {
-        showToast('Không thể duyệt đơn. Vui lòng kiểm tra lại kết nối.', 'error');
+        showToast((await res.json().catch(() => ({}))).message || 'Không thể duyệt đơn.', 'error');
       }
     } catch (e) {
       showToast('Lỗi kết nối máy chủ outbound-service :3007', 'error');
@@ -1126,6 +1156,21 @@ const OutboundOrders: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {canOperateWarehouse && <PickWaves orders={matchingOrders} openOrder={setSelectedOrderId}
+        refresh={() => fetchOrders(false)} request={async (order,lineId) => {
+          if (activeLocks[order.id] && activeLocks[order.id].userId !== user?.id)
+            throw new Error('Đang có nhân viên khác xử lý.');
+          const line = order.items.find(i => i.id === lineId);
+          const complete = order.items.every(i => i.id === lineId || i.pickedQuantity >= i.requestedQuantity);
+          const response = await fetch(API_BASE + '/outbound-orders/' + order.id + (line ? '' : '/approve'), {
+            method:line ? 'PATCH' : 'PUT',
+            headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},
+            body:line ? JSON.stringify({items:[{id:line.id,pickedQuantity:line.requestedQuantity}],
+              status:complete ? 'PACKING' : 'PICKING'}) : undefined,
+          });
+          if (!response.ok) throw new Error((await response.json().catch(() => ({}))).message || 'Chưa cập nhật được phiếu.');
+        }}/>}
 
       {/* Main Table Card */}
       <div style={{ background: '#fff', borderRadius: '16px', border: '1px solid #e2e8f0', boxShadow: '0 2px 8px rgba(0,0,0,0.02)', overflow: 'hidden' }}>
@@ -1526,7 +1571,8 @@ const OutboundOrders: React.FC = () => {
                     <Printer size={14} /> Mẫu số 02 - VT
                   </button>
 
-                  {canOperateWarehouse && !reserved && !quarantine && selectedOrder.status === 'PENDING' && (
+                  {canOperateWarehouse && (!reserved || (selectedOrder.orderCode.startsWith('ECOMM-') && selectedOrder.reservationId &&
+                    !selectedOrder.items.some(i => i.slotId === 'TRANSFER_DOCK'))) && !quarantine && !selectedOrder.holdCommand && selectedOrder.status === 'PENDING' && (
                     !isEditingOrder ? (
                       <button
                         onClick={() => startEditOrder(selectedOrder)}
@@ -1641,7 +1687,7 @@ const OutboundOrders: React.FC = () => {
                       </label>
                       <input
                         type="text"
-                        value={editFormData.requesterName}
+                        disabled={reserved} value={editFormData.requesterName}
                         onChange={e => setEditFormData({ ...editFormData, requesterName: e.target.value })}
                         style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px', background: '#fff' }}
                       />
@@ -1652,7 +1698,7 @@ const OutboundOrders: React.FC = () => {
                       </label>
                       <input
                         type="text"
-                        value={editFormData.warehouseCode}
+                        disabled={reserved} value={editFormData.warehouseCode}
                         onChange={e => setEditFormData({ ...editFormData, warehouseCode: e.target.value })}
                         style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px', background: '#fff' }}
                       />
@@ -1664,7 +1710,7 @@ const OutboundOrders: React.FC = () => {
                     </label>
                     <input
                       type="text"
-                      value={editFormData.destination}
+                      disabled={reserved} value={editFormData.destination}
                       onChange={e => setEditFormData({ ...editFormData, destination: e.target.value })}
                       style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px', background: '#fff' }}
                     />
@@ -1675,7 +1721,7 @@ const OutboundOrders: React.FC = () => {
                     </label>
                     <textarea
                       rows={2}
-                      value={editFormData.notes}
+                      disabled={reserved} value={editFormData.notes}
                       onChange={e => setEditFormData({ ...editFormData, notes: e.target.value })}
                       style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', background: '#fff' }}
                     />
@@ -1708,8 +1754,8 @@ const OutboundOrders: React.FC = () => {
             {stageOf(selectedOrder.status) !== 'RETURN_TO_WAREHOUSE' && selectedOrder.status !== 'CANCELLED' && renderStepper(selectedOrder.status)}
             <div style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:12,padding:'12px 16px',borderRadius:10,
               background:quarantine ? '#fff7ed' : '#eff6ff',color:quarantine ? '#92400e' : '#1e3a8a',fontSize:14}}>
-              <strong>{stageOf(selectedOrder.status) === 'RETURN_TO_WAREHOUSE' ? 'Hàng giao lỗi' : quarantine ? 'Khu cách ly' : reserved ? 'Đơn đã giữ hàng' : 'Xuất theo lô'}</strong>
-              <span>{stageOf(selectedOrder.status) === 'RETURN_TO_WAREHOUSE' ? 'Kiểm đếm và QC khi hàng về kho' : quarantine ? 'Không trừ tồn khả dụng' : reserved ? 'Không trừ tồn lần hai' : 'Ghi tồn khi xác nhận xuất'}</span>
+              <strong>{stageOf(selectedOrder.status) === 'RETURN_TO_WAREHOUSE' ? 'Hàng giao lỗi' : quarantine ? 'Khu cách ly' : selectedOrder.holdCommand ? 'Đang đối chiếu giữ hàng' : selectedOrder.reservationId && ['PENDING','PICKING','PACKING','PACKED'].includes(selectedOrder.status) ? 'Đã giữ theo lô FEFO' : 'Xuất theo lô'}</strong>
+              <span>{stageOf(selectedOrder.status) === 'RETURN_TO_WAREHOUSE' ? 'Kiểm đếm và QC khi hàng về kho' : quarantine ? 'Không trừ tồn khả dụng' : selectedOrder.status === 'CANCELLED' ? 'Đã dừng soạn hàng' : selectedOrder.reservationId ? 'Xác nhận xuất không trừ tồn khả dụng lần hai' : 'Ghi tồn khi xác nhận xuất'}</span>
               {source && <a href={`/inbound?search=${encodeURIComponent(source)}&highlight=${encodeURIComponent(source)}`}
                 style={{marginLeft:'auto',color:'inherit',fontWeight:600}}>Phiếu nhập {source} ↗</a>}
               {canOperateWarehouse && stageOf(selectedOrder.status) === 'RETURN_TO_WAREHOUSE' && (
@@ -2104,10 +2150,11 @@ const OutboundOrders: React.FC = () => {
                           <td style={{ padding: '10px 14px' }}>
                             <input
                               type="number"
-                              min={1}
-                              value={item.requestedQuantity}
+                              min={reserved ? 1 : 0.001}
+                              step={reserved ? 1 : 0.001}
+                              value={item.requestedQuantity || ''}
                               onChange={e => {
-                                const newQty = Math.max(1, parseInt(e.target.value) || 1);
+                                const newQty = Number(e.target.value);
                                 setEditFormData(prev => ({
                                   ...prev,
                                   items: prev.items.map((it, i) => i === idx ? { ...it, requestedQuantity: newQty } : it)
@@ -2117,35 +2164,9 @@ const OutboundOrders: React.FC = () => {
                             />
                           </td>
                           <td style={{ padding: '10px 14px' }}>
-                            <input
-                              type="text"
-                              value={item.slotId || ''}
-                              placeholder="A-T1, B-T2..."
-                              onChange={e => {
-                                const val = e.target.value;
-                                setEditFormData(prev => ({
-                                  ...prev,
-                                  items: prev.items.map((it, i) => i === idx ? { ...it, slotId: val } : it)
-                                }));
-                              }}
-                              style={{ width: '110px', padding: '5px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', background: '#fff' }}
-                            />
+                            Tự chọn theo lô
                           </td>
-                          <td style={{ padding: '10px 14px' }}>
-                            <input
-                              type="text"
-                              value={item.lotCode || ''}
-                              placeholder="Mã lô..."
-                              onChange={e => {
-                                const val = e.target.value;
-                                setEditFormData(prev => ({
-                                  ...prev,
-                                  items: prev.items.map((it, i) => i === idx ? { ...it, lotCode: val } : it)
-                                }));
-                              }}
-                              style={{ width: '130px', padding: '5px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', background: '#fff' }}
-                            />
-                          </td>
+                          <td style={{ padding: '10px 14px' }}>Phân bổ lại FEFO khi lưu</td>
                           <td style={{ padding: '10px 14px', textAlign: 'right', color: '#64748b' }}>—</td>
                         </tr>
                       ))
@@ -2307,6 +2328,10 @@ const OutboundOrders: React.FC = () => {
                   </div>
                 ) : (
                   <>
+                    {selectedOrder.reservationId && !selectedOrder.holdCommand && !isEditingOrder &&
+                      !selectedOrder.orderCode.startsWith('TRF-EXP-') && ['PENDING','PICKING','PACKING','WAITING_TRANSFER'].includes(selectedOrder.status) &&
+                      <button className="btn" style={{color:'#b42318',border:'1px solid #fecaca'}} disabled={!!busyOrder}
+                        onClick={() => cancelAndRelease(selectedOrder)}>Hủy phiếu và hoàn giữ hàng</button>}
                     {selectedOrder.status === 'PENDING' && (
                       <button className="btn btn-primary" onClick={() => handleApproveOrder(selectedOrder.id)}>Tiếp nhận phiếu</button>
                     )}
@@ -2411,7 +2436,7 @@ const OutboundOrders: React.FC = () => {
         isOpen={showCreateModal}
         onClose={() => setShowCreateModal(false)}
         onSuccess={(newOrder) => {
-          setOrders(prev => [newOrder, ...prev]);
+          setOrders(prev => [newOrder, ...prev.filter(o => o.id !== newOrder.id)]);
           setSelectedOrderId(newOrder.id);
           showToast('Tạo yêu cầu xuất kho thành công!', 'success');
         }}

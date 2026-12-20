@@ -1,3 +1,4 @@
+import { Reservation, Allocation } from './entities/reservation.entity';
 import { createHash } from 'node:crypto';
 import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
 import { PostedReceipt } from './entities/posted-receipt.entity';
@@ -352,7 +353,7 @@ export class InventoryService implements OnModuleInit {
     }
 
     const query = this.lotRepository.createQueryBuilder('lot')
-      .where('lot.remainingQty > :minQty', { minQty: 0 });
+      .where('(lot.remainingQty > 0 OR lot.reservedQty > 0)');
 
     if (options?.warehouseCode) {
       query.andWhere('(lot.warehouseCode = :wh OR lot.warehouseId = :wh)', { wh: options.warehouseCode });
@@ -402,7 +403,7 @@ export class InventoryService implements OnModuleInit {
       { signal: AbortSignal.timeout(6000) }).catch(() => null);
     if (!result?.ok) throw new ServiceUnavailableException('Chưa lấy được danh sách ô kệ từ dịch vụ kho.');
     const slots: ReceivingSlot[] = await result.json();
-    const lots = await this.lotRepository.find({ where: { warehouseCode, remainingQty: MoreThan(0) }, select: ['location'] });
+    const lots = await this.lotRepository.find({ where: [{warehouseCode, remainingQty:MoreThan(0)}, {warehouseCode, reservedQty:MoreThan(0)}], select: ['location'] });
     const occupied = new Set(lots.map(l => l.location));
     return slots.filter(s => s.warehouseCode === warehouseCode && s.availableKg > 0 && !occupied.has(s.code));
   }
@@ -450,7 +451,7 @@ export class InventoryService implements OnModuleInit {
         const slot = slots.find(s => s.code === line.location);
         const weight = /^kg$/i.test(line.unit) ? line.quantity : /^g$/i.test(line.unit) ? line.quantity / 1000 : 0;
         if (!slot || slot.zone !== p.storageType || weight > slot.availableKg ||
-            await manager.findOneBy(Lot, { warehouseCode, location: line.location, remainingQty: MoreThan(0) }))
+            await manager.findOneBy(Lot, [{warehouseCode, location:line.location, remainingQty:MoreThan(0)}, {warehouseCode, location:line.location, reservedQty:MoreThan(0)}]))
           throw new BadRequestException(`Ô ${line.location} đã có hàng, sai vùng hoặc không đủ sức chứa.`);
 
         const sourceLine = order.items.find(i => i.id === line.itemId);
@@ -601,8 +602,7 @@ export class InventoryService implements OnModuleInit {
         if (!lot || (line.lotId && line.lotId !== lot.id) || lot.warehouseCode !== input.warehouseCode ||
             ![line.sku, products.get(line.sku)].includes(lot.productId))
           throw new ConflictException(line.sku + ': lô không khớp sản phẩm hoặc kho xuất.');
-        if (!input.disposal && (lot.status === LotStatus.EXPIRED || !lot.expiryDate ||
-            new Date(lot.expiryDate).toISOString().slice(0,10) <= today))
+        if (!input.disposal && !this.safeLot(lot, await this.temperatureAlerts()))
           throw new ConflictException(lot.lotCode + ': không đủ hạn sử dụng để xuất.');
         if (lot.remainingQty < line.quantity)
           throw new ConflictException(lot.lotCode + ': còn ' + lot.remainingQty + ', cần ' + line.quantity + '. Kiểm tra lại lô.');
@@ -719,7 +719,8 @@ export class InventoryService implements OnModuleInit {
     const lotCode = lot.lotCode;
     const location = lot.location;
     const prodId = lot.productId;
-    await this.lotRepository.delete(lot.id);
+    const deleted = await this.lotRepository.delete({id:lot.id, reservedQty:0});
+    if (!deleted.affected) throw new ConflictException('Không thể xóa lô đang giữ cho đơn hàng.');
     console.log(`[INVENTORY SERVICE] 🗑️ Manually deleted lot ${lotCode} from location ${location}`);
     this.invalidateLotsCache();
     await this.syncProductServiceStock(prodId);
@@ -767,6 +768,7 @@ export class InventoryService implements OnModuleInit {
 
     const updatedLot = await this.lotRepository.manager.transaction(async manager => {
       const current = await manager.findOne(Lot,{where:{id:lot.id}, lock:{mode:'pessimistic_write'}});
+      if (current?.reservedQty > 0) throw new ConflictException('Lô đang được giữ. Hoàn tất phiếu trước khi kiểm kê.');
       if (!current || current.remainingQty !== previousQty) throw new ConflictException('Tồn đã thay đổi, hãy kiểm đếm lại.');
       if (difference) await manager.save(StockMovement, manager.create(StockMovement,{
         lotId: current.id, movementType: MovementType.OUT, quantity: Math.abs(difference),
@@ -808,104 +810,150 @@ export class InventoryService implements OnModuleInit {
     return updatedLot;
   }
 
-  async reserveInventory(items: { sku: string; quantity: number }[], warehouseId?: string, reservationId?: string) {
-    const allocations: {sku:string; lotId:string; lotCode:string; slotId:string; expiryDate:Date; requestedQuantity:number}[] = [];
-    const queryRunner = this.lotRepository.manager.connection.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-
+  private async temperatureAlerts() {
     try {
-      if (reservationId) {
-        await queryRunner.manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [reservationId]);
-        if (await queryRunner.manager.findOneBy(StockMovement, { reservationId, movementType: MovementType.IN }))
-          throw new ConflictException('Lệnh giữ hàng đã được hoàn.');
-      }
-      for (const item of items) {
-        if (!Number.isFinite(item.quantity) || item.quantity <= 0) throw new BadRequestException('Số lượng giữ không hợp lệ.');
-        let product: any = null;
-        try {
-          product = await this.productService.findOneBySku(item.sku);
-        } catch (e) {}
-
-        if (!product) {
-          try {
-            product = await this.productService.findOne(item.sku);
-          } catch (e) {}
-        }
-
-        const targetIds = [item.sku];
-        if (product?.id) targetIds.push(product.id);
-        if (product?.sku) targetIds.push(product.sku);
-
-        // Lock rows for this product to prevent concurrent reservations
-        const qb = queryRunner.manager
-          .createQueryBuilder(Lot, 'lot')
-          .setLock('pessimistic_write')
-          .where('lot.product_id IN (:...targetIds)', { targetIds })
-          .andWhere('lot.remaining_qty > 0');
-        if (reservationId) {
-          qb.andWhere("lot.expiry_date::date > (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date")
-            .andWhere("lot.status <> 'EXPIRED'");
-        }
-
-        if (warehouseId && warehouseId !== 'ALL') {
-          qb.andWhere('(lot.warehouse_id = :warehouseId OR lot.warehouse_code = :warehouseId)', { warehouseId });
-        }
-
-        const lots = await qb.orderBy('lot.expiry_date', 'ASC').getMany();
-
-        const totalAvailable = lots.reduce((sum, lot) => sum + lot.remainingQty, 0);
-
-        if (totalAvailable < item.quantity) {
-          throw new BadRequestException(`Out of stock for SKU ${item.sku}. Requested: ${item.quantity}, Available: ${totalAvailable}`);
-        }
-
-        let qtyToFulfill = item.quantity;
-        for (const lot of lots) {
-          if (qtyToFulfill <= 0) break;
-
-          const deduction = Math.min(lot.remainingQty, qtyToFulfill);
-          allocations.push({sku:item.sku, lotId:lot.id, lotCode:lot.lotCode, slotId:lot.location,
-            expiryDate:lot.expiryDate, requestedQuantity:deduction});
-          lot.remainingQty = +(lot.remainingQty - deduction).toFixed(3);
-          qtyToFulfill = +(qtyToFulfill - deduction).toFixed(3);
-
-          // Lưu vết đối soát kế toán: Không bao giờ thất thoát (Liên kết mã lô, SKU, số lượng, lý do)
-          const movement = queryRunner.manager.create(StockMovement, {
-            lotId: lot.id,
-            reservationId,
-            movementType: MovementType.OUT,
-            quantity: deduction,
-            reason: `[XUẤT BÁN ĐƠN HÀNG] SKU: ${item.sku} - Mã Lô: ${lot.lotCode} (Vị trí kệ: ${lot.location || 'Khu vực chung'})`,
-            performedBy: 'HỆ THỐNG XUẤT BÁN TỰ ĐỘNG (FEFO)',
-          });
-          await queryRunner.manager.save(StockMovement, movement);
-
-          await queryRunner.manager.save(Lot, lot);
-        }
-      }
-
-      await queryRunner.commitTransaction();
-      this.invalidateLotsCache();
-      for (const item of items) {
-        this.syncProductServiceStock(item.sku).catch(() => {});
-      }
-      return allocations;
-    } catch (err) {
-      await queryRunner.rollbackTransaction();
-      throw err;
-    } finally {
-      await queryRunner.release();
+      return new Set(await this.redisClient.hkeys('inventory:temperature-alerts'));
+    } catch {
+      throw new ServiceUnavailableException('Chưa đọc được cảnh báo nhiệt độ. Vui lòng thử lại.');
     }
+  }
+
+  private safeLot(lot: Lot, alerts: Set<string>) {
+    const zone = lot.zone.toUpperCase().replace(/^COOL$/, 'COLD');
+    const days = Number(process.env.FEFO_BUFFER_DAYS ?? 2);
+    const buffer = Number.isSafeInteger(days) && days >= 0 ? days : 2;
+    const cutoff = new Date(Date.now() + 7 * 3600000 + buffer * 86400000).toISOString().slice(0,10);
+    // expiry_date is a PostgreSQL timestamp without timezone, read as local wall time.
+    const date = lot.expiryDate;
+    const expiry = new Date(+date - date.getTimezoneOffset() * 60000).toISOString().slice(0,10);
+    return lot.status === LotStatus.NORMAL && expiry > cutoff &&
+      !alerts.has('*:' + zone) && !alerts.has(lot.warehouseCode + ':' + zone);
+  }
+
+  async changeReservation(input: {
+    reservationId: string; revision: string; previous?: string;
+    action: 'hold' | 'release' | 'post' | 'check';
+    items?: { sku: string; quantity: number; warehouseId: string }[];
+    actor?: string;
+  }) {
+    const { reservationId: id, action, revision, previous, items = [] } = input;
+    const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+    if (!uuid.test(id) || !uuid.test(revision) || !['hold','release','post','check'].includes(action))
+      throw new BadRequestException('Lệnh giữ hàng không hợp lệ.');
+    const aliases = new Map<string, Set<string>>();
+    if (action === 'hold') {
+      if (!Array.isArray(items) || !items.length) throw new BadRequestException('Thiếu mặt hàng.');
+      for (const line of items) {
+        if (!line?.sku?.trim() || !line.warehouseId || line.warehouseId === 'ALL' ||
+            !Number.isFinite(line.quantity) || line.quantity <= 0 || +line.quantity.toFixed(3) !== line.quantity)
+          throw new BadRequestException('Cần SKU, kho và số lượng dương, tối đa 3 chữ số thập phân.');
+        if (!aliases.has(line.sku)) {
+          const p = await this.productService.findOneBySku(line.sku);
+          aliases.set(line.sku, new Set([line.sku, p?.id, p?.sku].filter(Boolean)));
+        }
+      }
+    }
+    const changed = new Set<string>();
+    const result = await this.lotRepository.manager.transaction(async manager => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [id]);
+      const old = await manager.findOneBy(Reservation, {id});
+      if (old && old.state !== 'HELD') {
+        if ((action === 'release' && old.state === 'RELEASED') ||
+            (action === 'post' && old.state === 'POSTED' && old.revision === revision)) return old;
+        throw new ConflictException('Phân bổ đã đóng.');
+      }
+      if (action === 'hold' && old?.revision === revision) return old;
+      if (action === 'hold' ? (old?.revision || null) !== (previous || null) :
+          !old || old.revision !== revision)
+        throw new ConflictException('Phiên bản giữ hàng đã thay đổi. Hãy tải lại phiếu.');
+
+      // Acquire the union of the old and new rows in one stable order, even on a warehouse change.
+      const ids = old?.allocations.map(a => a.lotId) || [];
+      const products = [...new Set([...aliases.values()].flatMap(set => [...set]))];
+      const warehouses = items.map(line => line.warehouseId);
+      const lots = await manager.createQueryBuilder(Lot, 'lot')
+        .where('lot.id = ANY(CAST(:ids AS uuid[]))', {ids})
+        .orWhere('lot.product_id = ANY(:products) AND (lot.warehouse_code = ANY(:warehouses) OR lot.warehouse_id = ANY(:warehouses)) AND lot.remaining_qty > 0',
+          {products, warehouses})
+        .orderBy('lot.id','ASC').setLock('pessimistic_write').getMany();
+      const alerts = action === 'release' ? new Set<string>() : await this.temperatureAlerts();
+      const byId = new Map(lots.map(l => [l.id,l]));
+      for (const line of old?.allocations || []) {
+        const lot = byId.get(line.lotId);
+        if (!lot || lot.reservedQty < line.requestedQuantity)
+          throw new ConflictException('Sai lệch giữ hàng tại lô ' + line.lotCode);
+        if ((action === 'post' || action === 'check') && !this.safeLot(lot, alerts))
+          throw new ConflictException('Lô ' + lot.lotCode + ' không còn an toàn để xuất.');
+        if (action === 'check') continue;
+        lot.reservedQty = +(lot.reservedQty - line.requestedQuantity).toFixed(3);
+        if (action === 'post') {
+          await manager.save(StockMovement, manager.create(StockMovement, {
+            lotId: lot.id, reservationId: id, movementType: MovementType.OUT,
+            quantity: line.requestedQuantity, reason: 'Xuất từ giữ hàng ' + id,
+            performedBy: input.actor || 'SYSTEM',
+          }));
+        } else {
+          lot.remainingQty = +(lot.remainingQty + line.requestedQuantity).toFixed(3);
+        }
+        changed.add(lot.productId);
+      }
+      if (action === 'check') return old;
+
+      const allocations: Allocation[] = [];
+      if (action === 'hold') {
+        lots.sort((a,b) => +a.expiryDate - +b.expiryDate || b.riskScore - a.riskScore || a.id.localeCompare(b.id));
+        for (const line of items) {
+          let need = line.quantity;
+          for (const lot of lots) {
+            if (!need) break;
+            if (lot.remainingQty <= 0 || !aliases.get(line.sku).has(lot.productId) ||
+                ![lot.warehouseCode,lot.warehouseId].includes(line.warehouseId) || !this.safeLot(lot,alerts)) continue;
+            const take = Math.min(need, lot.remainingQty);
+            need = +(need - take).toFixed(3);
+            lot.remainingQty = +(lot.remainingQty - take).toFixed(3);
+            lot.reservedQty = +(lot.reservedQty + take).toFixed(3);
+            changed.add(lot.productId);
+            const same = allocations.find(a => a.lotId === lot.id && a.sku === line.sku);
+            if (same) same.requestedQuantity = +(same.requestedQuantity + take).toFixed(3);
+            else allocations.push({sku:line.sku, warehouseId:line.warehouseId, lotId:lot.id,
+              lotCode:lot.lotCode, slotId:lot.location, zone:lot.zone, expiryDate:lot.expiryDate, requestedQuantity:take});
+          }
+          if (need > 0) throw new ConflictException(line.sku + ' tại ' + line.warehouseId +
+            ': thiếu ' + need + ' sau khi loại lô cận hạn, có rủi ro hoặc cảnh báo nhiệt.');
+        }
+      }
+      await manager.save(Lot, lots.filter(l => changed.has(l.productId)));
+      return manager.save(Reservation, manager.create(Reservation, {
+        id, revision, state: action === 'hold' ? 'HELD' : action === 'post' ? 'POSTED' : 'RELEASED',
+        allocations: action === 'hold' ? allocations : old.allocations,
+      }));
+    });
+    if (changed.size) {
+      await this.invalidateLotsCache();
+      for (const product of changed) this.syncProductServiceStock(product).catch(() => {});
+    }
+    return result;
   }
 
   async releaseReservation(reservationId: string, actor?: string) {
     if (!reservationId || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(reservationId)) throw new BadRequestException('Thiếu mã giữ hàng.');
+    const hold = await this.lotRepository.manager.findOneBy(Reservation, {id: reservationId});
+    if (hold) {
+      await this.changeReservation({reservationId, revision:hold.revision, action:'release', actor});
+      return { restored: true };
+    }
+    // Orders created before stock_reservations used reversible OUT movements.
     const products = await this.lotRepository.manager.transaction(async manager => {
       await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [reservationId]);
       const held = await manager.find(StockMovement, {
         where: { reservationId, movementType: MovementType.OUT }, order: { lotId: 'ASC' },
       });
+      if (!held.length && actor === 'CHECKOUT_ROLLBACK') {
+        const pending = await manager.findOneBy(Reservation,{id:reservationId});
+        if (pending) throw new ConflictException('Chờ thử lại hoàn giữ hàng.');
+        await manager.insert(Reservation,{id:reservationId,revision:reservationId,state:'RELEASED',allocations:[]});
+        return new Set<string>();
+      }
       if (!held.length) throw new ConflictException('Không có phân bổ theo lô. Cần đối chiếu kho.');
       const changed = new Set<string>();
       for (const movement of held) {
@@ -949,7 +997,8 @@ export class InventoryService implements OnModuleInit {
       qb.andWhere('(lot.warehouse_id = :warehouseId OR lot.warehouse_code = :warehouseId)', { warehouseId });
     }
 
-    const activeLots = await qb.getMany();
+    const alerts = await this.temperatureAlerts();
+    const activeLots = (await qb.getMany()).filter(lot => this.safeLot(lot,alerts));
 
     const today = new Date();
 
@@ -1006,57 +1055,31 @@ export class InventoryService implements OnModuleInit {
   }
 
   async getWarehouseStock(skus: string[]): Promise<any> {
-    const results: Record<string, Record<string, number>> = {};
-    const processedLots = new Set<string>();
-
-    for (const rawSku of skus) {
-      const sku = (rawSku || '').trim();
-      if (!sku) continue;
-
-      let product = await this.productService.findOneBySku(sku);
-      if (!product) {
-        try {
-          product = await this.productService.findOne(sku);
-        } catch (e) {}
-      }
-      if (!product) continue;
-
-      const targetIds = [sku];
-      if (product?.id) targetIds.push(product.id);
-      if (product?.sku) targetIds.push(product.sku);
-
-      const lots = await this.lotRepository.createQueryBuilder('lot')
-        .where('lot.product_id IN (:...targetIds)', { targetIds })
-        .andWhere('lot.remaining_qty > 0')
-        .andWhere("lot.expiry_date::date > (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date")
-        .andWhere("lot.status <> 'EXPIRED'")
-        .getMany();
-
-      for (const lot of lots) {
-        const whCode = lot.warehouseCode || 'UNKNOWN';
-        const lotKey = `${lot.id}_${whCode}`;
-        
-        // Tránh cộng dồn 2 lần cùng một lô khi skus truyền lên đồng thời cả SKU và Product ID
-        if (processedLots.has(lotKey)) {
-          continue;
+    const results: Record<string, Record<string, number>> = Object.create(null);
+    const alerts = await this.temperatureAlerts();
+    const requested = new Set(skus.map(s => s.trim()).filter(Boolean));
+    // Resolve each catalog alias once and sum each physical lot only once.
+    const aliases = new Map<string,Set<string>>();
+    const keys = [...requested];
+    for (let start = 0; start < keys.length; start += 12) {
+      await Promise.all(keys.slice(start,start+12).map(async key => {
+        const product = await this.productService.findOneBySku(key);
+        const ids = [key,product?.sku,product?.id].filter(Boolean);
+        for (const id of ids) {
+          if (!aliases.has(id)) aliases.set(id,new Set());
+          for (const alias of ids) aliases.get(id).add(alias);
         }
-        processedLots.add(lotKey);
-
-        if (!results[whCode]) {
-          results[whCode] = {};
-        }
-        
-        // Key under raw requested identifier, canonical SKU, product ID, and lot productId
-        const keys = Array.from(new Set([sku, product?.sku, product?.id, lot.productId])).filter(Boolean);
-        for (const k of keys) {
-          if (!results[whCode][k]) {
-            results[whCode][k] = 0;
-          }
-          results[whCode][k] += lot.remainingQty;
-        }
+      }));
+    }
+    if (!aliases.size) return results;
+    const lots = await this.lotRepository.findBy({productId:In([...aliases.keys()]),remainingQty:MoreThan(0)});
+    for (const lot of lots) {
+      if (!lot.warehouseCode || !this.safeLot(lot,alerts)) continue;
+      const stock = results[lot.warehouseCode] ||= Object.create(null);
+      for (const alias of aliases.get(lot.productId)) {
+        stock[alias] = +((stock[alias] || 0) + lot.remainingQty).toFixed(3);
       }
     }
-
     return results;
   }
 
@@ -1096,7 +1119,8 @@ export class InventoryService implements OnModuleInit {
     }
     lot.riskScore = riskScore;
     lot.status = status;
-    return this.lotRepository.save(lot);
+    await this.lotRepository.update(id, {riskScore,status});
+    return lot;
   }
 
   // ─────────────────────────────────────────────────────────
@@ -1233,7 +1257,7 @@ export class InventoryService implements OnModuleInit {
         updatedToWarning++;
       }
 
-      await this.lotRepository.save(lot);
+      await this.lotRepository.update(lot.id, {riskScore:lot.riskScore, ...(lot.status === LotStatus.AT_RISK ? {status:lot.status} : {})});
     }
 
     return {
@@ -1262,12 +1286,8 @@ export class InventoryService implements OnModuleInit {
         .getMany();
 
       const now = new Date();
-      // Only count unexpired lots that are not expired/disposed
-      const unexpiredLots = lots.filter(l => 
-        Number(l.remainingQty) > 0 && 
-        new Date(l.expiryDate) > now && 
-        l.status !== LotStatus.EXPIRED
-      );
+      const alerts = await this.temperatureAlerts();
+      const unexpiredLots = lots.filter(l => l.remainingQty > 0 && this.safeLot(l,alerts));
       const totalRemaining = unexpiredLots.reduce((sum, l) => sum + Number(l.remainingQty), 0);
       const hasLots = lots.length > 0;
       const isExpired = hasLots && totalRemaining === 0 && lots.some(l => new Date(l.expiryDate) <= now || l.status === LotStatus.EXPIRED);

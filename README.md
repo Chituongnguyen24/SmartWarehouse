@@ -4,7 +4,6 @@
 
 [![NestJS](https://img.shields.io/badge/Backend-NestJS%2010-E0234E?style=for-the-badge&logo=nestjs&logoColor=white)](https://nestjs.com/)
 [![React](https://img.shields.io/badge/Frontend-React%2019%20%7C%20Vite-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
-[![Next.js](https://img.shields.io/badge/Portal-Next.js%2016-000000?style=for-the-badge&logo=next.js&logoColor=white)](https://nextjs.org/)
 [![React Native](https://img.shields.io/badge/Mobile-Expo%20SDK%2054-000020?style=for-the-badge&logo=expo&logoColor=white)](https://expo.dev/)
 [![TypeScript](https://img.shields.io/badge/Language-TypeScript%205-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL%2015-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
@@ -79,7 +78,6 @@ Hệ thống được thiết kế theo mô hình **Monorepo Workspaces** với 
 flowchart TB
     subgraph Clients["LỚP ỨNG DỤNG GIAO DIỆN (CLIENTS)"]
         DASH["Web Dashboard Quản Trị<br/>(React 19 + Vite + Three.js)<br/>:5173"]
-        CUST_W["Portal Khách Hàng Web<br/>(Next.js 16 + Tailwind)<br/>:3000"]
         STAFF_A["PDA / App Nhân Viên Kho<br/>(Capacitor + React Vite)<br/>:5174 / Android APK"]
         DRIVER_A["App Tài Xế Giao Hàng<br/>(React Native + Expo SDK 54)<br/>Android APK / Metro :8081"]
     end
@@ -131,7 +129,6 @@ flowchart TB
 | Phân hệ ứng dụng | Công nghệ nền tảng | Cổng mặc định | Người dùng đích & Nghiệp vụ trọng tâm |
 | :--- | :--- | :---: | :--- |
 | **Web Dashboard** | React 19, Vite, Tailwind, Three.js | `5173` | **Ban Giám đốc & Quản lý Kho**: Điều phối trực quan 3D, duyệt phiếu, theo dõi KPI và cảnh báo sự cố chuỗi lạnh. |
-| **Customer Web** | Next.js 16 (App Router), Tailwind CSS | `3000` | **Khách hàng B2B / B2C**: Mua sắm thực phẩm online, theo dõi tiến độ đơn hàng và thời gian giao hàng dự kiến. |
 | **Staff App (PDA)** | React Vite, Capacitor / Ionic | `5174` (hoặc APK) | **Nhân viên Kho**: Quét mã vạch nhận hàng Inbound, kiểm định QC, lấy hàng theo đợt (Wave Picking) tại kệ. |
 | **Driver App** | React Native, Expo SDK 54 | `8081` (hoặc APK) | **Tài xế Vận chuyển**: Nhận danh sách đơn, xem tuyến đường VRP tối ưu trên bản đồ, chụp ảnh ký nhận POD. |
 | **IoT Hardware** | C/C++ PlatformIO / Arduino (ESP32) | Phần cứng thật | Giám sát nhiệt ẩm phòng lạnh, hiển thị màn hình OLED, điều khiển đèn Pick-to-Light và cân kiểm trọng lượng. |
@@ -143,7 +140,7 @@ flowchart TB
 | Tầng kiến trúc | Chi tiết công nghệ |
 | :--- | :--- |
 | **Backend Core** | NestJS 10, TypeScript 5, TypeORM, Passport JWT, Class-Validator, Swagger OpenAPI |
-| **Frontend Web** | React 19, Next.js 16, Vite, Tailwind CSS 3, Lucide React, React-Three-Fiber / Three.js, Recharts |
+| **Frontend Web** | React 19, Vite, Tailwind CSS 3, Lucide React, React-Three-Fiber / Three.js, Recharts |
 | **Mobile Development** | React Native, Expo 54, Capacitor 5, Ionic Core, Android Native Toolchain (Gradle) |
 | **Data Storage** | PostgreSQL 15 (Relational Data), Redis 7 (Caching & Locking), SQLite 3 (IoT Local Buffer), MinIO (Object Storage) |
 | **Event Bus & Messaging** | RabbitMQ 3.12 (AMQP Protocol), Eclipse Mosquitto (MQTT Protocol), WebSockets / Socket.io |
@@ -221,13 +218,7 @@ npm run dashboard:start
 ```
 👉 Truy cập: **[http://localhost:5173](http://localhost:5173)**
 
-#### 2. Cổng Web Mua sắm Khách hàng (Customer Web)
-```bash
-npm run customer-web:start
-```
-👉 Truy cập: **[http://localhost:3000](http://localhost:3000)**
-
-#### 3. Bộ Giả lập Cảm biến IoT Chuỗi lạnh (Simulator)
+#### 2. Bộ Giả lập Cảm biến IoT Chuỗi lạnh (Simulator)
 ```bash
 npm run start -w simulators
 ```
@@ -274,7 +265,6 @@ Tất cả tài khoản thử nghiệm sử dụng mật khẩu chung: `password
 | 👷 **WAREHOUSE_STAFF** | `staff@sfwms.vn` | Staff App / PDA | Thực hiện kiểm hàng QC, Soạn hàng theo chỉ dẫn FEFO, Đóng thùng xuất kho. |
 | 💼 **SALES_STAFF** | `sales@sfwms.vn` | Web Dashboard | Quản lý đơn hàng sỉ/lẻ B2B, Theo dõi tồn kho thực tế và hạn dùng sản phẩm. |
 | 🚚 **DRIVER** | `driver@sfwms.vn` | Driver App | Tiếp nhận lệnh xe, Xem bản đồ tối ưu đường đi VRP, Cập nhật trạng thái giao. |
-| 🛒 **CUSTOMER** | `customer@sfwms.vn` | Customer Web | Đặt mua hàng thực phẩm, Theo dõi tình trạng chuẩn bị đơn và hành trình xe. |
 
 ---
 
@@ -307,7 +297,6 @@ SmartWarehouse/
 │   ├── esp32-cold-storage/    # Giám sát nhiệt ẩm phòng lạnh qua MQTT
 │   └── esp32-pick-to-light/   # Đèn LED WS2812B & Cân tải trọng HX711
 ├── frontend/                  # Các ứng dụng giao diện đa nền tảng
-│   ├── customer-web/          # Cổng mua hàng trực tuyến (Next.js 16)
 │   ├── driver-app/            # App tài xế giao hàng (React Native Expo)
 │   ├── staff-app/             # App nhân viên kho (Capacitor / PDA)
 │   └── web-dashboard/         # Cổng điều hành kho 3D (React 19 + Three.js)

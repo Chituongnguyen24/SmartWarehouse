@@ -13,6 +13,7 @@ export interface StaffUser {
 }
 
 export interface PickingItem {
+  warehouseCode?: string;
   id: string;
   orderId: string;
   orderCode: string;
