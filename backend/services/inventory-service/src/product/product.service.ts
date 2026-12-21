@@ -116,4 +116,35 @@ export class ProductService {
 
     return null;
   }
+
+  async listAll(): Promise<Product[]> {
+    try {
+      const res = await fetch(`${this.productServiceUrl}/products?limit=2000`, {
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) return [];
+      const data = await res.json();
+      const items = Array.isArray(data) ? data : data.items || [];
+      return items.map((p: any) => ({
+        id: p.id,
+        sku: p.sku,
+        name: p.name,
+        category: p.category,
+        storageType: p.storageType || StorageType.DRY,
+        minShelfLifeDays: p.minShelfLifeDays,
+        minTemp: p.minTemp,
+        maxTemp: p.maxTemp,
+        maxHumidity: p.maxHumidity,
+        unit: p.unit || 'Cái',
+        price: Number(p.price || 0),
+        originalPrice: Number(p.originalPrice || p.price || 0),
+        imageUrl: p.imageUrl,
+        isFlashSale: Boolean(p.isFlashSale),
+        discountPercent: Number(p.discountPercent || 0),
+      }));
+    } catch (e: any) {
+      this.logger.warn(`Could not list products from product-service: ${e?.message}`);
+      return [];
+    }
+  }
 }

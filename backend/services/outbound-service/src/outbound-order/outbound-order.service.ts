@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { ServiceUnavailableException, Injectable, NotFoundException, BadRequestException, ConflictException, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { ServiceUnavailableException, Injectable, NotFoundException, BadRequestException, ConflictException, ForbiddenException, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In, Like, Not, IsNull } from 'typeorm';
 import { HoldCommand, OutboundOrder } from './outbound-order.entity';
@@ -157,14 +157,15 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async queueHold(order: OutboundOrder, nextStatus: string,
-      lines = order.items, warehouse = order.warehouseCode, changes?: HoldCommand['changes']) {
+      lines = order.items as HoldCommand['lines'], warehouse = order.warehouseCode, changes?: HoldCommand['changes']) {
     await this.orderRepository.manager.transaction(async manager => {
       const current = await manager.findOne(OutboundOrder,{where:{id:order.id}, lock:{mode:'pessimistic_write'}});
       if (!current || current.confirmedAt || current.holdCommand || current.status !== order.status ||
           current.holdRevision !== order.holdRevision || +current.updatedAt !== +order.updatedAt)
         throw new ConflictException('Phiếu vừa thay đổi. Vui lòng tải lại.');
       current.holdCommand = {revision:randomUUID(), warehouse, nextStatus, changes,
-        lines:lines.map(({sku,productName,unit,requestedQuantity}) => ({sku,productName,unit,requestedQuantity}))};
+        lines:lines.map(({sku,productName,unit,requestedQuantity,preferredLotId,excludeLotCodes,preservedPicked}) =>
+          ({sku,productName,unit,requestedQuantity,preferredLotId,excludeLotCodes,preservedPicked}))};
       await manager.save(current);
     });
     return this.finishHold(order.id);
@@ -184,7 +185,10 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
         result = await this.inventoryCommand({
           action:cancel ? 'release' : 'hold', reservationId:saleId || id, previous:current.holdRevision,
           revision:cancel ? current.holdRevision : cmd.revision,
-          items:cancel ? [] : cmd.lines.map(line => ({sku:line.sku, quantity:line.requestedQuantity, warehouseId:cmd.warehouse})),
+          items:cancel ? [] : cmd.lines.map(line => ({
+            sku:line.sku, quantity:line.requestedQuantity, warehouseId:cmd.warehouse,
+            preferredLotId:line.preferredLotId, excludeLotCodes:line.excludeLotCodes,
+          })),
         },saleId);
       } catch (e) {
         if (!(e instanceof ConflictException)) throw e;
@@ -197,10 +201,11 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
           throw new ServiceUnavailableException('Đang đối chiếu phân bổ lô.');
         const planned = result.allocations.map(lot => {
           const line = cmd.lines.find(row => row.sku === lot.sku);
+          const kept = Math.min(lot.requestedQuantity, Number(line?.preservedPicked || 0));
           return manager.create(OutboundOrderItem,{outboundOrderId:id, productName:line.productName, unit:line.unit,
             sku:lot.sku, lotId:lot.lotId, lotCode:lot.lotCode, slotId:lot.slotId, zone:lot.zone,
             expiryDate:new Date(lot.expiryDate), requestedQuantity:lot.requestedQuantity,
-            pickedQuantity:0, status:cmd.nextStatus === 'PICKING' ? 'SUGGESTED' : 'PENDING'});
+            pickedQuantity:kept, status:kept >= lot.requestedQuantity ? 'PICKED' : cmd.nextStatus === 'PICKING' ? 'SUGGESTED' : 'PENDING'});
         });
         await manager.delete(OutboundOrderItem,{outboundOrderId:id});
         await manager.save(OutboundOrderItem,planned);
@@ -1254,6 +1259,12 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     if (order.reservationId && !order.confirmedAt) {
       if (order.items.some(item => item.pickedQuantity > 0) && (!returnedToShelf || !['PICKING','PACKING'].includes(order.status)))
         throw new ConflictException('Đã đóng gói. Cần đối chiếu trước khi trả hàng.');
+      if (returnedToShelf) {
+        await this.orderRepository.manager.update(OutboundOrderItem, { outboundOrderId: order.id }, {
+          pickedQuantity: 0,
+          status: 'CANCELLED',
+        });
+      }
       return this.queueHold(order,'CANCELLED');
     }
     order.status = 'CANCELLED';
@@ -1768,6 +1779,138 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     await this.publishToMqtt(`citymart/wh006/shelf/command`, scanCompletedPayload);
 
     return { success: true, message: `Đã tắt đèn và còi kệ ${normShelf}`, payload };
+  }
+
+  async handleSubstitution(
+    id: string,
+    body: {
+      itemId: string;
+      replacementSku: string;
+      replacementName?: string;
+      replacementUnit?: string;
+      replacementPriceDiff?: number;
+      preferredLotId?: string;
+      reason?: string;
+      action?: 'REQUEST' | 'APPROVE' | 'REJECT';
+    },
+    actor: { name?: string; role?: string },
+  ) {
+    const order = await this.findOne(id);
+    if (!['PENDING', 'PICKING'].includes(order.status) || order.confirmedAt) {
+      throw new ConflictException('Chỉ xử lý thay thế khi đơn đang chờ duyệt hoặc đang soạn.');
+    }
+    const target = order.items?.find((i) => i.id === body.itemId);
+    if (!target) throw new NotFoundException('Không tìm thấy dòng hàng cần thay thế trong đơn.');
+    if (!body.replacementSku?.trim() && body.action !== 'REJECT') {
+      throw new BadRequestException('Thiếu mã SKU thay thế.');
+    }
+
+    const isManager = ['ADMIN', 'WAREHOUSE_MANAGER'].includes((actor?.role || '').toUpperCase());
+    if (body.action === 'APPROVE' && !isManager) {
+      throw new ForbiddenException('Chỉ Quản lý kho mới có quyền duyệt đổi món.');
+    }
+    const requests = Array.isArray(order.substitutionRequests) ? [...order.substitutionRequests] : [];
+
+    if (body.action === 'REJECT') {
+      if (!isManager) throw new ForbiddenException('Chỉ Quản lý kho mới có quyền từ chối đề xuất đổi món.');
+      const nextReqs = requests.map((r) =>
+        r.itemId === target.id && r.status === 'PENDING_MANAGER' ? { ...r, status: 'REJECTED' as const } : r,
+      );
+      await this.orderRepository.update(order.id, { substitutionRequests: nextReqs });
+      // Always keep order in PICKING until staff confirms returning items to shelf on Staff App
+      const updated = await this.findOne(order.id);
+      this.broadcastOrderEvent('outbound_order_updated', updated);
+      return updated;
+    }
+
+    const sameSku = body.replacementSku.trim().toUpperCase() === target.sku.trim().toUpperCase();
+    if (!sameSku && (!isManager || body.action === 'REQUEST')) {
+      const filtered = requests.filter((r) => r.itemId !== target.id || r.status !== 'PENDING_MANAGER');
+      filtered.push({
+        itemId: target.id,
+        sourceSku: target.sku,
+        sourceName: target.productName || target.sku,
+        sourceLotCode: target.lotCode,
+        requestedQuantity: Number(target.requestedQuantity),
+        proposedSku: body.replacementSku.trim(),
+        proposedName: body.replacementName || body.replacementSku.trim(),
+        proposedUnit: body.replacementUnit || target.unit,
+        proposedPriceDiff: body.replacementPriceDiff ?? 0,
+        reason: body.reason || 'Thiếu hàng tại kệ',
+        requestedBy: actor?.name || 'Nhân viên kho',
+        requestedAt: new Date().toISOString(),
+        status: 'PENDING_MANAGER',
+      });
+      await this.orderRepository.update(order.id, { substitutionRequests: filtered });
+      const updated = await this.findOne(order.id);
+      this.broadcastOrderEvent('outbound_order_updated', updated);
+      return updated;
+    }
+
+    // Either same-SKU lot switch (Staff/Manager) OR Manager-approved SKU substitution
+    const grouped = new Map<string, HoldCommand['lines'][number]>();
+    const addLine = (line: HoldCommand['lines'][number]) => {
+      const prev = grouped.get(line.sku);
+      if (prev) {
+        prev.requestedQuantity = +(prev.requestedQuantity + line.requestedQuantity).toFixed(3);
+        prev.preservedPicked = +((prev.preservedPicked || 0) + (line.preservedPicked || 0)).toFixed(3);
+        if (line.preferredLotId) prev.preferredLotId = line.preferredLotId;
+        if (line.excludeLotCodes?.length) {
+          prev.excludeLotCodes = [...(prev.excludeLotCodes || []), ...line.excludeLotCodes];
+        }
+      } else {
+        grouped.set(line.sku, { ...line });
+      }
+    };
+
+    for (const item of order.items) {
+      const isTarget = item.id === target.id;
+      const itemReq = Number(item.requestedQuantity || 0);
+      const itemPicked = Number(item.pickedQuantity || 0);
+
+      if (isTarget && !sameSku && itemPicked > 0 && itemPicked < itemReq) {
+        // Keep the already-picked portion on the original SKU, and substitute only the remaining missing quantity
+        addLine({
+          sku: item.sku,
+          productName: item.productName || item.sku,
+          unit: item.unit,
+          requestedQuantity: itemPicked,
+          preferredLotId: item.lotId,
+          preservedPicked: itemPicked,
+        });
+        addLine({
+          sku: body.replacementSku.trim(),
+          productName: body.replacementName || body.replacementSku.trim(),
+          unit: body.replacementUnit || item.unit,
+          requestedQuantity: +(itemReq - itemPicked).toFixed(3),
+          preferredLotId: body.preferredLotId,
+          preservedPicked: 0,
+        });
+      } else {
+        const sku = isTarget ? body.replacementSku.trim() : item.sku;
+        addLine({
+          sku,
+          productName: isTarget ? body.replacementName || item.productName || sku : item.productName || sku,
+          unit: isTarget ? body.replacementUnit || item.unit : item.unit,
+          requestedQuantity: itemReq,
+          preferredLotId: isTarget ? body.preferredLotId : undefined,
+          excludeLotCodes: isTarget && sameSku && item.lotCode ? [item.lotCode] : undefined,
+          preservedPicked: isTarget ? 0 : itemPicked,
+        });
+      }
+    }
+
+    const nextReqs = requests.map((r) =>
+      r.itemId === target.id && r.status === 'PENDING_MANAGER'
+        ? { ...r, proposedSku: body.replacementSku.trim(), status: 'APPROVED' as const }
+        : r,
+    );
+    await this.orderRepository.update(order.id, { substitutionRequests: nextReqs });
+    const fresh = await this.findOne(order.id);
+    if (fresh.reservationId) {
+      return this.queueHold(fresh, fresh.status, [...grouped.values()]);
+    }
+    return fresh;
   }
 }
 

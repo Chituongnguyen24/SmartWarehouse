@@ -107,6 +107,11 @@ export const CameraScannerModal: React.FC<Props> = ({
   // Scan Mode for PICKING: 'AUTO' = Tự nhận diện thông minh; 'LOT' = Bắt buộc lấy trọn lô; 'ITEM' = Đếm từng món lẻ
   const [scanMode, setScanMode] = useState<'AUTO' | 'LOT' | 'ITEM'>('AUTO');
   const [pickedCount, setPickedCount] = useState<number>(currentPickedQty);
+  const scanModeRef = useRef<'AUTO' | 'LOT' | 'ITEM'>('AUTO');
+  const pickedCountRef = useRef<number>(currentPickedQty || 0);
+  const handleScanCodeRef = useRef<(code: string) => void>(() => {});
+  scanModeRef.current = scanMode;
+  pickedCountRef.current = pickedCount;
 
   // Stop camera tracks helper to immediately free CPU & Camera hardware
   const stopCameraStream = () => {
@@ -275,7 +280,7 @@ export const CameraScannerModal: React.FC<Props> = ({
               const scannedText = result.getText();
               if (scannedText && scannedText.trim()) {
                 lastScanTimeRef.current = now;
-                handleScanCode(scannedText.trim());
+                handleScanCodeRef.current(scannedText.trim());
               }
             }
           }
@@ -433,12 +438,13 @@ export const CameraScannerModal: React.FC<Props> = ({
     const isExactBarcodeMatch = Boolean(expectedBarcode && cleanScanned === expectedBarcode);
 
     // Determine target action based on scanMode and detection
+    const activeMode = scanModeRef.current;
     let isLotAction = false;
     let isItemAction = false;
 
-    if (scanMode === 'LOT') {
+    if (activeMode === 'LOT') {
       isLotAction = true;
-    } else if (scanMode === 'ITEM') {
+    } else if (activeMode === 'ITEM') {
       isItemAction = true;
     } else {
       // AUTO MODE (Smart Classifier)
@@ -458,22 +464,42 @@ export const CameraScannerModal: React.FC<Props> = ({
       : Boolean(!expectedSku && !expectedBarcode || isExactSkuMatch || isExactBarcodeMatch || isItemPrefix);
 
     playBeep(isMatch);
+    isScanningActiveRef.current = false;
     setIsScanningActive(false);
 
     if (isMatch) {
-      stopCameraStream();
-      setPickedCount(expectedQty);
-      setFeedback({
-        isMatch: true,
-        badge: isLotAction ? 'MÃ LÔ HỢP LỆ (LẤY TRỌN KIỆN)' : 'MÃ SẢN PHẨM HỢP LỆ (XÁC THỰC XONG)',
-        code: cleanScanned,
-        type: isLotAction ? 'LOT' : 'ITEM',
-        message: `Xác nhận thành công! Đã lấy đủ ${expectedQty} ${unit}. Đang lưu...`,
-      });
-      onScanResult(cleanScanned, true, isLotAction ? 'LOT' : 'ITEM', expectedQty);
-      setTimeout(() => {
-        onClose();
-      }, 700);
+      const nextCount = isLotAction
+        ? expectedQty
+        : Math.min(expectedQty, (pickedCountRef.current || 0) + 1);
+      pickedCountRef.current = nextCount;
+      setPickedCount(nextCount);
+      onScanResult(cleanScanned, true, isLotAction ? 'LOT' : 'ITEM', nextCount);
+
+      if (isLotAction || nextCount >= expectedQty) {
+        stopCameraStream();
+        setFeedback({
+          isMatch: true,
+          badge: isLotAction ? 'MÃ LÔ HỢP LỆ (LẤY TRỌN KIỆN)' : 'ĐÃ QUÉT ĐỦ SỐ LƯỢNG',
+          code: cleanScanned,
+          type: isLotAction ? 'LOT' : 'ITEM',
+          message: `Xác nhận thành công! Đã lấy đủ ${expectedQty} ${unit}. Đang lưu...`,
+        });
+        setTimeout(() => {
+          onClose();
+        }, 700);
+      } else {
+        setFeedback({
+          isMatch: true,
+          badge: `ĐÃ QUÉT ${nextCount}/${expectedQty} ${unit.toUpperCase()}`,
+          code: cleanScanned,
+          type: 'ITEM',
+          message: `Đã ghi nhận 1 ${unit} (${nextCount}/${expectedQty}). Tiếp tục quét sản phẩm tiếp theo...`,
+        });
+        setTimeout(() => {
+          isScanningActiveRef.current = true;
+          setIsScanningActive(true);
+        }, 1200);
+      }
     } else {
       setFeedback({
         isMatch: false,
@@ -488,6 +514,7 @@ export const CameraScannerModal: React.FC<Props> = ({
       }, 2500);
     }
   };
+  handleScanCodeRef.current = handleScanCode;
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();

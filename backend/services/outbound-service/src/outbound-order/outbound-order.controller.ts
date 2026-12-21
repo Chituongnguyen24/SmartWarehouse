@@ -27,7 +27,7 @@ export class OutboundOrderController {
     }
     const canExport = ['ADMIN', 'WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'].includes(user.role);
     if (!canExport) throw new ForbiddenException('Chỉ nhân sự kho được xử lý phiếu xuất.');
-    return { name, inventoryAuth: authorization, warehouse:user.role === 'ADMIN' ? null : user.warehouseCode };
+    return { name, role: user.role, inventoryAuth: authorization, warehouse:user.role === 'ADMIN' ? null : user.warehouseCode };
   }
 
   private async operatorFor(id: string, auth: string) {
@@ -275,6 +275,27 @@ export class OutboundOrderController {
     @Headers('x-warehouse-key') key: string, @Headers('origin') origin?: string) {
     this.checkInternal(ip,key,origin);
     return this.service.stopFulfillment(id, body?.returned === true);
+  }
+
+  @Post(':id/substitute')
+  @ApiOperation({ summary: 'Đổi lô cùng SKU (nhân viên) hoặc gửi/duyệt thay thế SKU tương đương (quản lý)' })
+  async substitute(
+    @Param('id') id: string,
+    @Headers('authorization') auth: string,
+    @Body()
+    body: {
+      itemId: string;
+      replacementSku: string;
+      replacementName?: string;
+      replacementUnit?: string;
+      replacementPriceDiff?: number;
+      preferredLotId?: string;
+      reason?: string;
+      action?: 'REQUEST' | 'APPROVE' | 'REJECT';
+    },
+  ) {
+    const actor = await this.operatorFor(id, auth);
+    return this.service.handleSubstitution(id, body, actor);
   }
 
   @Put(':id/cancel')

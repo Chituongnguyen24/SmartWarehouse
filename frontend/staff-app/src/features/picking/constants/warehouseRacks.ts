@@ -638,6 +638,15 @@ export function formatStandardShelfLocation(
     return loc;
   }
 
+  // 0. Match standard warehouse bin code (e.g. "WH-006_CL-B-06" -> "Kệ A2 · B06")
+  const binMatch = /^WH-\d+_(CL|FR|DR)-([A-Z])-(\d+)$/i.exec(loc);
+  if (binMatch) {
+    const rackPrefix = { CL: 'A', FR: 'B', DR: 'C' }[binMatch[1].toUpperCase()] || 'A';
+    const rackNum = binMatch[2].toUpperCase().charCodeAt(0) - 64;
+    const slotNum = binMatch[3].padStart(2, '0');
+    return `Kệ ${rackPrefix}${rackNum} · ${binMatch[2].toUpperCase()}${slotNum}`;
+  }
+
   // 1. Match DRY shelf (e.g. "dry-shelf-14-slot-4")
   const dryMatch = loc.match(/(?:dry|kho\s*khô)[-_ ]*shelf[-_ ]*(\d+)(?:[-_ ]*slot[-_ ]*(\d+))?/i);
   if (dryMatch) {

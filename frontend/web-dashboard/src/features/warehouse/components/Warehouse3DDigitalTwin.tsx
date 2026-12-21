@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { io } from 'socket.io-client';
 import { resolveRackCode } from '@/shared/utils/shelfLocation';
 import {
   Boxes,
@@ -46,6 +47,7 @@ export interface ShelfItem {
   name: string;
   category: string;
   qty: number;
+  reservedQty?: number;
   unit: string;
   lotCode: string;
   importDate?: string;
@@ -800,11 +802,11 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
         });
 
         if (Array.isArray(allLots) && allLots.length > 0) {
-          // Filter strictly by target warehouse and active remaining stock
+          // Filter strictly by target warehouse and active physical stock (available or reserved on shelf)
           const filteredLots = (whToQuery && whToQuery !== 'ALL'
             ? allLots.filter((l: any) => !l.warehouseCode || l.warehouseCode === whToQuery)
             : allLots
-          ).filter((l: any) => (l.remainingQty === undefined || Number(l.remainingQty) > 0));
+          ).filter((l: any) => (l.remainingQty === undefined || Number(l.remainingQty) > 0 || Number(l.reservedQty || 0) > 0));
 
           setLiveLotCount(filteredLots.length);
           const uniqueSkus = new Set(filteredLots.map((l: any) => l.productId || l.sku));
@@ -1082,6 +1084,7 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
                     name: finalName,
                     category: finalCat,
                     qty: Number(l.remainingQty !== undefined ? l.remainingQty : l.quantity || 20),
+                    reservedQty: Number(l.reservedQty || 0),
                     unit: finalUnit,
                     lotCode: l.lotCode || `LOT-${l.id}`,
                     importDate: impDate ? impDate.toLocaleDateString('vi-VN') : undefined,
@@ -1144,6 +1147,32 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
     fetchLiveWarehouseData();
   }, [effectiveWhCode]);
 
+  // Real-time WebSocket sync when lots are imported/exported (via notification-service :3004)
+  useEffect(() => {
+    const socket = io(getApiHost(3004), {
+      transports: ['websocket', 'polling'],
+      reconnectionAttempts: 5,
+    });
+    const refresh = (payload?: { warehouseCode?: string }) => {
+      if (
+        payload?.warehouseCode &&
+        effectiveWhCode &&
+        effectiveWhCode !== 'ALL' &&
+        payload.warehouseCode !== effectiveWhCode
+      ) {
+        return;
+      }
+      fetchLiveWarehouseData(effectiveWhCode);
+    };
+    socket.on('lot_imported', refresh);
+    socket.on('outbound_confirmed', refresh);
+    socket.on('stock_depleted', refresh);
+    socket.on('order_status_updated', refresh);
+    return () => {
+      socket.disconnect();
+    };
+  }, [effectiveWhCode]);
+
   // Filtered racks based on Zone & Debounced Search Query
   const filteredRacks = useMemo(() => {
     return racks
@@ -1188,7 +1217,7 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
       result = result.filter(it => (it.qty || 0) <= 0);
     } else {
       if (hideDepletedLots) {
-        result = result.filter(it => (it.qty || 0) > 0);
+        result = result.filter(it => (it.qty || 0) > 0 || (it.reservedQty || 0) > 0);
       }
       if (selectedRiskFilter === 'AUDITED') {
         result = result.filter(it => !!it.lastAuditedAt);
@@ -2131,7 +2160,7 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
                   <th style={{ padding: '11px 16px', fontWeight: 600 }}>Sản phẩm</th>
                   <th style={{ padding: '11px 16px', fontWeight: 600 }}>Mã lô</th>
                   <th style={{ padding: '11px 16px', fontWeight: 600 }}>Hạn sử dụng</th>
-                  <th style={{ padding: '11px 16px', fontWeight: 600, textAlign: 'right' }}>Tồn kho</th>
+                  <th style={{ padding: '11px 16px', fontWeight: 600, textAlign: 'right' }}>Khả dụng / Đang giữ</th>
                   <th style={{ padding: '11px 16px', fontWeight: 600 }}>Trạng thái</th>
                   <th style={{ padding: '11px 16px', fontWeight: 600, textAlign: 'right' }}>Thao tác</th>
                 </tr>
@@ -2211,7 +2240,12 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
                             fontVariantNumeric: 'tabular-nums',
                           }}
                         >
-                          {it.qty.toLocaleString()} {it.unit || 'SP'}
+                          <div>{it.qty.toLocaleString()} {it.unit || 'SP'}</div>
+                          {(it.reservedQty || 0) > 0 && (
+                            <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#0f766e', marginTop: '2px' }}>
+                              Giữ {it.reservedQty!.toLocaleString()} {it.unit || 'SP'}
+                            </div>
+                          )}
                         </td>
 
                         <td style={{ padding: '12px 16px' }}>

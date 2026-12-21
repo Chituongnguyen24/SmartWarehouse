@@ -44,7 +44,7 @@ const Header: React.FC<HeaderProps> = ({ onToggleMobileMenu }) => {
   const isSaler = user?.role === 'SALES_STAFF';
 
   const navigate = useNavigate();
-  const { notifications, unreadCount, markAsRead, markAllAsRead, clearAll } = useNotifications();
+  const { notifications, unreadCount, unreadIncidents, unreadIncidentCount, markAsRead, markAllAsRead, clearAll } = useNotifications();
 
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [whSearch, setWhSearch] = useState('');
@@ -52,8 +52,10 @@ const Header: React.FC<HeaderProps> = ({ onToggleMobileMenu }) => {
 
   // Notification Popover State
   const [isNotifOpen, setIsNotifOpen] = useState(false);
+  const [isIncidentOpen, setIsIncidentOpen] = useState(false);
   const [notifTab, setNotifTab] = useState<'ALL' | 'ORDER' | 'OUTBOUND' | 'CHAT'>('ALL');
   const notifDropdownRef = useRef<HTMLDivElement>(null);
+  const incidentDropdownRef = useRef<HTMLDivElement>(null);
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -63,6 +65,9 @@ const Header: React.FC<HeaderProps> = ({ onToggleMobileMenu }) => {
       }
       if (notifDropdownRef.current && !notifDropdownRef.current.contains(event.target as Node)) {
         setIsNotifOpen(false);
+      }
+      if (incidentDropdownRef.current && !incidentDropdownRef.current.contains(event.target as Node)) {
+        setIsIncidentOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -336,6 +341,141 @@ const Header: React.FC<HeaderProps> = ({ onToggleMobileMenu }) => {
         <div className="header-actions">
           {/* Universal Global Search */}
           <GlobalSearch />
+
+          {/* Direct Unread Incident Alert Badge (Always visible outside bell when unread incidents exist) */}
+          {unreadIncidentCount > 0 && (
+            <div ref={incidentDropdownRef} style={{ position: 'relative' }}>
+              <button
+                type="button"
+                onClick={() => setIsIncidentOpen(prev => !prev)}
+                title="Có cảnh báo sự cố kho chưa xem — bấm để xem chi tiết"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '6px 12px',
+                  borderRadius: '999px',
+                  backgroundColor: '#fef2f2',
+                  border: '1.5px solid #ef4444',
+                  color: '#b91c1c',
+                  fontSize: '12px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  boxShadow: '0 2px 8px rgba(220, 38, 38, 0.2)',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <AlertTriangle size={15} color="#dc2626" />
+                <span>Sự cố kho</span>
+                <span
+                  style={{
+                    backgroundColor: '#dc2626',
+                    color: '#ffffff',
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    minWidth: '18px',
+                    height: '18px',
+                    borderRadius: '999px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: '0 5px',
+                  }}
+                >
+                  {unreadIncidentCount}
+                </span>
+              </button>
+
+              {isIncidentOpen && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '44px',
+                    right: 0,
+                    width: '380px',
+                    maxHeight: '440px',
+                    overflowY: 'auto',
+                    backgroundColor: '#ffffff',
+                    borderRadius: '12px',
+                    border: '1.5px solid #fecaca',
+                    boxShadow: '0 16px 32px rgba(15, 23, 42, 0.16)',
+                    zIndex: 999,
+                    padding: '12px',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '8px', borderBottom: '1px solid #fee2e2', marginBottom: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#991b1b', fontWeight: 800, fontSize: '13px' }}>
+                      <AlertTriangle size={16} color="#dc2626" />
+                      <span>Cảnh báo sự cố chưa xem ({unreadIncidentCount})</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        unreadIncidents.forEach(inc => markAsRead(inc.id));
+                        setIsIncidentOpen(false);
+                      }}
+                      style={{
+                        border: 'none',
+                        background: '#fee2e2',
+                        color: '#991b1b',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        padding: '4px 8px',
+                        borderRadius: '6px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Đã xem tất cả
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {unreadIncidents.map(inc => (
+                      <div
+                        key={inc.id}
+                        style={{
+                          padding: '10px',
+                          borderRadius: '8px',
+                          backgroundColor: '#fff5f5',
+                          border: '1px solid #fecaca',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '4px',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                          <span style={{ fontWeight: 800, fontSize: '12.5px', color: '#991b1b' }}>{inc.title}</span>
+                          <span style={{ fontSize: '10.5px', color: '#64748b', whiteSpace: 'nowrap' }}>{formatRelativeTime(inc.createdAt)}</span>
+                        </div>
+                        <div style={{ fontSize: '12px', color: '#1e293b', lineHeight: 1.4 }}>{inc.message}</div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px' }}>
+                          <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>
+                            Kho: {inc.metadata?.warehouseCode || 'WH-006'} · Mức: {inc.metadata?.severity || 'HIGH'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => markAsRead(inc.id)}
+                            style={{
+                              border: '1px solid #dc2626',
+                              background: '#ffffff',
+                              color: '#dc2626',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              padding: '3px 8px',
+                              borderRadius: '6px',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Đã xem
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Notification Center Popover */}
           <div ref={notifDropdownRef} style={{ position: 'relative' }}>

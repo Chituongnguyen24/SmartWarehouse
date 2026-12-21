@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/features/auth';
 import { useStaffWebSocket } from '@/features/dashboard';
+import { API_URLS } from '@/shared';
 
 interface Props {
   isOpen: boolean;
@@ -23,14 +24,21 @@ interface Props {
 export const IncidentReportModal: React.FC<Props> = ({
   isOpen,
   onClose,
-  defaultLocation = 'Kệ Khô D-02',
+  defaultLocation = '',
   defaultSku = '',
 }) => {
   const { user } = useAuth();
   const { sendMessage } = useStaffWebSocket();
 
   const [incidentType, setIncidentType] = useState<
-    'DAMAGED_PACKAGE' | 'TEMPERATURE_LEAK' | 'BROKEN_SHELF' | 'BARCODE_UNREADABLE' | 'OTHER'
+    | 'DAMAGED_PACKAGE'
+    | 'PRODUCT_QUALITY'
+    | 'BARCODE_UNREADABLE'
+    | 'IOT_SENSOR_FAULT'
+    | 'IOT_LED_BUZZER_FAULT'
+    | 'TEMPERATURE_LEAK'
+    | 'BROKEN_SHELF'
+    | 'OTHER'
   >('DAMAGED_PACKAGE');
   const [severity, setSeverity] = useState<'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'>('HIGH');
   const [location, setLocation] = useState<string>(defaultLocation);
@@ -38,6 +46,80 @@ export const IncidentReportModal: React.FC<Props> = ({
   const [description, setDescription] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [success, setSuccess] = useState<boolean>(false);
+  const [locationOptions, setLocationOptions] = useState<Array<{ value: string; label: string; isIot?: boolean; isCold?: boolean }>>([]);
+  const [loadingLocations, setLoadingLocations] = useState<boolean>(false);
+  const [iotDevice, setIotDevice] = useState<string>('Cảm biến nhiệt độ & độ ẩm');
+
+  const isIotIncident = ['IOT_SENSOR_FAULT', 'IOT_LED_BUZZER_FAULT', 'TEMPERATURE_LEAK'].includes(incidentType);
+  const isProductIncident = ['DAMAGED_PACKAGE', 'PRODUCT_QUALITY', 'BARCODE_UNREADABLE'].includes(incidentType);
+  const isRackOrOther = ['BROKEN_SHELF', 'OTHER'].includes(incidentType);
+
+  // Load shelves/zones dynamically from DB when modal opens
+  React.useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    const whCode = user?.warehouseCode || 'WH-006';
+    setLoadingLocations(true);
+    fetch(`${API_URLS.INVENTORY}/inventory/receiving-slots?warehouseCode=${encodeURIComponent(whCode)}`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((slots: any[]) => {
+        if (cancelled || !Array.isArray(slots)) return;
+        const zoneLabelMap: Record<string, string> = {
+          COOL: 'Kho Lạnh',
+          COLD: 'Kho Lạnh',
+          FROZEN: 'Kho Đông',
+          DRY: 'Kho Khô',
+        };
+        const rackMap = new Map<string, { code: string; label: string; isIot: boolean; isCold: boolean }>();
+
+        slots.forEach((s) => {
+          const rackCode = String(s.rackCode || '').trim().toUpperCase();
+          if (!rackCode || rackMap.has(rackCode)) return;
+          const zoneUpper = String(s.zone || '').toUpperCase();
+          const zLabel = zoneLabelMap[zoneUpper] || s.zoneName?.split(' - ')[0] || 'Kho';
+          const isIot = ['A1', 'A2', 'A3'].includes(rackCode);
+          const isCold = isIot || ['COLD', 'COOL', 'FROZEN'].includes(zoneUpper);
+          const iotTag = isIot ? ' · IoT' : '';
+          rackMap.set(rackCode, {
+            code: rackCode,
+            label: `Kệ ${rackCode} (${zLabel}${iotTag})`,
+            isIot,
+            isCold,
+          });
+        });
+
+        const cleanRacks = Array.from(rackMap.values())
+          .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }))
+          .map((r) => ({ value: r.label, label: r.label, isIot: r.isIot, isCold: r.isCold }));
+
+        setLocationOptions(cleanRacks);
+        setLocation((prev) => {
+          if (defaultLocation) return defaultLocation;
+          if (prev && cleanRacks.some((o) => o.value === prev)) return prev;
+          return cleanRacks[0]?.value || '';
+        });
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingLocations(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, user?.warehouseCode, defaultLocation]);
+
+  // Keep selected location synced with filtered options when switching incidentType
+  React.useEffect(() => {
+    if (locationOptions.length === 0) return;
+    const filtered = isIotIncident
+      ? locationOptions.filter((o) => (incidentType === 'TEMPERATURE_LEAK' ? o.isCold : o.isIot))
+      : isRackOrOther && incidentType === 'OTHER'
+      ? [...locationOptions, { value: 'Khu vực chung / Lối đi / Cửa kho', label: 'Khu vực chung / Lối đi / Cửa kho' }]
+      : locationOptions;
+    if (filtered.length > 0 && !filtered.some((o) => o.value === location)) {
+      setLocation(filtered[0].value);
+    }
+  }, [incidentType, locationOptions, isIotIncident, isRackOrOther, location]);
 
   // Handle ESC key to dismiss modal
   React.useEffect(() => {
@@ -62,7 +144,7 @@ export const IncidentReportModal: React.FC<Props> = ({
       incidentType,
       severity,
       location,
-      skuOrLot,
+      skuOrLot: isIotIncident ? iotDevice : skuOrLot,
       description: description || 'Báo cáo sự cố từ thiết bị PDA nhân viên',
       reportedAt: new Date().toISOString(),
     };
@@ -186,11 +268,20 @@ export const IncidentReportModal: React.FC<Props> = ({
                   outline: 'none',
                 }}
               >
-                <option value="DAMAGED_PACKAGE">Hàng rách bao bì / Bể vỡ / Móp méo</option>
-                <option value="TEMPERATURE_LEAK">Rò rỉ nhiệt độ / Buồng lạnh mất nhiệt</option>
-                <option value="BROKEN_SHELF">Kệ hàng bị lún / Xô lệch kết cấu</option>
-                <option value="BARCODE_UNREADABLE">Mã vạch bị mờ / Rách không thể quét</option>
-                <option value="OTHER">Sự cố khác...</option>
+                <optgroup label="Sự cố Sản phẩm / Hàng hóa">
+                  <option value="DAMAGED_PACKAGE">Sản phẩm rách bao bì / Bể vỡ / Móp méo</option>
+                  <option value="PRODUCT_QUALITY">Sản phẩm hư hỏng / Biến chất / Sai quy cách</option>
+                  <option value="BARCODE_UNREADABLE">Mã vạch / Tem QR sản phẩm mờ, không quét được</option>
+                </optgroup>
+                <optgroup label="Sự cố Cảm biến & Thiết bị IoT">
+                  <option value="IOT_SENSOR_FAULT">Cảm biến IoT (nhiệt độ / độ ẩm) mất kết nối hoặc sai số</option>
+                  <option value="IOT_LED_BUZZER_FAULT">Đèn Pick-to-Light / Còi báo kệ IoT không hoạt động</option>
+                  <option value="TEMPERATURE_LEAK">Cảnh báo nhiệt độ buồng lạnh / tủ đông bất thường</option>
+                </optgroup>
+                <optgroup label="Kệ hàng & Khác">
+                  <option value="BROKEN_SHELF">Kệ hàng bị lún / Xô lệch kết cấu</option>
+                  <option value="OTHER">Sự cố khác...</option>
+                </optgroup>
               </select>
             </div>
 
@@ -227,53 +318,139 @@ export const IncidentReportModal: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* Location & SKU */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#334155', marginBottom: '3px' }}>
-                  Vị trí kệ / Khu vực:
-                </label>
-                <input
-                  type="text"
-                  value={location}
-                  onChange={(e) => setLocation(e.target.value)}
-                  placeholder="Vị trí kệ..."
-                  style={{
-                    width: '100%',
-                    padding: '8px 10px',
-                    backgroundColor: '#f8fafc',
-                    border: '1px solid #cbd5e1',
-                    borderRadius: '8px',
-                    fontSize: '11.5px',
-                    color: '#0f172a',
-                    fontWeight: 700,
-                  }}
-                  required
-                />
-              </div>
+            {/* Location & Context-Specific Field */}
+            {(() => {
+              const filteredLocs = isIotIncident
+                ? locationOptions.filter((o) => (incidentType === 'TEMPERATURE_LEAK' ? o.isCold : o.isIot))
+                : isRackOrOther && incidentType === 'OTHER'
+                ? [...locationOptions, { value: 'Khu vực chung / Lối đi / Cửa kho', label: 'Khu vực chung / Lối đi / Cửa kho' }]
+                : locationOptions;
+              const activeLocValue = filteredLocs.some((o) => o.value === location) ? location : (filteredLocs[0]?.value || location);
 
-              <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#334155', marginBottom: '3px' }}>
-                  Mã Lô / Mã Sản Phẩm (nếu có):
-                </label>
-                <input
-                  type="text"
-                  value={skuOrLot}
-                  onChange={(e) => setSkuOrLot(e.target.value)}
-                  placeholder="Mã lô hoặc mã sản phẩm..."
-                  style={{
-                    width: '100%',
-                    padding: '8px 10px',
-                    backgroundColor: '#f8fafc',
-                    border: '1px solid #cbd5e1',
-                    borderRadius: '8px',
-                    fontSize: '11.5px',
-                    color: '#0f172a',
-                    fontWeight: 700,
-                  }}
-                />
-              </div>
-            </div>
+              return (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#334155', marginBottom: '3px' }}>
+                      {isIotIncident ? 'Kệ / Khu vực IoT:' : 'Vị trí kệ / Khu vực:'}
+                    </label>
+                    {filteredLocs.length > 0 ? (
+                      <select
+                        value={activeLocValue}
+                        onChange={(e) => setLocation(e.target.value)}
+                        style={{
+                          width: '100%',
+                          padding: '8px 10px',
+                          backgroundColor: '#f8fafc',
+                          border: '1px solid #cbd5e1',
+                          borderRadius: '8px',
+                          fontSize: '11.5px',
+                          color: '#0f172a',
+                          fontWeight: 700,
+                          outline: 'none',
+                        }}
+                        required
+                      >
+                        {filteredLocs.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        value={location}
+                        onChange={(e) => setLocation(e.target.value)}
+                        placeholder={loadingLocations ? 'Đang tải vị trí từ DB...' : 'Chọn hoặc nhập vị trí kệ...'}
+                        style={{
+                          width: '100%',
+                          padding: '8px 10px',
+                          backgroundColor: '#f8fafc',
+                          border: '1px solid #cbd5e1',
+                          borderRadius: '8px',
+                          fontSize: '11.5px',
+                          color: '#0f172a',
+                          fontWeight: 700,
+                        }}
+                        required
+                      />
+                    )}
+                  </div>
+
+                  {isIotIncident ? (
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#334155', marginBottom: '3px' }}>
+                        Thiết bị / Cảm biến IoT:
+                      </label>
+                      <select
+                        value={iotDevice}
+                        onChange={(e) => setIotDevice(e.target.value)}
+                        style={{
+                          width: '100%',
+                          padding: '8px 10px',
+                          backgroundColor: '#f8fafc',
+                          border: '1px solid #cbd5e1',
+                          borderRadius: '8px',
+                          fontSize: '11.5px',
+                          color: '#0f172a',
+                          fontWeight: 700,
+                          outline: 'none',
+                        }}
+                      >
+                        <option value="Cảm biến nhiệt độ & độ ẩm">Cảm biến nhiệt độ &amp; độ ẩm</option>
+                        <option value="Đèn LED Pick-to-Light">Đèn LED Pick-to-Light</option>
+                        <option value="Còi báo động (Buzzer)">Còi báo động (Buzzer)</option>
+                        <option value="Bo mạch ESP32 / MQTT">Bo mạch ESP32 / Kết nối MQTT</option>
+                      </select>
+                    </div>
+                  ) : isProductIncident ? (
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#334155', marginBottom: '3px' }}>
+                        Mã Lô / Mã SKU sản phẩm:
+                      </label>
+                      <input
+                        type="text"
+                        value={skuOrLot}
+                        onChange={(e) => setSkuOrLot(e.target.value)}
+                        placeholder="VD: LOT-SRC1-2883 hoặc SKU..."
+                        style={{
+                          width: '100%',
+                          padding: '8px 10px',
+                          backgroundColor: '#f8fafc',
+                          border: '1px solid #cbd5e1',
+                          borderRadius: '8px',
+                          fontSize: '11.5px',
+                          color: '#0f172a',
+                          fontWeight: 700,
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#334155', marginBottom: '3px' }}>
+                        Bộ phận / Điểm ảnh hưởng:
+                      </label>
+                      <input
+                        type="text"
+                        value={skuOrLot}
+                        onChange={(e) => setSkuOrLot(e.target.value)}
+                        placeholder={incidentType === 'BROKEN_SHELF' ? 'VD: Thanh đỡ tầng 2, cột B...' : 'VD: Cửa kho lạnh, lối đi...'}
+                        style={{
+                          width: '100%',
+                          padding: '8px 10px',
+                          backgroundColor: '#f8fafc',
+                          border: '1px solid #cbd5e1',
+                          borderRadius: '8px',
+                          fontSize: '11.5px',
+                          color: '#0f172a',
+                          fontWeight: 700,
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Description */}
             <div>
@@ -283,7 +460,13 @@ export const IncidentReportModal: React.FC<Props> = ({
               <textarea
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Nhập mô tả tình trạng thực tế để quản lý xử lý ngay..."
+                placeholder={
+                  isIotIncident
+                    ? 'VD: Nhiệt độ hiển thị bất thường, đèn LED không sáng hoặc còi không kêu...'
+                    : isProductIncident
+                    ? 'Nhập tình trạng bao bì/chất lượng và số lượng sản phẩm bị ảnh hưởng...'
+                    : 'Nhập mô tả chi tiết sự cố kệ hàng hoặc vấn đề tại khu vực...'
+                }
                 rows={2}
                 style={{
                   width: '100%',

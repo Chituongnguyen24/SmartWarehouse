@@ -698,4 +698,76 @@ export const changePasswordApi = async (oldPassword: string, newPassword: string
   return data;
 };
 
+export interface SubstitutionSuggestion {
+  type: 'SAME_SKU_LOT' | 'EQUIVALENT_SKU';
+  sku: string;
+  productName: string;
+  category?: string;
+  unit: string;
+  price: number;
+  priceDiff: number;
+  lotId: string;
+  lotCode: string;
+  slotId: string;
+  zone: string;
+  expiryDate: string;
+  availableQty: number;
+  score: number;
+}
+
+export interface SubstitutionSuggestResponse {
+  sourceSku: string;
+  sourceName: string;
+  sourcePrice: number;
+  sourceUnit: string;
+  category?: string;
+  alternativeLots: SubstitutionSuggestion[];
+  alternativeSkus: SubstitutionSuggestion[];
+}
+
+export const suggestSubstitutionsApi = async (params: {
+  sku: string;
+  warehouseCode?: string;
+  quantity?: number;
+  excludeLotCode?: string;
+}): Promise<SubstitutionSuggestResponse> => {
+  const res = await fetch(`${API_URLS.INVENTORY}/inventory/substitutions/suggest`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(currentAuthToken ? { Authorization: `Bearer ${currentAuthToken}` } : {}),
+    },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || 'Không tải được gợi ý thay thế.');
+  return data;
+};
+
+export const substituteOutboundItemApi = async (
+  orderId: string,
+  body: {
+    itemId: string;
+    replacementSku: string;
+    replacementName?: string;
+    replacementUnit?: string;
+    replacementPriceDiff?: number;
+    preferredLotId?: string;
+    reason?: string;
+    action?: 'REQUEST' | 'APPROVE' | 'REJECT';
+  },
+) => {
+  const res = await fetch(`${API_URLS.OUTBOUND}/outbound-orders/${orderId}/substitute`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(currentAuthToken ? { Authorization: `Bearer ${currentAuthToken}` } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || 'Không thực hiện được thay thế.');
+  return data;
+};
+
 

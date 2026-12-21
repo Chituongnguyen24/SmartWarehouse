@@ -10,8 +10,32 @@ export interface HoldCommand {
   revision: string;
   nextStatus: string;
   warehouse: string;
-  lines: {sku:string; productName:string; unit?:string; requestedQuantity:number}[];
+  lines: {
+    sku: string;
+    productName: string;
+    unit?: string;
+    requestedQuantity: number;
+    preferredLotId?: string;
+    excludeLotCodes?: string[];
+    preservedPicked?: number;
+  }[];
   changes?: {requesterName?:string; destination?:string; notes?:string};
+}
+
+export interface SubstitutionRequest {
+  itemId: string;
+  sourceSku: string;
+  sourceName: string;
+  sourceLotCode?: string;
+  requestedQuantity: number;
+  proposedSku: string;
+  proposedName: string;
+  proposedUnit?: string;
+  proposedPriceDiff?: number;
+  reason?: string;
+  requestedBy: string;
+  requestedAt: string;
+  status: 'PENDING_MANAGER' | 'APPROVED' | 'REJECTED';
 }
 
 @Entity('outbound_orders')
@@ -93,6 +117,9 @@ export class OutboundOrder {
 
   @Column({ name: 'failure_photo_url', type: 'text', nullable: true })
   failurePhotoUrl: string;
+
+  @Column({ name: 'substitution_requests', type: 'jsonb', nullable: true })
+  substitutionRequests?: SubstitutionRequest[];
 
   @OneToMany(() => OutboundOrderItem, (item) => item.outboundOrder)
   items: OutboundOrderItem[];

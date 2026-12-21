@@ -110,6 +110,37 @@ export class InventoryController {
     return this.inventoryService.deleteLot(id);
   }
 
+  @Get('substitutes')
+  @ApiOperation({ summary: 'Suggest alternative lots (same SKU) and top 2-3 equivalent SKUs' })
+  getSubstitutes(
+    @Query('sku') sku: string,
+    @Query('warehouseCode') warehouseCode: string,
+    @Query('quantity') quantity?: string,
+    @Query('excludeLotCode') excludeLotCode?: string,
+  ) {
+    if (!sku) throw new BadRequestException('Thiếu tham số sku.');
+    return this.inventoryService.suggestSubstitutions({
+      sku,
+      warehouseCode: warehouseCode || 'WH-006',
+      quantity: quantity ? Number(quantity) : 1,
+      excludeLotCode,
+    });
+  }
+
+  @Post('substitutions/suggest')
+  @ApiOperation({ summary: 'Suggest alternative lots and top 2-3 equivalent SKUs (POST)' })
+  suggestSubstitutions(
+    @Body() body: { sku: string; warehouseCode?: string; quantity?: number; excludeLotCode?: string },
+  ) {
+    if (!body?.sku) throw new BadRequestException('Thiếu tham số sku.');
+    return this.inventoryService.suggestSubstitutions({
+      sku: body.sku,
+      warehouseCode: body.warehouseCode || 'WH-006',
+      quantity: Number(body.quantity || 1),
+      excludeLotCode: body.excludeLotCode,
+    });
+  }
+
   @Get('fefo')
   @ApiOperation({ summary: 'Get smart FEFO extraction suggestions for a product' })
   @ApiQuery({ name: 'sku', type: String, example: 'MILK-DALAT-1L' })

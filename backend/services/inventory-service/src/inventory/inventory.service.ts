@@ -883,7 +883,7 @@ export class InventoryService implements OnModuleInit {
   async changeReservation(input: {
     reservationId: string; revision: string; previous?: string;
     action: 'hold' | 'release' | 'post' | 'check';
-    items?: { sku: string; quantity: number; warehouseId: string }[];
+    items?: { sku: string; quantity: number; warehouseId: string; preferredLotId?: string; excludeLotCodes?: string[] }[];
     actor?: string;
   }) {
     const { reservationId: id, action, revision, previous, items = [] } = input;
@@ -951,13 +951,22 @@ export class InventoryService implements OnModuleInit {
 
       const allocations: Allocation[] = [];
       if (action === 'hold') {
-        lots.sort((a,b) => +a.expiryDate - +b.expiryDate || b.riskScore - a.riskScore || a.id.localeCompare(b.id));
         for (const line of items) {
           let need = line.quantity;
-          for (const lot of lots) {
+          const excluded = new Set((line.excludeLotCodes || []).map((c) => c.toUpperCase()));
+          const orderedLots = [...lots].sort((a, b) => {
+            if (line.preferredLotId) {
+              if (a.id === line.preferredLotId && b.id !== line.preferredLotId) return -1;
+              if (b.id === line.preferredLotId && a.id !== line.preferredLotId) return 1;
+            }
+            return +a.expiryDate - +b.expiryDate || b.riskScore - a.riskScore || a.id.localeCompare(b.id);
+          });
+          for (const lot of orderedLots) {
             if (!need) break;
             if (lot.remainingQty <= 0 || !aliases.get(line.sku).has(lot.productId) ||
-                ![lot.warehouseCode,lot.warehouseId].includes(line.warehouseId) || !this.safeLot(lot,alerts)) continue;
+                ![lot.warehouseCode,lot.warehouseId].includes(line.warehouseId) ||
+                excluded.has((lot.lotCode || '').toUpperCase()) ||
+                !this.safeLot(lot,alerts)) continue;
             const take = Math.min(need, lot.remainingQty);
             need = +(need - take).toFixed(3);
             lot.remainingQty = +(lot.remainingQty - take).toFixed(3);
@@ -983,6 +992,118 @@ export class InventoryService implements OnModuleInit {
       for (const product of changed) this.syncProductServiceStock(product).catch(() => {});
     }
     return result;
+  }
+
+  /**
+   * Smart Substitution (2-tier):
+   * 1. Alternative safe FEFO lots of the SAME SKU (staff can switch immediately).
+   * 2. Top 2-3 equivalent SKUs in the same category & storage zone, scored by price similarity, unit match, and shelf life (requires Manager approval after contacting customer).
+   */
+  async suggestSubstitutions(input: {
+    sku: string;
+    warehouseCode: string;
+    quantity: number;
+    excludeLotCode?: string;
+  }) {
+    const cleanSku = input.sku?.trim();
+    const warehouseCode = input.warehouseCode?.trim() || 'WH-006';
+    const quantity = Math.max(0.001, Number(input.quantity || 1));
+    if (!cleanSku) throw new BadRequestException('Thiếu mã SKU sản phẩm cần thay thế.');
+
+    const [source, allProducts, alerts, warehouseLots] = await Promise.all([
+      this.productService.findOneBySku(cleanSku, true),
+      this.productService.listAll(),
+      this.temperatureAlerts(),
+      this.lotRepository.find({
+        where: { warehouseCode, remainingQty: MoreThan(0) },
+        order: { expiryDate: 'ASC' },
+      }),
+    ]);
+
+    if (!source) throw new NotFoundException(`Không tìm thấy sản phẩm ${cleanSku}.`);
+
+    const excludedLot = (input.excludeLotCode || '').trim().toUpperCase();
+    const safeLots = warehouseLots.filter(
+      (l) => this.safeLot(l, alerts) && l.remainingQty > 0 && (!excludedLot || (l.lotCode || '').toUpperCase() !== excludedLot),
+    );
+
+    const sameSkuKeys = new Set([source.id, source.sku].filter(Boolean));
+    const alternativeLots = safeLots
+      .filter((l) => sameSkuKeys.has(l.productId) && l.remainingQty >= quantity)
+      .slice(0, 3)
+      .map((l) => ({
+        type: 'SAME_SKU_LOT' as const,
+        sku: source.sku,
+        productName: source.name,
+        unit: source.unit,
+        price: Number(source.price || 0),
+        priceDiff: 0,
+        lotId: l.id,
+        lotCode: l.lotCode,
+        slotId: l.location,
+        zone: l.zone,
+        expiryDate: l.expiryDate,
+        availableQty: Number(l.remainingQty),
+        score: 100,
+      }));
+
+    const sPrice = Number(source.price || 0);
+    const now = Date.now();
+    const alternativeSkus = allProducts
+      .filter(
+        (p) =>
+          p.sku !== source.sku &&
+          p.category &&
+          source.category &&
+          p.category.toLowerCase() === source.category.toLowerCase() &&
+          (!source.storageType || p.storageType === source.storageType),
+      )
+      .map((candidate) => {
+        const keys = new Set([candidate.id, candidate.sku].filter(Boolean));
+        const candidateLots = safeLots.filter((l) => keys.has(l.productId));
+        const availableQty = candidateLots.reduce((sum, l) => sum + Number(l.remainingQty || 0), 0);
+        if (availableQty < quantity || !candidateLots.length) return null;
+
+        const bestLot = candidateLots[0];
+        const cPrice = Number(candidate.price || 0);
+        const priceDiff = cPrice - sPrice;
+        const priceRatio = sPrice > 0 ? Math.abs(priceDiff) / sPrice : cPrice === 0 ? 0 : 1;
+        const priceScore = 25 * Math.max(0, 1 - priceRatio);
+        const unitScore = candidate.unit?.toLowerCase() === source.unit?.toLowerCase() ? 10 : 0;
+        const daysLeft = Math.max(0, Math.ceil((new Date(bestLot.expiryDate).getTime() - now) / 86400000));
+        const shelfBonus = Math.min(5, daysLeft / 6);
+        const score = Math.round((60 + priceScore + unitScore + shelfBonus) * 10) / 10;
+
+        return {
+          type: 'EQUIVALENT_SKU' as const,
+          sku: candidate.sku,
+          productName: candidate.name,
+          category: candidate.category,
+          unit: candidate.unit,
+          price: cPrice,
+          priceDiff,
+          lotId: bestLot.id,
+          lotCode: bestLot.lotCode,
+          slotId: bestLot.location,
+          zone: bestLot.zone,
+          expiryDate: bestLot.expiryDate,
+          availableQty: Math.round(availableQty * 1000) / 1000,
+          score,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      .sort((a, b) => b.score - a.score || Math.abs(a.priceDiff) - Math.abs(b.priceDiff))
+      .slice(0, 3);
+
+    return {
+      sourceSku: source.sku,
+      sourceName: source.name,
+      sourcePrice: sPrice,
+      sourceUnit: source.unit,
+      category: source.category,
+      alternativeLots,
+      alternativeSkus,
+    };
   }
 
   async releaseReservation(reservationId: string, actor?: string) {

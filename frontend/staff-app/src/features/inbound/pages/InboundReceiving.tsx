@@ -437,7 +437,25 @@ export const InboundReceiving: React.FC = () => {
                         boxShadow: '0 2px 6px rgba(0,0,0,0.1)',
                       }}
                     >
-                      {it.status === 'RETURN_INSPECTION' ? 'Kiểm hàng trả' : it.status === 'QUARANTINED' ? 'Cách ly chờ duyệt' : it.status === 'REJECTION_PENDING' ? 'Thử lại trả/hủy' : it.status === 'POSTING' ? 'Thử lại ghi tồn' : isReturn ? 'Nhập Hồi Kho' : isTransfer ? 'Tiếp Nhận Dock' : 'Kiểm QC'}
+                      {it.status === 'RETURN_INSPECTION'
+                        ? 'Kiểm hàng trả'
+                        : it.status === 'QUARANTINED'
+                          ? 'Cách ly chờ duyệt'
+                          : it.status === 'REJECTION_PENDING'
+                            ? 'Thử lại trả/hủy'
+                            : it.status === 'POSTING'
+                              ? 'Thử lại ghi tồn'
+                              : isReturn
+                                ? 'Nhập Hồi Kho'
+                                : isTransfer
+                                  ? 'Tiếp Nhận Dock'
+                                  : it.status === 'PENDING'
+                                    ? 'Nhận hàng'
+                                    : it.status === 'RECEIVING'
+                                      ? 'Kiểm đếm'
+                                      : it.status === 'STORING'
+                                        ? 'Chọn vị trí'
+                                        : 'Kiểm QC'}
                     </button>
                   )}
                 </div>

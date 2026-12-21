@@ -149,6 +149,22 @@ export interface OutboundOrder {
   assignedDriverName?: string;
   assignedDriverPhone?: string;
   assignedDriverPlate?: string;
+  customerPhone?: string;
+  substitutionRequests?: Array<{
+    itemId: string;
+    sourceSku: string;
+    sourceName: string;
+    sourceLotCode?: string;
+    requestedQuantity: number;
+    proposedSku: string;
+    proposedName: string;
+    proposedUnit?: string;
+    proposedPriceDiff?: number;
+    reason?: string;
+    requestedBy: string;
+    requestedAt: string;
+    status: 'PENDING_MANAGER' | 'APPROVED' | 'REJECTED';
+  }>;
   items: OutboundOrderItem[];
 }
 
@@ -220,6 +236,20 @@ const formatShelfLocation = (slotId?: string, productName?: string, sku?: string
     }
   }
   return resolveOutboundShelfTier({ slotId, productName, sku }, idx).fullLabel;
+};
+
+const formatOutboundSlotLabel = (slot?: string | null, orderStatus?: string): string => {
+  if (!slot) return 'Chưa có vị trí';
+  if (slot === 'QUARANTINE_SHELF') return 'Cách ly';
+  if (slot === 'TRANSFER_DOCK') return orderStatus === 'WAITING_TRANSFER' ? 'Chờ điều chuyển' : 'Khu trung chuyển';
+  const match = slot.match(/^WH-\d+_[A-Z]+-([A-Z]+)-(\d+)$/i);
+  if (match) {
+    const rackLetter = match[1].toUpperCase();
+    const binNum = match[2].padStart(2, '0');
+    const shelfName = rackLetter === 'A' ? 'Kệ A1' : rackLetter === 'B' ? 'Kệ A2' : rackLetter === 'C' ? 'Kệ A3' : `Kệ ${rackLetter}`;
+    return `${shelfName} ${rackLetter}${binNum}`;
+  }
+  return slot;
 };
 
 const OutboundOrders: React.FC = () => {
@@ -1358,8 +1388,8 @@ const OutboundOrders: React.FC = () => {
                         </div>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '4px' }}>
                           {[...new Set((o.items || []).map(it => it.slotId).filter(Boolean))].map(slot =>
-                            <span key={slot} style={{fontSize:11,color:'#0f766e',background:'#f0fdfa',padding:'2px 6px',borderRadius:5}}>
-                              {slot === 'QUARANTINE_SHELF' ? 'Cách ly' : slot === 'TRANSFER_DOCK' ? (o.status === 'WAITING_TRANSFER' ? 'Chờ điều chuyển' : 'Khu trung chuyển') : slot}
+                            <span key={slot} title={slot} style={{fontSize:11,color:'#0f766e',background:'#f0fdfa',padding:'2px 6px',borderRadius:5}}>
+                              {formatOutboundSlotLabel(slot, o.status)}
                             </span>)}
                         </div>
                       </td>
@@ -1373,6 +1403,53 @@ const OutboundOrders: React.FC = () => {
                           }}>
                             {statusCfg.label}
                           </span>
+                          {Array.isArray(o.substitutionRequests) && o.substitutionRequests.some((r) => r.status === 'PENDING_MANAGER') && (
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); setSelectedOrderId(o.id); }}
+                              title="Nhân viên vừa gửi yêu cầu đổi món thay thế — bấm để xem & duyệt"
+                              style={{
+                                fontSize: '11px',
+                                padding: '3px 8px',
+                                borderRadius: '6px',
+                                background: '#fef3c7',
+                                color: '#b45309',
+                                border: '1px solid #f59e0b',
+                                fontWeight: 700,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              <AlertCircle size={11} color="#d97706" />
+                              Chờ duyệt đổi món ({o.substitutionRequests.filter((r) => r.status === 'PENDING_MANAGER').length}) · Xem
+                            </button>
+                          )}
+                          {o.status !== 'CANCELLED' &&
+                            Array.isArray(o.substitutionRequests) &&
+                            !o.substitutionRequests.some((r) => r.status === 'PENDING_MANAGER') &&
+                            o.substitutionRequests.some((r) => r.status === 'REJECTED') && (
+                              <span
+                                style={{
+                                  fontSize: '11px',
+                                  padding: '3px 8px',
+                                  borderRadius: '6px',
+                                  background: '#fef2f2',
+                                  color: '#b91c1c',
+                                  border: '1px solid #fecaca',
+                                  fontWeight: 700,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                <AlertCircle size={11} color="#dc2626" />
+                                Từ chối đổi · Chờ trả hàng
+                              </span>
+                            )}
                           {activeLocks[o.id] && (
                             <span style={{
                               fontSize: '11px',
@@ -1777,8 +1854,8 @@ const OutboundOrders: React.FC = () => {
               {selectedOrder.confirmedBy && <span>Đã xuất bởi {selectedOrder.confirmedBy.replace(/^Mô phỏng\s+/i, '')}</span>}
             </div>
 
-            {/* ── BẢNG ĐIỀU HƯỚNG LẤY HÀNG THÔNG MINH (CTA-DRIVEN GUIDED PICKING) ── */}
-            {(() => {
+            {/* ── BẢNG ĐIỀU HƯỚNG LẤY HÀNG THÔNG MINH (CTA-DRIVEN GUIDED PICKING - chỉ dùng cho giao diện nhân viên) ── */}
+            {false && (() => {
               if (!canPick) return null;
               const allItems = selectedOrder.items || [];
               const totalCount = allItems.length;
@@ -2116,6 +2193,109 @@ const OutboundOrders: React.FC = () => {
               );
             })()}
 
+            {Array.isArray(selectedOrder.substitutionRequests) &&
+              selectedOrder.substitutionRequests.some((r) => r.status === 'PENDING_MANAGER') && (
+                <div
+                  style={{
+                    marginTop: '1rem',
+                    padding: '12px 14px',
+                    borderRadius: '10px',
+                    border: '1px solid #f59e0b',
+                    background: '#fffbeb',
+                  }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: '13.5px', color: '#92400e', marginBottom: '6px' }}>
+                    Đề xuất đổi sản phẩm thay thế chờ Quản lý liên hệ khách hàng duyệt
+                  </div>
+                  {selectedOrder.customerPhone && (
+                    <div style={{ fontSize: '12px', color: '#78350f', marginBottom: '8px' }}>
+                      SĐT khách hàng / điểm nhận: <b>{selectedOrder.customerPhone}</b> ({selectedOrder.destination})
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {selectedOrder.substitutionRequests
+                      .filter((r) => r.status === 'PENDING_MANAGER')
+                      .map((req) => (
+                        <div
+                          key={req.itemId}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: '12px',
+                            padding: '10px 12px',
+                            background: '#ffffff',
+                            borderRadius: '8px',
+                            border: '1px solid #fde68a',
+                          }}
+                        >
+                          <div style={{ fontSize: '12.5px', color: '#1e293b' }}>
+                            <div>
+                              Thiếu: <b>{req.sourceName}</b> ({req.sourceSku}) × {req.requestedQuantity}
+                              {req.reason ? ` · Lý do: ${req.reason}` : ''}
+                            </div>
+                            <div style={{ marginTop: '2px', color: '#0f766e', fontWeight: 600 }}>
+                              Đề xuất đổi sang: {req.proposedName} ({req.proposedSku})
+                              {req.proposedPriceDiff != null
+                                ? ` · Chênh giá: ${req.proposedPriceDiff === 0 ? '0 đ' : `${req.proposedPriceDiff > 0 ? '+' : ''}${req.proposedPriceDiff.toLocaleString('vi-VN')} đ`}`
+                                : ''}
+                            </div>
+                            <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
+                              Nhân viên đề xuất: {req.requestedBy}
+                            </div>
+                          </div>
+                          {canOperateWarehouse && (
+                            <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
+                              <button
+                                type="button"
+                                className="btn"
+                                style={{ background: '#ffffff', border: '1px solid #cbd5e1', color: '#475569', padding: '6px 10px', fontSize: '12px' }}
+                                disabled={!!busyOrder}
+                                onClick={async () => {
+                                  const res = await fetch(`${getApiHost(3007)}/outbound-orders/${selectedOrder.id}/substitute`, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                                    body: JSON.stringify({ itemId: req.itemId, replacementSku: req.proposedSku, action: 'REJECT' }),
+                                  });
+                                  if (res.ok) await fetchOrders(false);
+                                }}
+                              >
+                                Từ chối đổi
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                style={{ background: '#0f766e', padding: '6px 12px', fontSize: '12px' }}
+                                disabled={!!busyOrder}
+                                onClick={async () => {
+                                  const res = await fetch(`${getApiHost(3007)}/outbound-orders/${selectedOrder.id}/substitute`, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                                    body: JSON.stringify({
+                                      itemId: req.itemId,
+                                      replacementSku: req.proposedSku,
+                                      replacementName: req.proposedName,
+                                      replacementUnit: req.proposedUnit,
+                                      action: 'APPROVE',
+                                    }),
+                                  });
+                                  if (res.ok) await fetchOrders(false);
+                                  else {
+                                    const err = await res.json().catch(() => ({}));
+                                    alert(err.message || 'Không duyệt đổi món được.');
+                                  }
+                                }}
+                              >
+                                Duyệt đổi món
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
+
             <div style={{ marginTop: '1.25rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
                 <h4 style={{ fontWeight: 700, fontSize: '14px', color: '#0f172a', margin: 0 }}>
@@ -2237,7 +2417,7 @@ const OutboundOrders: React.FC = () => {
                                 border: `1px solid ${isItemGuidedNow ? '#f59e0b' : isTransferWaiting ? '#fed7aa' : '#99f6e4'}`,
                               }}>
                                 <Radio size={12} />
-                                <span>{quarantine ? 'Khu cách ly' : isTransferWaiting ? 'Chờ điều chuyển' : item.slotId === 'TRANSFER_DOCK' ? 'Khu trung chuyển' : item.slotId || 'Chưa có vị trí'}</span>
+                                <span title={item.slotId || undefined}>{quarantine ? 'Khu cách ly' : isTransferWaiting ? 'Chờ điều chuyển' : formatOutboundSlotLabel(item.slotId, selectedOrder.status)}</span>
                               </span>
                             </td>
 

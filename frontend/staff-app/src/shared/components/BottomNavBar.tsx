@@ -1,12 +1,12 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { LayoutDashboard, PackageCheck, Download, Truck, Compass } from 'lucide-react';
+import { LayoutDashboard, PackageCheck, Download, Compass } from 'lucide-react';
 import { useWorkflow } from '../Workflow';
 
 export const BottomNavBar: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { pickingCount, packingCount, inboundCount, shippingCount } = useWorkflow();
+  const { pickingCount, packingCount, inboundCount } = useWorkflow();
 
   const NAV_ITEMS = [
     { path: '/', label: 'Tổng Quan', icon: <LayoutDashboard size={20} /> },
@@ -31,7 +31,6 @@ export const BottomNavBar: React.FC = () => {
       badge: packingCount > 0 ? String(packingCount) : undefined,
       badgeColor: '#9333ea',
     },
-    { path: '/outbound', label: 'Bàn giao', icon: <Truck size={20} />, badge: shippingCount || undefined, badgeColor: '#0f766e' },
   ];
 
   return (

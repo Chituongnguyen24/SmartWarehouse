@@ -3,8 +3,8 @@ import { io, Socket } from 'socket.io-client';
 import { getApiHost } from '../utils/apiConfig';
 import { useAuth } from '@/features/auth';
 
-// Chuyên biệt cho 3 nhóm công việc cốt lõi của menu: Đơn hàng, Xuất kho, Tư vấn chat
-export type NotificationType = 'ORDER' | 'OUTBOUND' | 'CHAT';
+// Chuyên biệt cho các nhóm công việc cốt lõi: Đơn hàng, Xuất kho, Tư vấn chat, Sự cố kho
+export type NotificationType = 'ORDER' | 'OUTBOUND' | 'CHAT' | 'INCIDENT';
 export type NotificationLevel = 'info' | 'success' | 'warning' | 'danger';
 
 export interface AppNotification {
@@ -22,6 +22,8 @@ export interface AppNotification {
 export interface NotificationContextType {
   notifications: AppNotification[];
   unreadCount: number;
+  unreadIncidents: AppNotification[];
+  unreadIncidentCount: number;
   pendingOrdersCount: number;
   pendingOutboundsCount: number;
   pendingChatsCount: number;
@@ -84,7 +86,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          const filtered = parsed.filter(n => n.type === 'ORDER' || n.type === 'OUTBOUND' || n.type === 'CHAT');
+          const filtered = parsed.filter(n => n.type === 'ORDER' || n.type === 'OUTBOUND' || n.type === 'CHAT' || n.type === 'INCIDENT');
           if (filtered.length > 0) return filtered;
         }
       }
@@ -136,8 +138,8 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   }, []);
 
   const addNotification = useCallback((newNotif: Omit<AppNotification, 'id' | 'createdAt' | 'isRead'> & { id?: string; createdAt?: string }) => {
-    // Only accept notification types matching menu operations
-    if (newNotif.type !== 'ORDER' && newNotif.type !== 'OUTBOUND' && newNotif.type !== 'CHAT') {
+    // Only accept notification types matching menu operations + incidents
+    if (newNotif.type !== 'ORDER' && newNotif.type !== 'OUTBOUND' && newNotif.type !== 'CHAT' && newNotif.type !== 'INCIDENT') {
       return;
     }
 
@@ -216,6 +218,12 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     return notifications.filter(n => !n.isRead).length;
   }, [notifications]);
 
+  const unreadIncidents = useMemo(() => {
+    return notifications.filter(n => n.type === 'INCIDENT' && !n.isRead);
+  }, [notifications]);
+
+  const unreadIncidentCount = unreadIncidents.length;
+
   // No-op for operational badge polling (disabled per user instruction)
   const refreshPendingCounts = useCallback(async () => {}, []);
 
@@ -291,6 +299,34 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
       refreshPendingCounts();
     });
 
+    // 4b. Warehouse Incident Alert (Product / IoT Sensor from Staff App)
+    socket.on('warehouse_incident_alert', (data: any) => {
+      console.log('[NOTIF WS] warehouse_incident_alert:', data);
+      const INCIDENT_LABELS: Record<string, string> = {
+        DAMAGED_PACKAGE: 'Sản phẩm rách bao bì / Bể vỡ / Móp méo',
+        PRODUCT_QUALITY: 'Sản phẩm hư hỏng / Biến chất',
+        BARCODE_UNREADABLE: 'Mã vạch / Tem QR không quét được',
+        IOT_SENSOR_FAULT: 'Cảm biến IoT mất kết nối / sai số',
+        IOT_LED_BUZZER_FAULT: 'Đèn Pick-to-Light / Còi kệ IoT lỗi',
+        TEMPERATURE_LEAK: 'Nhiệt độ buồng lạnh / tủ đông bất thường',
+        BROKEN_SHELF: 'Kệ hàng bị lún / Xô lệch',
+        OTHER: 'Sự cố kho khác',
+      };
+      const label = INCIDENT_LABELS[data?.incidentType] || data?.incidentType || 'Sự cố kho';
+      const loc = data?.location ? ` tại ${data.location}` : '';
+      const ref = data?.skuOrLot ? ` (${data.skuOrLot})` : '';
+      addNotification({
+        id: data?.id,
+        title: `Cảnh báo sự cố: ${label}`,
+        message: `${data?.reportedBy || 'Nhân viên kho'}${loc}${ref}: ${data?.description || 'Yêu cầu quản lý kiểm tra ngay.'}`,
+        type: 'INCIDENT',
+        level: 'danger',
+        link: data?.incidentType?.startsWith('IOT_') || data?.incidentType === 'TEMPERATURE_LEAK' ? '/iot' : '/inventory',
+        createdAt: data?.reportedAt,
+        metadata: data,
+      });
+    });
+
     // 5. Customer Chat Message Event
     socket.on('chat_message', (data: any) => {
       console.log('[NOTIF WS] chat_message:', data);
@@ -327,6 +363,8 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const value = useMemo(() => ({
     notifications,
     unreadCount,
+    unreadIncidents,
+    unreadIncidentCount,
     pendingOrdersCount,
     pendingOutboundsCount,
     pendingChatsCount,
@@ -341,6 +379,8 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   }), [
     notifications,
     unreadCount,
+    unreadIncidents,
+    unreadIncidentCount,
     pendingOrdersCount,
     pendingOutboundsCount,
     pendingChatsCount,

@@ -240,6 +240,19 @@ export class OrderGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
+  @SubscribeMessage('INCIDENT_ALERT')
+  handleIncidentAlert(@MessageBody() data: any) {
+    const payload = {
+      id: data?.id || `inc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      ...data,
+      reportedAt: data?.reportedAt || new Date().toISOString(),
+    };
+    this.logger.warn(`Incident alert from ${payload.reportedBy || 'staff'} (${payload.warehouseCode || 'WH'}): ${payload.incidentType} @ ${payload.location}`);
+    this.server.emit('warehouse_incident_alert', payload);
+    this.server.emit('all_alerts', { channel: 'warehouse_incident_alert', data: payload, timestamp: new Date().toISOString() });
+    return { ok: true, id: payload.id };
+  }
+
   emitNewOrder(orderData: any) {
     if (this.server) {
       this.server.emit('new_order', orderData);

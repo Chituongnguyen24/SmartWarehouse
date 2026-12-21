@@ -53,6 +53,10 @@ import {
   confirmPickingApi,
   updateOutboundStatus,
   updatePickedItemsApi,
+  suggestSubstitutionsApi,
+  substituteOutboundItemApi,
+  cancelOutboundOrderApi,
+  SubstitutionSuggestion,
   ApiOutboundOrder,
   locateShelfIotApi,
   chirpShelfIotApi,
@@ -146,37 +150,75 @@ export const PickingWave: React.FC = () => {
   const [shortageItem, setShortageItem] = useState<PickingItem | null>(null);
   const [shortageActualQty, setShortageActualQty] = useState<number>(0);
   const [shortageReason, setShortageReason] = useState<'OUT_OF_STOCK' | 'DAMAGED' | 'EXPIRED'>('OUT_OF_STOCK');
-  const [suggestedAlternativeLots, setSuggestedAlternativeLots] = useState<any[]>([]);
+  const [suggestedAlternativeLots, setSuggestedAlternativeLots] = useState<SubstitutionSuggestion[]>([]);
+  const [suggestedEquivalentSkus, setSuggestedEquivalentSkus] = useState<SubstitutionSuggestion[]>([]);
+  const [loadingSubs, setLoadingSubs] = useState(false);
+  const [submittingSub, setSubmittingSub] = useState(false);
 
   const handleOpenShortage = (item: PickingItem) => {
     setShortageItem(item);
     setShortageActualQty(item.pickedQuantity || 0);
     setShortageReason('OUT_OF_STOCK');
+    setSuggestedAlternativeLots([]);
+    setSuggestedEquivalentSkus([]);
+    setLoadingSubs(true);
 
-    // Find alternative lots for same SKU in same warehouse
-    const alt = liveLots.filter((l: any) => {
-      const matchSku = l.sku === item.sku || l.productId === item.sku;
-      const isDiff = l.lotCode !== item.lotCode;
-      const hasStock = Number(l.quantity || 0) > 0;
-      return matchSku && isDiff && hasStock;
-    });
-    setSuggestedAlternativeLots(availableOrders.some(o => o.id === item.orderId && o.reservationId) ? [] : alt);
+    suggestSubstitutionsApi({
+      sku: item.sku,
+      warehouseCode: item.warehouseCode || 'WH-006',
+      quantity: Math.max(1, Number(item.quantity || 1) - Number(item.pickedQuantity || 0)),
+      excludeLotCode: item.lotCode,
+    })
+      .then((res) => {
+        setSuggestedAlternativeLots(res.alternativeLots || []);
+        setSuggestedEquivalentSkus(res.alternativeSkus || []);
+      })
+      .catch(() => {
+        setSuggestedAlternativeLots([]);
+        setSuggestedEquivalentSkus([]);
+      })
+      .finally(() => setLoadingSubs(false));
   };
 
-  const handleSwitchToAlternativeLot = (altLot: any) => {
-    if (!shortageItem) return;
+  const handleSwitchToAlternativeLot = async (altLot: SubstitutionSuggestion) => {
+    if (!shortageItem || submittingSub) return;
+    const hasReservation = availableOrders.some((o) => o.id === shortageItem.orderId && o.reservationId);
+    if (hasReservation && shortageItem.orderId) {
+      setSubmittingSub(true);
+      try {
+        await substituteOutboundItemApi(shortageItem.orderId, {
+          itemId: shortageItem.id,
+          replacementSku: shortageItem.sku,
+          preferredLotId: altLot.lotId,
+          reason: shortageReason,
+        });
+        lotsCacheRef.current = [];
+        await loadLiveData(true);
+        setToastMessage({
+          type: 'SUCCESS',
+          text: `Đã đổi toàn bộ sang lô ${altLot.lotCode} (${formatStandardShelfLocation(altLot.slotId, altLot.zone)})`,
+        });
+        setShortageItem(null);
+      } catch (e: any) {
+        setToastMessage({ type: 'ERROR', text: e?.message || 'Không đổi được sang lô mới.' });
+      } finally {
+        setSubmittingSub(false);
+      }
+      return;
+    }
+
     const resolved = resolveStorageZone({
       zone: altLot.zone,
-      shelfLocation: altLot.location,
+      shelfLocation: altLot.slotId,
       productName: shortageItem.productName,
       sku: shortageItem.sku,
     });
-    const newLoc = formatStandardShelfLocation(altLot.location, resolved.zone);
+    const newLoc = formatStandardShelfLocation(altLot.slotId, resolved.zone);
     const newLotCode = altLot.lotCode;
     const newZone = resolved.zone;
 
-    setItems(prev =>
-      prev.map(it => {
+    setItems((prev) =>
+      prev.map((it) => {
         if (it.id === shortageItem.id) {
           return {
             ...it,
@@ -186,14 +228,40 @@ export const PickingWave: React.FC = () => {
           };
         }
         return it;
-      })
+      }),
     );
 
     setToastMessage({
       type: 'SUCCESS',
-      text: `Đã đổi sang Lô dự phòng: ${newLotCode} tại ${newLoc}`,
+      text: `Đã đổi sang lô cùng sản phẩm: ${newLotCode} tại ${newLoc}`,
     });
     setShortageItem(null);
+  };
+
+  const handleRequestSkuSubstitution = async (altSku: SubstitutionSuggestion) => {
+    if (!shortageItem?.orderId || submittingSub) return;
+    setSubmittingSub(true);
+    try {
+      await substituteOutboundItemApi(shortageItem.orderId, {
+        itemId: shortageItem.id,
+        replacementSku: altSku.sku,
+        replacementName: altSku.productName,
+        replacementUnit: altSku.unit,
+        replacementPriceDiff: altSku.priceDiff,
+        preferredLotId: altSku.lotId,
+        reason: shortageReason,
+        action: 'REQUEST',
+      });
+      setToastMessage({
+        type: 'SUCCESS',
+        text: `Đã gửi đề xuất đổi sang ${altSku.sku} lên Quản lý (chờ liên hệ khách). Tiếp tục soạn các món khác.`,
+      });
+      setShortageItem(null);
+    } catch (e: any) {
+      setToastMessage({ type: 'ERROR', text: e?.message || 'Không gửi được yêu cầu đổi món.' });
+    } finally {
+      setSubmittingSub(false);
+    }
   };
 
   const handleConfirmShortage = () => {
@@ -360,7 +428,7 @@ export const PickingWave: React.FC = () => {
         });
 
         const z = zoneFor(rawLoc || '',it.zone) || zoneMeta.zone;
-        const loc = it.slotId || formatShelfLocation(rawLoc, z, idx + 1);
+        const loc = formatShelfLocation(it.slotId || rawLoc, z, idx + 1);
 
         const exactQty = Number(
           (it as any).requestedQuantity !== undefined
@@ -554,6 +622,18 @@ export const PickingWave: React.FC = () => {
   useEffect(() => {
     if (lastEvent) {
       if (['outbound_order_created', 'new_order', 'order_created', 'outbound_order_updated', 'order_status_updated', 'all_alerts'].includes(lastEvent.type)) {
+        const evtOrder = lastEvent.data || (lastEvent as any);
+        if (evtOrder?.orderCode) {
+          const hasRejected = Array.isArray(evtOrder.substitutionRequests) && evtOrder.substitutionRequests.some((r: any) => r.status === 'REJECTED');
+          if (hasRejected) {
+            setToastMessage({
+              type: 'ERROR',
+              text: evtOrder.status === 'CANCELLED'
+                ? `Đơn ${evtOrder.orderCode} đã bị hủy sau khi từ chối đổi món.`
+                : `Đơn ${evtOrder.orderCode}: Quản lý đã từ chối đổi món. Vui lòng để lại hàng lên kệ và bấm xác nhận.`,
+            });
+          }
+        }
         loadLiveData(true);
       }
     }
@@ -830,7 +910,7 @@ export const PickingWave: React.FC = () => {
       }
       setIotCompletedOrderCode(null);
       if (selectedOrderId !== 'ALL') {
-        setIsAutoIotEnabled(true);
+        setIsAutoIotEnabled(false);
       }
     }
   }, [selectedOrderId, stopGuidedIotSession]);
@@ -1591,6 +1671,87 @@ export const PickingWave: React.FC = () => {
           <span>{toastMessage.text}</span>
         </div>
       )}
+
+      {/* Rejected Substitution Banner: Require Staff to confirm returning picked items to shelf before cancelling */}
+      {(() => {
+        const rejectedOrders = availableOrders.filter((ord: any) => {
+          if (selectedOrderId !== 'ALL' && ord.id !== selectedOrderId && ord.orderCode !== selectedOrderId) {
+            return false;
+          }
+          const reqs = Array.isArray(ord.substitutionRequests) ? ord.substitutionRequests : [];
+          return reqs.some((r: any) => r.status === 'REJECTED');
+        });
+        if (rejectedOrders.length === 0) return null;
+
+        return rejectedOrders.map((ord: any) => {
+          const rejectedReqs = (ord.substitutionRequests || []).filter((r: any) => r.status === 'REJECTED');
+          const pickedLines = (ord.items || []).filter((it: any) => Number(it.pickedQuantity || 0) > 0);
+          return (
+            <div
+              key={`rejected-${ord.id}`}
+              style={{
+                backgroundColor: '#fef2f2',
+                border: '1.5px solid #ef4444',
+                borderRadius: '10px',
+                padding: '12px 14px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#991b1b', fontWeight: 700, fontSize: '13px' }}>
+                <AlertTriangle size={18} color="#dc2626" />
+                <span>Quản lý đã từ chối đổi món — Đơn {ord.orderCode}</span>
+              </div>
+              <div style={{ fontSize: '12px', color: '#7f1d1d', lineHeight: 1.45 }}>
+                Khách không đồng ý đổi sang món thay thế ({rejectedReqs.map((r: any) => r.sourceName || r.sourceSku).join(', ')}).
+                {pickedLines.length > 0
+                  ? ` Vui lòng đặt lại hàng đã quét (${pickedLines.map((it: any) => `${it.productName || it.sku}: ${it.pickedQuantity} ${it.unit || 'SP'} tại ${it.slotId || 'kệ'}`).join('; ')}) về đúng vị trí, rồi bấm xác nhận bên dưới.`
+                  : ' Bấm xác nhận bên dưới để hủy đơn và hoàn tất.'}
+              </div>
+              <button
+                type="button"
+                disabled={isConfirmingOutbound}
+                onClick={async () => {
+                  setIsConfirmingOutbound(true);
+                  try {
+                    await cancelOutboundOrderApi(ord.id, undefined, true);
+                    setToastMessage({
+                      type: 'SUCCESS',
+                      text: `Đã xác nhận để lại hàng lên kệ và hủy đơn ${ord.orderCode}.`,
+                    });
+                    await loadLiveData(true);
+                  } catch (err: any) {
+                    setToastMessage({
+                      type: 'ERROR',
+                      text: err?.message || 'Không thể xác nhận trả hàng về kệ.',
+                    });
+                  } finally {
+                    setIsConfirmingOutbound(false);
+                  }
+                }}
+                style={{
+                  backgroundColor: '#dc2626',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '8px',
+                  padding: '10px 14px',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                  cursor: isConfirmingOutbound ? 'not-allowed' : 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px',
+                }}
+              >
+                <CheckCircle2 size={16} />
+                <span>{isConfirmingOutbound ? 'Đang xử lý...' : 'Xác nhận đã để lại hàng lên kệ'}</span>
+              </button>
+            </div>
+          );
+        });
+      })()}
 
       {/* EMPTY STATE */}
       {items.length === 0 && !isLoading && (
@@ -2645,21 +2806,25 @@ export const PickingWave: React.FC = () => {
               </div>
             </div>
 
-            {/* Alternative Lots Suggestion */}
+            {/* Alternative Lots & Smart SKU Substitution */}
             <div>
               <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#0f172a', marginBottom: '6px' }}>
-                GỢI Ý LÔ DỰ PHÒNG THAY THẾ ({suggestedAlternativeLots.length}):
+                1. LÔ DỰ PHÒNG CÙNG SẢN PHẨM ({suggestedAlternativeLots.length}):
               </div>
 
-              {suggestedAlternativeLots.length === 0 ? (
+              {loadingSubs ? (
                 <div style={{ padding: '10px 12px', backgroundColor: '#f8fafc', borderRadius: '6px', border: '1px solid #e2e8f0', fontSize: '11.5px', color: '#64748b' }}>
-                  Không còn lô dự phòng nào khác cùng mã SKU trong kho.
+                  Đang tìm lô dự phòng và sản phẩm thay thế...
+                </div>
+              ) : suggestedAlternativeLots.length === 0 ? (
+                <div style={{ padding: '8px 12px', backgroundColor: '#f8fafc', borderRadius: '6px', border: '1px solid #e2e8f0', fontSize: '11.5px', color: '#64748b' }}>
+                  Không còn lô đạt chuẩn nào khác cùng mã SKU trong kho.
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '140px', overflowY: 'auto' }}>
-                  {suggestedAlternativeLots.map(alt => (
+                  {suggestedAlternativeLots.map((alt) => (
                     <div
-                      key={alt.id || alt.lotCode}
+                      key={alt.lotId || alt.lotCode}
                       style={{
                         padding: '8px 10px',
                         backgroundColor: '#f0fdf4',
@@ -2675,11 +2840,12 @@ export const PickingWave: React.FC = () => {
                           Lô: {alt.lotCode}
                         </div>
                         <div style={{ fontSize: '10.5px', color: '#475569' }}>
-                          Kệ: <b>{formatStandardShelfLocation(alt.location, alt.zone)}</b> • Tồn: <b>{alt.quantity} {shortageItem.unit}</b>
+                          Kệ: <b>{formatStandardShelfLocation(alt.slotId, alt.zone)}</b> • Tồn: <b>{alt.availableQty} {shortageItem.unit}</b> • HSD: {new Date(alt.expiryDate).toLocaleDateString('vi-VN')}
                         </div>
                       </div>
                       <button
                         type="button"
+                        disabled={submittingSub}
                         onClick={() => handleSwitchToAlternativeLot(alt)}
                         style={{
                           backgroundColor: '#166534',
@@ -2692,10 +2858,71 @@ export const PickingWave: React.FC = () => {
                           cursor: 'pointer',
                         }}
                       >
-                        Đổi sang lô này
+                        {submittingSub ? 'Đang đổi...' : 'Đổi sang lô này'}
                       </button>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {!loadingSubs && suggestedAlternativeLots.length === 0 && (
+                <div style={{ marginTop: '10px' }}>
+                  <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#0f172a', marginBottom: '4px' }}>
+                    2. GỢI Ý SẢN PHẨM THAY THẾ CÙNG DANH MỤC ({suggestedEquivalentSkus.length}):
+                  </div>
+                  <div style={{ fontSize: '10.5px', color: '#b45309', marginBottom: '6px' }}>
+                    Nhân viên không tự đổi sang sản phẩm khác. Chọn món phù hợp để gửi Quản lý liên hệ khách hàng duyệt.
+                  </div>
+                  {suggestedEquivalentSkus.length === 0 ? (
+                    <div style={{ padding: '8px 12px', backgroundColor: '#f8fafc', borderRadius: '6px', border: '1px solid #e2e8f0', fontSize: '11.5px', color: '#64748b' }}>
+                      Không có sản phẩm cùng danh mục đủ tồn đạt chuẩn.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '160px', overflowY: 'auto' }}>
+                      {suggestedEquivalentSkus.map((alt) => (
+                        <div
+                          key={alt.sku}
+                          style={{
+                            padding: '8px 10px',
+                            backgroundColor: '#fffbeb',
+                            border: '1px solid #fde68a',
+                            borderRadius: '6px',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: '8px',
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#92400e' }}>
+                              {alt.productName} ({alt.sku}) · {alt.score}đ
+                            </div>
+                            <div style={{ fontSize: '10.5px', color: '#475569' }}>
+                              Chênh giá: <b>{alt.priceDiff === 0 ? '0 đ' : `${alt.priceDiff > 0 ? '+' : ''}${alt.priceDiff.toLocaleString('vi-VN')} đ`}</b> • Tồn: <b>{alt.availableQty} {alt.unit}</b> • HSD: {new Date(alt.expiryDate).toLocaleDateString('vi-VN')}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={submittingSub}
+                            onClick={() => handleRequestSkuSubstitution(alt)}
+                            style={{
+                              backgroundColor: '#b45309',
+                              color: '#ffffff',
+                              border: 'none',
+                              borderRadius: '4px',
+                              padding: '5px 9px',
+                              fontSize: '11px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {submittingSub ? 'Đang gửi...' : 'Gửi Quản lý'}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
