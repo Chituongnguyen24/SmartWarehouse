@@ -35,6 +35,12 @@ import { useWarehouse } from '@/shared';
 import { getApiHost } from '@/shared/utils/apiConfig';
 import { PrintAccountingVoucherModal } from '../components/PrintAccountingVoucherModal';
 
+const resolvePodUrl = (url?: string | null): string => {
+  if (!url) return '';
+  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) return url;
+  return `${getApiHost(3004)}${url.startsWith('/') ? '' : '/'}${url}`;
+};
+
 const ORDER_API = `${getApiHost(3004)}/orders`;
 
 // Reusable Professional Pagination Bar
@@ -355,16 +361,159 @@ export const CodReconciliation: React.FC = () => {
       if (selectedStatus && selectedStatus !== 'ALL') params.append('status', selectedStatus);
 
       const url = `${ORDER_API}/cod-reconciliation?${params.toString()}`;
-      const res = await fetch(url).catch(() => null);
+      const obUrl =
+        selectedWarehouse && selectedWarehouse !== 'ALL'
+          ? `${getApiHost(3007)}/outbound-orders?warehouseCode=${encodeURIComponent(selectedWarehouse)}`
+          : `${getApiHost(3007)}/outbound-orders`;
+
+      const [res, obRes] = await Promise.all([
+        fetch(url).catch(() => null),
+        fetch(obUrl).catch(() => null),
+      ]);
 
       if (res && res.ok) {
         const data = await res.json();
         if (Array.isArray(data.orders)) {
-          data.orders = data.orders.map((o: any) => ({
-            ...o,
-            orderCode: o.orderCode || (o.id && o.id.length > 15 ? `ECOMM-${o.id.slice(0, 8).toUpperCase()}` : (o.id || 'ORD-01')),
-          }));
+          data.orders = data.orders
+            .filter((o: any) => ['COMPLETED', 'DELIVERED'].includes(String(o.orderStatus || o.status || '').toUpperCase()))
+            .map((o: any) => ({
+              ...o,
+              orderCode: o.orderCode || (o.id && o.id.length > 15 ? `ECOMM-${o.id.slice(0, 8).toUpperCase()}` : (o.id || 'ORD-01')),
+            }));
+        } else {
+          data.orders = [];
         }
+        if (!Array.isArray(data.drivers)) data.drivers = [];
+        if (!data.summary) {
+          data.summary = {
+            totalCodCollected: 0,
+            totalSettled: 0,
+            totalRemaining: 0,
+            totalCodOrders: 0,
+            settledOrdersCount: 0,
+            pendingOrdersCount: 0,
+            settlementRate: 100,
+          };
+        }
+
+        // Merge DELIVERED/COMPLETED COD outbound-orders from :3007 that aren't already in order-service :3004
+        if (obRes && obRes.ok) {
+          const obRaw = await obRes.json().catch(() => []);
+          const obList = Array.isArray(obRaw) ? obRaw : (obRaw?.data || obRaw?.items || []);
+          const existingCodes = new Set(
+            data.orders.flatMap((o: any) => [o.orderCode, o.id].filter(Boolean).map((x: string) => x.toUpperCase()))
+          );
+
+          obList.forEach((ob: any) => {
+            if (!ob.assignedDriverId && !ob.assignedDriverName) return;
+            if (ob.status !== 'DELIVERED' && ob.status !== 'COMPLETED') return;
+            if (selectedDriver && selectedDriver !== 'ALL' && ob.assignedDriverId !== selectedDriver) return;
+
+            const codeKey = String(ob.orderCode || '').toUpperCase();
+            const idKey = String(ob.id || '').toUpperCase();
+            if ((codeKey && existingCodes.has(codeKey)) || (idKey && existingCodes.has(idKey))) return;
+
+            const isCod = String(ob.paymentMethod || 'cod').toLowerCase() === 'cod' && ob.paymentStatus !== 'PAID';
+            const amt = isCod ? Number(ob.totalAmount || 0) : 0;
+
+            const completedDate = (ob.updatedAt || ob.createdAt || '').slice(0, 10);
+            if (startDate && completedDate && completedDate < startDate) return;
+            if (endDate && completedDate && completedDate > endDate) return;
+
+            existingCodes.add(codeKey || idKey);
+            data.orders.push({
+              id: ob.id,
+              orderCode: ob.orderCode || idKey,
+              customerName: ob.requesterName || 'Khách hàng C.T Mart',
+              customerPhone: ob.customerPhone || '',
+              customerAddress: ob.destination || '',
+              assignedDriverId: ob.assignedDriverId || '',
+              assignedDriverName: ob.assignedDriverName || 'Tài xế',
+              assignedDriverPhone: ob.assignedDriverPhone || '',
+              assignedWarehouseCode: ob.warehouseCode || 'WH-006',
+              totalAmount: Number(ob.totalAmount || 0),
+              codAmount: amt,
+              paymentMethod: ob.paymentMethod || (amt > 0 ? 'COD' : 'ONLINE'),
+              orderStatus: 'DELIVERED',
+              codSettledStatus: amt > 0 ? 'PENDING' : 'SETTLED',
+              codSettledAt: null,
+              podPhotoUrl: ob.podPhotoUrl || null,
+              completedAt: ob.updatedAt || ob.createdAt || new Date().toISOString(),
+              createdAt: ob.createdAt || new Date().toISOString(),
+            });
+
+            if (amt > 0) {
+              let drv = data.drivers.find(
+                (d: any) =>
+                  (ob.assignedDriverId && d.id === ob.assignedDriverId) ||
+                  (ob.assignedDriverName && d.name === ob.assignedDriverName)
+              );
+              if (!drv) {
+                const driverSettledTotal = (data.settlements || [])
+                  .filter(
+                    (s: any) =>
+                      s.status !== 'PENDING_CASHIER' &&
+                      ((ob.assignedDriverId && s.driverId === ob.assignedDriverId) ||
+                        (ob.assignedDriverName && s.driverName === ob.assignedDriverName))
+                  )
+                  .reduce((sum: number, s: any) => sum + Number(s.settledAmount || 0), 0);
+                drv = {
+                  id: ob.assignedDriverId || ob.assignedDriverName,
+                  name: ob.assignedDriverName || 'Tài xế',
+                  phone: ob.assignedDriverPhone || '',
+                  plate: ob.assignedDriverPlate || '',
+                  vehicleType: 'Xe Máy Thùng Lạnh',
+                  warehouseCode: ob.warehouseCode || 'WH-006',
+                  warehouseName: ob.warehouseCode === 'WH-006' ? 'Kho Gò Vấp' : (ob.warehouseCode || 'Kho'),
+                  totalOrdersCount: 0,
+                  completedOrdersCount: 0,
+                  failedOrdersCount: 0,
+                  codCollected: 0,
+                  codSettled: driverSettledTotal,
+                  remainingCod: 0,
+                  status: 'PENDING',
+                  lastSettlementDate: null,
+                };
+                data.drivers.push(drv);
+              }
+              drv.totalOrdersCount = (drv.totalOrdersCount || 0) + 1;
+              drv.completedOrdersCount = (drv.completedOrdersCount || 0) + 1;
+              drv.codCollected = (drv.codCollected || 0) + amt;
+              drv.remainingCod = Math.max(0, drv.codCollected - (drv.codSettled || 0));
+              drv.status = drv.remainingCod <= 0 ? 'SETTLED' : 'PENDING';
+
+              data.summary.totalCodCollected = (data.summary.totalCodCollected || 0) + amt;
+              data.summary.totalRemaining = Math.max(0, data.summary.totalCodCollected - (data.summary.totalSettled || 0));
+              data.summary.totalCodOrders = (data.summary.totalCodOrders || 0) + 1;
+              data.summary.pendingOrdersCount = (data.summary.pendingOrdersCount || 0) + 1;
+              data.summary.settlementRate =
+                data.summary.totalCodCollected > 0
+                  ? Number((((data.summary.totalSettled || 0) / data.summary.totalCodCollected) * 100).toFixed(1))
+                  : 100;
+            }
+          });
+          // Sync detailed orders' codSettledStatus if the driver has settled all COD
+          const settledDriverKeys = new Set(
+            (data.drivers || [])
+              .filter((d: any) => d.codCollected > 0 && d.remainingCod <= 0)
+              .flatMap((d: any) => [d.id, d.name].filter(Boolean))
+          );
+          data.orders.forEach((ord: any) => {
+            if (
+              (ord.codAmount || 0) > 0 &&
+              (settledDriverKeys.has(ord.assignedDriverId) || settledDriverKeys.has(ord.assignedDriverName))
+            ) {
+              ord.codSettledStatus = 'SETTLED';
+            }
+          });
+          data.summary.settledOrdersCount = data.orders.filter(
+            (o: any) => (o.codAmount || 0) > 0 && o.codSettledStatus === 'SETTLED'
+          ).length;
+          data.summary.pendingOrdersCount = data.orders.filter(
+            (o: any) => (o.codAmount || 0) > 0 && o.codSettledStatus !== 'SETTLED'
+          ).length;
+        }
+
         setReportData(data);
       } else {
         // Fallback to driver-cod/summary if reconciliation endpoint fails
@@ -461,7 +610,9 @@ export const CodReconciliation: React.FC = () => {
 
   // ── 5. Filtering Detailed Orders ──
   const filteredOrders = useMemo(() => {
-    let list = reportData.orders || [];
+    let list = (reportData.orders || []).filter(o =>
+      ['COMPLETED', 'DELIVERED'].includes(String(o.orderStatus || '').toUpperCase())
+    );
 
     if (activeDriverFilter) {
       list = list.filter(o => o.assignedDriverId === activeDriverFilter || o.assignedDriverName?.includes(activeDriverFilter));
@@ -487,9 +638,9 @@ export const CodReconciliation: React.FC = () => {
   }, [filteredOrders, orderPage, orderPageSize]);
 
   // ── 6. Handle Cashier Settlement Confirmation ──
-  const handleOpenSettleModal = (driver: DriverCodSummary) => {
+  const handleOpenSettleModal = (driver: DriverCodSummary, prefillAmount?: number) => {
     setSettleModalDriver(driver);
-    setSettleAmountInput(driver.remainingCod.toString());
+    setSettleAmountInput((prefillAmount ?? driver.remainingCod).toString());
     setSettleMethodInput('CASH_TO_TREASURER');
     setSettleNotesInput(`Thu tiền mặt nộp quỹ thu ngân ca ngày ${startDate || getTodayStr()}`);
   };
@@ -514,6 +665,7 @@ export const CodReconciliation: React.FC = () => {
           shiftDate: startDate || getTodayStr(),
           amount,
           paymentMethod: settleMethodInput,
+          status: 'CONFIRMED',
           notes: settleNotesInput || 'Xác nhận thu ngân nộp quỹ tiền mặt COD',
         }),
       });
@@ -559,7 +711,7 @@ export const CodReconciliation: React.FC = () => {
       `"${o.assignedWarehouseCode}"`,
       o.codAmount,
       `"${o.paymentMethod}"`,
-      `"${o.codSettledStatus === 'SETTLED' ? 'Đã Nộp Quỹ' : 'Chờ Nộp Quỹ'}"`,
+      `"${(o.codAmount || 0) <= 0 ? 'Không thu COD' : (o.codSettledStatus === 'SETTLED' ? 'Đã Nộp Quỹ' : 'Chờ Nộp Quỹ')}"`,
     ]);
 
     const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
@@ -1131,66 +1283,108 @@ export const CodReconciliation: React.FC = () => {
 
                       {/* Status */}
                       <td style={{ padding: '10px 14px', textAlign: 'center' }}>
-                        {isSettled ? (
-                          <span style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                            padding: '3px 8px',
-                            borderRadius: '6px',
-                            fontSize: '11px',
-                            fontWeight: 600,
-                            backgroundColor: '#f0fdf4',
-                            color: '#166534',
-                            border: '1px solid #bbf7d0',
-                          }}>
-                            <CheckCircle2 size={12} />
-                            <span>Đã Khớp Quỹ</span>
-                          </span>
-                        ) : (
-                          <span style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                            padding: '3px 8px',
-                            borderRadius: '6px',
-                            fontSize: '11px',
-                            fontWeight: 600,
-                            backgroundColor: '#fffbeb',
-                            color: '#92400e',
-                            border: '1px solid #fde68a',
-                          }}>
-                            <Clock size={12} />
-                            <span>Chờ Thu Ngân</span>
-                          </span>
-                        )}
+                        {(() => {
+                          const pendingHandover = (reportData.settlements || []).find(
+                            (s: any) => s.status === 'PENDING_CASHIER' && (s.driverId === d.id || s.driverName === d.name)
+                          );
+                          if (isSettled) {
+                            return (
+                              <span style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                padding: '3px 8px',
+                                borderRadius: '6px',
+                                fontSize: '11px',
+                                fontWeight: 600,
+                                backgroundColor: '#f0fdf4',
+                                color: '#166534',
+                                border: '1px solid #bbf7d0',
+                              }}>
+                                <CheckCircle2 size={12} />
+                                <span>Đã Khớp Quỹ</span>
+                              </span>
+                            );
+                          }
+                          if (pendingHandover) {
+                            return (
+                              <span style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                padding: '3px 8px',
+                                borderRadius: '6px',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                backgroundColor: '#e0f2fe',
+                                color: '#0369a1',
+                                border: '1px solid #bae6fd',
+                              }}>
+                                <Clock size={12} />
+                                <span>Tài xế đã nộp · Chờ xác nhận</span>
+                              </span>
+                            );
+                          }
+                          return (
+                            <span style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              padding: '3px 8px',
+                              borderRadius: '6px',
+                              fontSize: '11px',
+                              fontWeight: 600,
+                              backgroundColor: '#fffbeb',
+                              color: '#92400e',
+                              border: '1px solid #fde68a',
+                            }}>
+                              <Clock size={12} />
+                              <span>Chờ Thu Ngân</span>
+                            </span>
+                          );
+                        })()}
                       </td>
 
                       {/* Actions */}
                       <td style={{ padding: '10px 14px', textAlign: 'right' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                           {/* Settle Button */}
-                          {d.remainingCod > 0 ? (
-                            <button
-                              onClick={() => handleOpenSettleModal(d)}
-                              style={{
-                                backgroundColor: '#0f766e',
-                                color: '#ffffff',
-                                border: 'none',
-                                padding: '5px 10px',
-                                borderRadius: '6px',
-                                fontSize: '11px',
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                              }}
-                            >
-                              Thu Quỹ
-                            </button>
-                          ) : (
-                            <span style={{ fontSize: '11px', color: '#166534', fontWeight: 500, marginRight: '4px' }}>
-                              Đã nộp đủ
-                            </span>
-                          )}
+                          {(() => {
+                            const pendingHandover = (reportData.settlements || []).find(
+                              (s: any) => s.status === 'PENDING_CASHIER' && (s.driverId === d.id || s.driverName === d.name)
+                            );
+                            if (d.remainingCod <= 0) {
+                              return (
+                                <span style={{ fontSize: '11px', color: '#166534', fontWeight: 500, marginRight: '4px' }}>
+                                  Đã nộp đủ
+                                </span>
+                              );
+                            }
+                            if (!pendingHandover) {
+                              return (
+                                <span style={{ fontSize: '11px', color: '#94a3b8', fontStyle: 'italic', marginRight: '4px' }}>
+                                  Chờ tài xế nộp
+                                </span>
+                              );
+                            }
+                            return (
+                              <button
+                                onClick={() => handleOpenSettleModal(d, Number(pendingHandover.settledAmount))}
+                                style={{
+                                  backgroundColor: '#0f766e',
+                                  color: '#ffffff',
+                                  border: 'none',
+                                  padding: '5px 10px',
+                                  borderRadius: '6px',
+                                  fontSize: '11px',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                Xác nhận thu tiền
+                              </button>
+                            );
+                          })()}
 
                           {/* Print Voucher */}
                           <button
@@ -1289,6 +1483,7 @@ export const CodReconciliation: React.FC = () => {
                 </tr>
               ) : (
                 paginatedOrders.map((ord, idx) => {
+                  const isZeroCod = (ord.codAmount || 0) <= 0;
                   const isSettled = ord.codSettledStatus === 'SETTLED';
                   return (
                     <tr
@@ -1352,7 +1547,23 @@ export const CodReconciliation: React.FC = () => {
 
                       {/* Settlement Status */}
                       <td style={{ padding: '10px 14px', textAlign: 'center' }}>
-                        {isSettled ? (
+                        {isZeroCod ? (
+                          <span style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '2px 8px',
+                            borderRadius: '4px',
+                            fontSize: '11px',
+                            fontWeight: 600,
+                            backgroundColor: '#f1f5f9',
+                            color: '#475569',
+                            border: '1px solid #cbd5e1',
+                          }}>
+                            <CheckCircle2 size={11} />
+                            <span>Không thu COD</span>
+                          </span>
+                        ) : isSettled ? (
                           <span style={{
                             display: 'inline-flex',
                             alignItems: 'center',
@@ -1624,7 +1835,7 @@ export const CodReconciliation: React.FC = () => {
             </div>
             <div style={{ padding: '16px', display: 'flex', justifyContent: 'center', backgroundColor: '#0f172a' }}>
               <img
-                src={podPhotoModalUrl}
+                src={resolvePodUrl(podPhotoModalUrl)}
                 alt="POD Evidence"
                 style={{ maxWidth: '100%', maxHeight: '70vh', borderRadius: '6px', objectFit: 'contain' }}
               />

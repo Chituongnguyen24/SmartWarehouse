@@ -892,19 +892,31 @@ export class OrderService {
       }
 
       if (status) order.status = status;
+      if (body?.clearDriver === true) {
+        order.assignedDriverId = null as any;
+        order.assignedDriverName = null as any;
+        order.assignedDriverPhone = null as any;
+        order.assignedDriverPlate = null as any;
+        order.routeId = null as any;
+        order.deliverySequence = null as any;
+        order.failureReason = null as any;
+        order.failurePhotoUrl = null as any;
+      }
       if (body?.driverId) order.assignedDriverId = body.driverId;
       if (body?.driverName) order.assignedDriverName = body.driverName;
       if (body?.driverPhone) order.assignedDriverPhone = body.driverPhone;
       if (body?.driverPlate) order.assignedDriverPlate = body.driverPlate;
+      if (body?.deliverySequence !== undefined) order.deliverySequence = Number(body.deliverySequence);
+      if (body?.routeId !== undefined) order.routeId = body.routeId;
       if (body?.failureReason !== undefined) {
         order.failureReason = body.failureReason;
-      } else if (status === OrderStatus.READY_FOR_DELIVERY || status === OrderStatus.DELIVERING) {
+      } else if (status === OrderStatus.PACKED || status === OrderStatus.READY_FOR_DELIVERY || status === OrderStatus.DELIVERING) {
         order.failureReason = null as any;
       }
 
       if (body?.failurePhotoUrl !== undefined) {
         order.failurePhotoUrl = body.failurePhotoUrl;
-      } else if (status === OrderStatus.READY_FOR_DELIVERY || status === OrderStatus.DELIVERING) {
+      } else if (status === OrderStatus.PACKED || status === OrderStatus.READY_FOR_DELIVERY || status === OrderStatus.DELIVERING) {
         order.failurePhotoUrl = null as any;
       }
       if (body?.podPhotoUrl) order.podPhotoUrl = body.podPhotoUrl;
@@ -1172,7 +1184,9 @@ export class OrderService {
       order: { createdAt: 'DESC' },
     }).catch(() => [] as CodSettlement[]);
 
-    const totalSettled = settlements.reduce((sum, s) => sum + Number(s.settledAmount || 0), 0);
+    const totalSettled = settlements
+      .filter((s) => s.status !== 'PENDING_CASHIER')
+      .reduce((sum, s) => sum + Number(s.settledAmount || 0), 0);
     const remainingCod = Math.max(0, totalCodCollected - totalSettled);
 
     return {
@@ -1210,6 +1224,7 @@ export class OrderService {
     shiftDate?: string;
     amount: number;
     paymentMethod?: string;
+    status?: string;
     notes?: string;
   }) {
     const settleAmount = Number(dto.amount);
@@ -1217,6 +1232,40 @@ export class OrderService {
       throw new BadRequestException('Số tiền nộp COD phải lớn hơn 0');
     }
     const shiftDate = dto.shiftDate || new Date().toISOString().slice(0, 10);
+    const targetStatus = dto.status === 'PENDING_CASHIER' ? 'PENDING_CASHIER' : 'CONFIRMED';
+
+    // If cashier is confirming, promote any existing PENDING_CASHIER handover for this driver
+    if (targetStatus === 'CONFIRMED') {
+      const existingPending = await this.codSettlementRepository.findOne({
+        where: { driverId: dto.driverId, status: 'PENDING_CASHIER' },
+        order: { createdAt: 'DESC' },
+      }).catch(() => null);
+
+      if (existingPending) {
+        existingPending.settledAmount = settleAmount;
+        existingPending.totalCodAmount = settleAmount;
+        existingPending.paymentMethod = dto.paymentMethod || existingPending.paymentMethod;
+        existingPending.status = 'CONFIRMED';
+        existingPending.notes = dto.notes || existingPending.notes;
+        const confirmed = await this.codSettlementRepository.save(existingPending);
+        try {
+          const allOrders = await this.orderRepository.find();
+          for (const order of allOrders) {
+            if (
+              order.assignedDriverId === dto.driverId &&
+              order.status === OrderStatus.COMPLETED &&
+              order.codSettledStatus !== 'SETTLED'
+            ) {
+              order.codSettledStatus = 'SETTLED';
+              order.codSettledAt = new Date();
+              await this.orderRepository.save(order);
+            }
+          }
+        } catch (e) {}
+        return { success: true, settlement: confirmed };
+      }
+    }
+
     const summary = await this.getDriverCodSummary(dto.driverId, shiftDate);
     if (summary.remainingCod > 0 && settleAmount > summary.remainingCod) {
       throw new BadRequestException(
@@ -1234,27 +1283,29 @@ export class OrderService {
       settledAmount: Number(dto.amount || 0),
       totalCodAmount: Number(dto.amount || 0),
       paymentMethod: dto.paymentMethod || 'VIETQR_TRANSFER',
-      status: 'CONFIRMED',
+      status: targetStatus,
       notes: dto.notes || 'Bàn giao tiền COD ca làm việc',
     });
 
     const saved = await this.codSettlementRepository.save(settlement);
 
-    // Update unsettled orders
-    try {
-      const allOrders = await this.orderRepository.find();
-      for (const order of allOrders) {
-        if (
-          order.assignedDriverId === dto.driverId &&
-          order.status === OrderStatus.COMPLETED &&
-          order.codSettledStatus !== 'SETTLED'
-        ) {
-          order.codSettledStatus = 'SETTLED';
-          order.codSettledAt = new Date();
-          await this.orderRepository.save(order);
+    // Only mark orders settled once cashier confirms
+    if (targetStatus === 'CONFIRMED') {
+      try {
+        const allOrders = await this.orderRepository.find();
+        for (const order of allOrders) {
+          if (
+            order.assignedDriverId === dto.driverId &&
+            order.status === OrderStatus.COMPLETED &&
+            order.codSettledStatus !== 'SETTLED'
+          ) {
+            order.codSettledStatus = 'SETTLED';
+            order.codSettledAt = new Date();
+            await this.orderRepository.save(order);
+          }
         }
-      }
-    } catch (e) {}
+      } catch (e) {}
+    }
 
     return saved;
   }
@@ -1405,8 +1456,9 @@ export class OrderService {
       }
     });
 
-    // Populate settled amounts from settlements
+    // Populate settled amounts from confirmed settlements only
     filteredSettlements.forEach(s => {
+      if (s.status === 'PENDING_CASHIER') return;
       const d = driverStatsMap[s.driverId];
       if (d) {
         d.codSettled += Number(s.settledAmount || 0);

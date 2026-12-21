@@ -16,6 +16,7 @@ import { InboundOrders, InboundOrder, DemandForecast } from '@/features/inbound'
 import { OutboundOrders, OutboundOrder } from '@/features/outbound';
 import { WarehouseDispatch, ShelfArrangement, Warehouse3DDigitalTwin } from '@/features/warehouse';
 import { TransportOptimization, OrderDispatch, CodReconciliation } from '@/features/transport';
+import { DemoControlPage } from '@/features/transport/pages/DemoControlPage';
 import { SalesManagement, FlashSaleManagement, OrderManagement } from '@/features/sales';
 import { Dashboard, Reports, AIAlerts } from '@/features/reports';
 import { IoTClimateDashboard } from '@/features/iot';
@@ -128,6 +129,7 @@ function App() {
                 <WarehouseDispatch />
               </ProtectedRoute>
             } />
+            {/* [HƯỚNG PHÁT TRIỂN - TẠM ẨN] Chat hỗ trợ khách hàng, Flash Sale, Mã Giảm Giá & Voucher
             <Route path="sales" element={
               <ProtectedRoute allowedRoles={['ADMIN', 'SALES_STAFF', 'WAREHOUSE_MANAGER']}>
                 <SalesManagement />
@@ -143,23 +145,26 @@ function App() {
                 <VoucherManagement />
               </ProtectedRoute>
             } />
+            */}
             <Route path="admin" element={
               <ProtectedRoute allowedRoles={['ADMIN']}>
                 <AdminControlCenter />
               </ProtectedRoute>
             } />
+            {/* [HƯỚNG PHÁT TRIỂN - TẠM ẨN] Dự báo nhu cầu & Đề xuất nhập hàng (ROP)
             <Route path="demand-forecast" element={
               <ProtectedRoute allowedRoles={['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF']}>
                 <DemandForecast />
               </ProtectedRoute>
             } />
+            */}
             <Route path="iot-controller" element={
               <ProtectedRoute allowedRoles={['ADMIN', 'WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF']}>
                 <IoTClimateDashboard />
               </ProtectedRoute>
             } />
             <Route path="iot-dashboard" element={<Navigate to="/iot-controller" replace />} />
-            <Route path="replenishment" element={<Navigate to="/demand-forecast" replace />} />
+            {/* [HƯỚNG PHÁT TRIỂN - TẠM ẨN] <Route path="replenishment" element={<Navigate to="/demand-forecast" replace />} /> */}
             <Route path="transport" element={
               <ProtectedRoute allowedRoles={['ADMIN', 'WAREHOUSE_MANAGER', 'DRIVER']}>
                 <TransportOptimization />
@@ -178,6 +183,11 @@ function App() {
             <Route path="cod-reconciliation" element={
               <ProtectedRoute allowedRoles={['ADMIN', 'WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF']}>
                 <CodReconciliation />
+              </ProtectedRoute>
+            } />
+            <Route path="demo-control" element={
+              <ProtectedRoute allowedRoles={['ADMIN', 'WAREHOUSE_MANAGER']}>
+                <DemoControlPage />
               </ProtectedRoute>
             } />
             <Route path="profile" element={<UserProfile />} />

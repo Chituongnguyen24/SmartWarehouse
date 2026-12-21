@@ -250,8 +250,8 @@ export const PackingScreen: React.FC = () => {
                 <Truck size={18} color="#ffffff" />
                 <Text style={styles.exportBtnText}>
                   {confirmedOrderIds.includes(selectedOrder.id) || selectedOrder.status === 'CONFIRMED'
-                    ? 'ĐÃ BÀN GIAO SHIPPER'
-                    : 'BÀN GIAO SHIPPER / XUẤT KHO'}
+                    ? 'ĐÃ BÀN GIAO TÀI XẾ'
+                    : 'BÀN GIAO TÀI XẾ / XUẤT KHO'}
                 </Text>
               </TouchableOpacity>
             )}

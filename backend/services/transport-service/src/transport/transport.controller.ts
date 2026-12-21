@@ -39,11 +39,17 @@ export class TransportController {
   @Post('vrp-solve')
   @Roles(UserRole.WAREHOUSE_MANAGER, UserRole.ADMIN)
   @ApiOperation({ summary: 'Solve Vehicle Routing Problem (VRP) for customer multi-stop deliveries' })
-  solveVrp(@Body() body: { stops: any[]; capacity?: number; drivers?: any[] }) {
+  async solveVrp(@Body() body: { stops: any[]; capacity?: number; volumeCapacity?: number; allowAmbientOnCold?: boolean; drivers?: any[] }) {
     if (!body.stops || !Array.isArray(body.stops)) {
       throw new BadRequestException('stops array is required');
     }
-    return this.transportService.solveVrp(body.stops, body.capacity || 200, body.drivers);
+    return this.transportService.solveVrp(
+      body.stops,
+      body.capacity || 30,
+      body.drivers,
+      body.volumeCapacity || 55,
+      body.allowAmbientOnCold !== false,
+    );
   }
 
   @Post('optimize-batch')

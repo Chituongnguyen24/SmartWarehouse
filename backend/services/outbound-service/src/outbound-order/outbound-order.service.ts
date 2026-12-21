@@ -352,6 +352,10 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       assignedDriverPhone: initialDriverPhone,
       assignedDriverPlate: initialDriverPlate,
       customerPhone: dto.customerPhone || (isDisposal ? '1900 6868' : '0944778899'),
+      totalAmount: Number((dto as any).totalAmount || 0),
+      paymentStatus: (dto as any).paymentStatus === 'PAID' ? 'PAID' : 'UNPAID',
+      paymentMethod: (dto as any).paymentMethod || 'COD',
+      paidAt: (dto as any).paymentStatus === 'PAID' ? new Date() : null,
     });
 
     const linked = /^(ECOMM-|TRF-EXP-)/.test(orderCode);
@@ -658,8 +662,8 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
         throw new ConflictException('Phiếu đã xuất. Cần lập phiếu nhập hoàn.');
       if (!current.confirmedAt && order.confirmedAt)
         throw new ConflictException('Hãy xác nhận xuất kho trước.');
-      if (!current.confirmedAt && (order.reservationId || !/^(ECOMM-|TRF-EXP-)/.test(order.orderCode)) &&
-          ['CONFIRMED','SHIPPED','DELIVERED','DELIVERING','COMPLETED','READY_FOR_DELIVERY','FAILED_DELIVERY','RETURN_TO_WAREHOUSE'].includes(order.status))
+      if (!current.confirmedAt && !['READY_FOR_DELIVERY', 'CONFIRMED', 'SHIPPED', 'DELIVERING', 'DELIVERED', 'COMPLETED', 'FAILED_DELIVERY', 'RETURN_TO_WAREHOUSE'].includes(current.status) && (order.reservationId || !/^(ECOMM-|TRF-EXP-)/.test(order.orderCode)) &&
+          ['CONFIRMED','SHIPPED','DELIVERED','DELIVERING','COMPLETED','FAILED_DELIVERY','RETURN_TO_WAREHOUSE'].includes(order.status))
         throw new ConflictException('Cần xác nhận xuất kho trước khi giao.');
       if (saveItems) {
         await manager.save(OutboundOrderItem,order.items);
@@ -720,6 +724,8 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     assignedDriverPhone?: string; 
     driverPlate?: string; 
     assignedDriverPlate?: string; 
+    deliverySequence?: number;
+    routeId?: string;
     status?: string 
   }): Promise<OutboundOrder> {
     const order = await this.findOne(id);
@@ -738,6 +744,8 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     if (dName !== undefined) order.assignedDriverName = dName;
     if (dPhone !== undefined) order.assignedDriverPhone = dPhone;
     if (dPlate !== undefined) order.assignedDriverPlate = dPlate;
+    if (body.deliverySequence !== undefined) order.deliverySequence = Number(body.deliverySequence);
+    if (body.routeId !== undefined) order.routeId = body.routeId;
     if (body.status !== undefined) order.status = body.status;
 
     const saved = await this.saveActive(order);
@@ -999,7 +1007,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       throw new ConflictException(result?.message || 'Chưa xác minh được giao dịch tồn kho. Thử lại trên cùng phiếu.');
   }
 
-  private async syncStatusToOrderService(order: any, orderStatus: string) {
+  private async syncStatusToOrderService(order: any, orderStatus: string, extraSync?: Record<string, any>) {
     if (!order || (order.reservationId && !order.orderCode.startsWith('ECOMM-'))) return;
     const orderCode = typeof order === 'string' ? order : order.orderCode;
     const destination = typeof order === 'object' ? order.destination : undefined;
@@ -1017,7 +1025,8 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       const syncPayload = JSON.stringify({ 
         status: orderStatus,
         destination,
-        customerName: requesterName
+        customerName: requesterName,
+        ...(extraSync || {}),
       });
 
       await fetch(`http://localhost:3004/orders/sync-status/${baseOrderId}`, {
@@ -1061,7 +1070,11 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     if (['PACKING','PICKED'].includes(status) && order.status !== 'PACKING' &&
         (order.status !== 'PICKING' || !order.items.length || order.items.some(i => i.pickedQuantity !== i.requestedQuantity)))
       throw new ConflictException('Cần lấy đủ từng lô trước khi đóng gói.');
-    if (status === 'PACKED' && (order.status !== 'PACKING' || !order.items.length ||
+    const isRedispatchFromReturn =
+      status === 'PACKED' &&
+      ['FAILED_DELIVERY', 'RETURN_TO_WAREHOUSE'].includes(order.status) &&
+      extraBody?.redispatch === true;
+    if (status === 'PACKED' && !isRedispatchFromReturn && (order.status !== 'PACKING' || !order.items.length ||
         order.items.some(i => Number(i.pickedQuantity) !== Number(i.requestedQuantity))))
       throw new ConflictException('Cần lấy đủ hàng trước khi đóng gói.');
     if (status === 'PICKED') status = 'PACKING';
@@ -1070,13 +1083,25 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     if (status) order.status = status;
 
     if (extraBody) {
+      if (extraBody.clearDriver === true) {
+        order.assignedDriverId = null as any;
+        order.assignedDriverName = null as any;
+        order.assignedDriverPhone = null as any;
+        order.assignedDriverPlate = null as any;
+        order.failureReason = null as any;
+        order.failurePhotoUrl = null as any;
+      }
       if (extraBody.podPhotoUrl || extraBody.pod_photo_url) {
         order.podPhotoUrl = extraBody.podPhotoUrl || extraBody.pod_photo_url;
       }
-      if (extraBody.failureReason || extraBody.failure_reason) {
+      if (extraBody.failureReason === null) {
+        order.failureReason = null as any;
+      } else if (extraBody.failureReason || extraBody.failure_reason) {
         order.failureReason = extraBody.failureReason || extraBody.failure_reason;
       }
-      if (extraBody.failurePhotoUrl || extraBody.failure_photo_url) {
+      if (extraBody.failurePhotoUrl === null) {
+        order.failurePhotoUrl = null as any;
+      } else if (extraBody.failurePhotoUrl || extraBody.failure_photo_url) {
         order.failurePhotoUrl = extraBody.failurePhotoUrl || extraBody.failure_photo_url;
       }
       const dId = extraBody.assignedDriverId || extraBody.driverId;
@@ -1102,7 +1127,11 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       status === 'PICKING' ? 'PICKING' :
       status === 'CANCELLED' ? 'CANCELLED' : status;
 
-    await this.syncStatusToOrderService(order, mapped);
+    await this.syncStatusToOrderService(
+      order,
+      mapped,
+      extraBody?.clearDriver === true ? { clearDriver: true, failureReason: null, failurePhotoUrl: null } : undefined,
+    );
     this.broadcastOrderEvent('order_status_updated', { orderId: order.id, status, order: saved });
 
     // Live broadcast to Order Gateway Socket on port 3004 so Web Dashboard updates instantly
@@ -1253,11 +1282,16 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     if (order.confirmedAt && !['RETURN_TO_WAREHOUSE','FAILED_DELIVERY'].includes(order.status)) {
       throw new BadRequestException(`Cannot cancel a confirmed order`);
     }
-    if (['RETURN_TO_WAREHOUSE', 'FAILED_DELIVERY'].includes(order.status) &&
-        !await this.createReturnInboundOrder(order))
-      throw new ConflictException('Chưa tạo được phiếu nhập hàng hoàn.');
+    if (['RETURN_TO_WAREHOUSE', 'FAILED_DELIVERY'].includes(order.status)) {
+      if (!await this.createReturnInboundOrder(order))
+        throw new ConflictException('Chưa tạo được phiếu nhập hàng hoàn.');
+      order.status = 'CANCELLED';
+      const saved = await this.saveActive(order);
+      this.broadcastOrderEvent('order_status_updated', { orderId: order.id, status: 'CANCELLED', order: saved });
+      return saved;
+    }
     if (order.reservationId && !order.confirmedAt) {
-      if (order.items.some(item => item.pickedQuantity > 0) && (!returnedToShelf || !['PICKING','PACKING'].includes(order.status)))
+      if (order.items.some(item => item.pickedQuantity > 0) && (!returnedToShelf || !['PICKING', 'PACKING', 'PACKED', 'READY_FOR_DELIVERY'].includes(order.status)))
         throw new ConflictException('Đã đóng gói. Cần đối chiếu trước khi trả hàng.');
       if (returnedToShelf) {
         await this.orderRepository.manager.update(OutboundOrderItem, { outboundOrderId: order.id }, {
@@ -1779,6 +1813,28 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     await this.publishToMqtt(`citymart/wh006/shelf/command`, scanCompletedPayload);
 
     return { success: true, message: `Đã tắt đèn và còi kệ ${normShelf}`, payload };
+  }
+
+  async updatePaymentStatus(
+    id: string,
+    body: { paymentStatus: 'PAID' | 'UNPAID'; paymentMethod?: string },
+  ): Promise<OutboundOrder> {
+    const order = await this.findOne(id);
+    const nextStatus = body?.paymentStatus === 'PAID' ? 'PAID' : 'UNPAID';
+    const nextMethod =
+      nextStatus === 'PAID'
+        ? body?.paymentMethod || 'BANK_TRANSFER'
+        : 'COD';
+    const paidAt = nextStatus === 'PAID' ? new Date() : null;
+
+    await this.orderRepository.update(order.id, {
+      paymentStatus: nextStatus,
+      paymentMethod: nextMethod,
+      paidAt,
+    });
+    const updated = await this.findOne(order.id);
+    this.broadcastOrderEvent('outbound_order_updated', updated);
+    return updated;
   }
 
   async handleSubstitution(

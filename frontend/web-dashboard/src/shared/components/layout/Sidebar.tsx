@@ -56,7 +56,8 @@ const menuHubs: MenuHub[] = [
       { path: '/inventory', label: 'Sản phẩm & Tồn kho', icon: <Layers size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
       { path: '/inbound', label: 'Nhập kho', icon: <ArrowDownLeft size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
       { path: '/outbound', label: 'Xuất kho', icon: <ArrowUpRight size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
-      { path: '/demand-forecast', label: 'Dự báo & Đề xuất (ROP)', icon: <TrendingUp size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'] },
+      // [HƯỚNG PHÁT TRIỂN - TẠM ẨN] Dự báo & Đề xuất nhập hàng (ROP)
+      // { path: '/demand-forecast', label: 'Dự báo & Đề xuất (ROP)', icon: <TrendingUp size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'] },
       { path: '/iot-controller', label: 'Giám sát IoT & Nhiệt ẩm', icon: <Wifi size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
     ],
   },
@@ -67,11 +68,13 @@ const menuHubs: MenuHub[] = [
     allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'],
     items: [
       { path: '/orders', label: 'Quản Lý & Điều Phối Đơn', icon: <Send size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'] },
-      { path: '/sales?tab=chat', label: 'Chat Hỗ Trợ Khách Hàng', icon: <MessageSquare size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'] },
+      // [HƯỚNG PHÁT TRIỂN - TẠM ẨN] Chat hỗ trợ khách hàng
+      // { path: '/sales?tab=chat', label: 'Chat Hỗ Trợ Khách Hàng', icon: <MessageSquare size={16} />, allowedRoles: ['ADMIN', 'WAREHOUSE_MANAGER', 'SALES_STAFF'] },
       { path: '/products', label: 'Danh mục Sản phẩm', icon: <Boxes size={16} />, allowedRoles: ['ADMIN', 'SALES_STAFF'] },
       { path: '/categories', label: 'Quản lý Ngành hàng', icon: <FolderTree size={16} />, allowedRoles: ['ADMIN', 'SALES_STAFF'] },
-      { path: '/flash-sale', label: 'Chương trình Flash Sale', icon: <Zap size={16} />, allowedRoles: ['ADMIN', 'SALES_STAFF'] },
-      { path: '/vouchers', label: 'Mã Giảm Giá & Voucher', icon: <Tag size={16} />, allowedRoles: ['ADMIN', 'SALES_STAFF'] },
+      // [HƯỚNG PHÁT TRIỂN - TẠM ẨN] Chương trình Flash Sale & Mã Giảm Giá / Voucher
+      // { path: '/flash-sale', label: 'Chương trình Flash Sale', icon: <Zap size={16} />, allowedRoles: ['ADMIN', 'SALES_STAFF'] },
+      // { path: '/vouchers', label: 'Mã Giảm Giá & Voucher', icon: <Tag size={16} />, allowedRoles: ['ADMIN', 'SALES_STAFF'] },
     ],
   },
   {

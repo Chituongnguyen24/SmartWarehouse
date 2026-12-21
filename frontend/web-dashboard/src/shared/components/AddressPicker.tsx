@@ -67,8 +67,8 @@ export const AddressPicker: React.FC<AddressPickerProps> = ({
 
     setIsLoading(true);
     try {
-      // Focus search around HCMC & Vietnam location (10.8231, 106.6297)
-      const url = `https://rsapi.goong.io/Place/AutoComplete?api_key=${GOONG_API_KEY}&input=${encodeURIComponent(
+      // Focus search around HCMC & Vietnam location (10.8231, 106.6297) using Goong v2 (post-merger VN addresses)
+      const url = `https://rsapi.goong.io/v2/place/autocomplete?api_key=${GOONG_API_KEY}&input=${encodeURIComponent(
         query
       )}&location=10.8231,106.6297&limit=6`;
 
@@ -119,8 +119,8 @@ export const AddressPicker: React.FC<AddressPickerProps> = ({
     setIsLoading(true);
 
     try {
-      // Fetch precise GPS Coordinates (Place Detail)
-      const detailUrl = `https://rsapi.goong.io/Place/Detail?place_id=${placeId}&api_key=${GOONG_API_KEY}`;
+      // Fetch precise GPS Coordinates (Place Detail v2)
+      const detailUrl = `https://rsapi.goong.io/v2/place/detail?place_id=${encodeURIComponent(placeId)}&api_key=${GOONG_API_KEY}`;
       const res = await fetch(detailUrl);
       if (res.ok) {
         const data = await res.json();
@@ -236,38 +236,12 @@ export const AddressPicker: React.FC<AddressPickerProps> = ({
             flexShrink: 0,
             transition: 'all 0.15s ease',
           }}
-          title={isManualMode ? 'Bấm để bật gợi ý Goong Maps' : 'Bấm để nhập tay tùy chỉnh'}
+          title={isManualMode ? 'Bấm để bật gợi ý địa chỉ' : 'Bấm để nhập tay tùy chỉnh'}
         >
           {isManualMode ? <Edit3 size={11} /> : <Search size={11} />}
-          <span>{isManualMode ? 'Nhập tay' : 'Goong.io'}</span>
+          <span>{isManualMode ? 'Nhập tay' : 'Gợi ý địa chỉ'}</span>
         </button>
       </div>
-
-      {/* GPS Verified Badge */}
-      {selectedCoords && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginTop: '4px',
-            padding: '3px 8px',
-            backgroundColor: '#f0fdf4',
-            borderRadius: '6px',
-            fontSize: '0.74rem',
-            color: '#166534',
-            border: '1px solid #dcfce7',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-            <CheckCircle2 size={13} color="#16a34a" />
-            <span>
-              Đã định vị tọa độ Goong GPS: <strong>{selectedCoords.lat.toFixed(5)}</strong>, <strong>{selectedCoords.lng.toFixed(5)}</strong>
-            </span>
-          </div>
-          <span style={{ fontSize: '0.68rem', color: '#15803d', fontWeight: 600 }}>Tự động điền Lat/Lng</span>
-        </div>
-      )}
 
       {/* Predictions Dropdown Menu */}
       {isOpen && predictions.length > 0 && !isManualMode && (
@@ -300,7 +274,7 @@ export const AddressPicker: React.FC<AddressPickerProps> = ({
               alignItems: 'center',
             }}
           >
-            <span>GỢI Ý ĐỊA ĐIỂM GOONG MAPS</span>
+            <span>GỢI Ý ĐỊA CHỈ</span>
             <span style={{ fontSize: '0.68rem', color: '#0f766e' }}>{predictions.length} kết quả</span>
           </div>
 

@@ -2,9 +2,11 @@ import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { 
   X, Plus, Trash2, Upload, Download, FileText, 
   Package, Building, AlertCircle, CheckCircle2,
-  Search, ChevronDown, AlertTriangle, Info
+  Search, ChevronDown, AlertTriangle, Info, Maximize2
 } from 'lucide-react';
 import { getApiHost } from '@/shared/utils/apiConfig';
+import { AddressPicker } from '@/shared/components/AddressPicker';
+import { csvRows } from '../../inbound/components/receiptImport';
 
 interface CreateOutboundModalProps {
   isOpen: boolean;
@@ -60,16 +62,23 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
   const [warehouseCode, setWarehouseCode] = useState<string>(
     user?.role === 'WAREHOUSE_MANAGER' && user?.warehouseCode ? user.warehouseCode : defaultWarehouse
   );
-  const [requesterName, setRequesterName] = useState<string>('Lê Chung');
-  const [receiverPhone, setReceiverPhone] = useState<string>('0908123456');
-  const [destination, setDestination] = useState<string>('18 Quang Trung, Phường 10, Gò Vấp, TP.HCM');
+  const [requesterName, setRequesterName] = useState<string>('');
+  const [receiverPhone, setReceiverPhone] = useState<string>('');
+  const [destination, setDestination] = useState<string>('');
+  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [targetBranchCode, setTargetBranchCode] = useState<string>('WH-001');
   const [reason, setReason] = useState<string>('Xuất bán hàng thương mại điện tử (E-Commerce)');
   const [notes, setNotes] = useState<string>('');
+  const [isPaid, setIsPaid] = useState<boolean>(false);
+  const [qrZoomOpen, setQrZoomOpen] = useState<boolean>(false);
+  const [priceWarningOpen, setPriceWarningOpen] = useState<boolean>(false);
   const operatorName = user?.name?.trim() || user?.email;
 
   // Product Catalog & Live Stock Mapping by Warehouse
   const [productCatalog, setProductCatalog] = useState<ProductCatalogItem[]>([]);
   const [warehouseStockMap, setWarehouseStockMap] = useState<Record<string, number>>({});
+  const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string; phone?: string; address?: string }>>([]);
+  const [selectedSupplierId, setSelectedSupplierId] = useState<string>('');
   
   // Track open search popups by index and field ('name' | 'sku')
   const [activeSearch, setActiveSearch] = useState<{ index: number; field: 'name' | 'sku' } | null>(null);
@@ -140,6 +149,17 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
       .catch(() => {});
   }, []);
 
+  // 1b. Fetch suppliers from DB for TRA_HANG_NCC
+  useEffect(() => {
+    if (!isOpen) return;
+    fetch(`${getApiHost(3011)}/inventory/suppliers`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (Array.isArray(data)) setSuppliers(data);
+      })
+      .catch(() => {});
+  }, [isOpen]);
+
   // 2. Fetch live stock for the selected warehouse
   useEffect(() => {
     if (!isOpen || !productCatalog.length) return;
@@ -189,18 +209,17 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Add Item Row
+  // Add Item Row (always blank so user picks/types product cleanly)
   const handleAddItem = () => {
-    const defaultItem = productCatalog[0] || { sku: '', name: '', unit: 'Cái', price: 0, category: 'Hàng hóa' };
     setItems(prev => [
       ...prev,
       {
-        sku: defaultItem.sku,
-        productName: defaultItem.name,
-        unit: defaultItem.unit,
+        sku: '',
+        productName: '',
+        unit: '',
         requestedQuantity: 1,
-        unitPrice: defaultItem.price
-      }
+        unitPrice: 0,
+      },
     ]);
   };
 
@@ -223,7 +242,7 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
         sku: product.sku,
         productName: product.name,
         unit: product.unit,
-        unitPrice: product.price
+        unitPrice: transactionType === 'XUAT_BAN_FEFO' ? product.price : 0
       };
       return next;
     });
@@ -242,84 +261,180 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
     setValidationError(null);
   };
 
-  // Download Sample CSV Template
-  const handleDownloadTemplate = () => {
-    const csvContent = 
-`STT,TenSanPham,SKU,DonViTinh,SoLuong,DonGia,DiemDen,NguoiNhan,LyDoXuat
-1,Nước mắm Knorr chai 500ml,BEV-KNOR-500ML,Chai,5,27500,18 Quang Trung Gò Vấp,Lê Chung,Xuất bán hàng Online
-2,Thịt heo Tulip 40% Less Sodium 340g,250108805,Hộp,2,115200,18 Quang Trung Gò Vấp,Lê Chung,Xuất bán hàng Online
-3,Dây điện Cadivi 4.0 100m,DAYDIEN-CADIVI-4.0,Cuộn,3,1507000,18 Quang Trung Gò Vấp,Lê Chung,Xuất bán hàng Online`;
+  // Download Smart Excel Template populated with REAL in-stock products of the selected warehouse
+  const handleDownloadTemplate = async () => {
+    const { Workbook } = await import('exceljs');
+    const workbook = new Workbook();
+    const sheet = workbook.addWorksheet('Phieu xuat kho');
+    const headers = ['STT', 'SKU', 'TenSanPham', 'DonViTinh', 'SoLuong', 'DonGia', 'NguoiNhan', 'SDT', 'DiaChi', 'LyDoXuat'];
+    sheet.addRow(headers);
+    const headerRow = sheet.getRow(1);
+    headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F766E' } };
+    sheet.columns.forEach(col => { col.width = 20; });
 
-    const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
+    const inStockProducts = productCatalog
+      .map(p => ({ ...p, stock: getProductStock(p.sku, p.id) }))
+      .filter(p => p.stock > 0)
+      .sort((a, b) => b.stock - a.stock);
+
+    const sampleRows = inStockProducts.slice(0, 3);
+    if (sampleRows.length > 0) {
+      sampleRows.forEach((p, idx) => {
+        const price = transactionType === 'XUAT_BAN_FEFO' ? p.price : 0;
+        sheet.addRow([
+          idx + 1,
+          p.sku,
+          p.name,
+          p.unit,
+          1,
+          price,
+          requesterName || '',
+          receiverPhone || '',
+          destination || '',
+          reason || '',
+        ]);
+      });
+    } else {
+      sheet.addRow([1, 'SKU-MAU-01', 'Sản phẩm mẫu', 'Cái', 1, 0, requesterName || '', receiverPhone || '', destination || '', reason || '']);
+    }
+
+    const refSheet = workbook.addWorksheet(`Ton kho ${warehouseCode}`);
+    refSheet.addRow(['SKU', 'Tên sản phẩm', 'Đơn vị', 'Tồn khả dụng', 'Đơn giá bán (₫)']);
+    refSheet.getRow(1).font = { bold: true };
+    refSheet.columns.forEach(col => { col.width = 24; });
+    inStockProducts.forEach(p => {
+      refSheet.addRow([p.sku, p.name, p.unit, p.stock, p.price]);
+    });
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    const url = URL.createObjectURL(new Blob([buffer]));
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'Mau_Phieu_Xuat_Kho_02VT.csv';
+    link.download = `Mau_Phieu_Xuat_${warehouseCode}.xlsx`;
     link.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  // Parse Uploaded CSV File
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  // Parse Uploaded Excel (.xlsx) or CSV File
+  const processUploadedFile = async (file: File) => {
     setUploadedFileName(file.name);
     setUploadError(null);
 
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      try {
-        const text = event.target?.result as string;
-        const lines = text.split(/\r?\n/).filter(line => line.trim().length > 0);
-        
-        if (lines.length <= 1) {
-          setUploadError('File rỗng hoặc không có dữ liệu hàng!');
-          return;
-        }
-
-        const parsed: OutboundItemInput[] = [];
-        let extractedDest = '';
-        let extractedReceiver = '';
-        let extractedReason = '';
-
-        for (let i = 1; i < lines.length; i++) {
-          const cols = lines[i].split(',').map(c => c.trim().replace(/^"|"$/g, ''));
-          if (cols.length >= 5) {
-            const name = cols[1] || 'Sản phẩm xuất';
-            const sku = cols[2] || `SKU-${i}`;
-            const unit = cols[3] || 'Cái';
-            const qty = Math.max(1, parseInt(cols[4], 10) || 1);
-            const price = parseFloat(cols[5]) || 25000;
-
-            if (cols[6]) extractedDest = cols[6];
-            if (cols[7]) extractedReceiver = cols[7];
-            if (cols[8]) extractedReason = cols[8];
-
-            parsed.push({
-              productName: name,
-              sku,
-              unit,
-              requestedQuantity: qty,
-              unitPrice: price
-            });
-          }
-        }
-
-        if (parsed.length === 0) {
-          setUploadError('Không thể trích xuất sản phẩm từ file. Vui lòng dùng đúng file mẫu!');
-          return;
-        }
-
-        setFileParsedItems(parsed);
-        if (extractedDest) setDestination(extractedDest);
-        if (extractedReceiver) setRequesterName(extractedReceiver);
-        if (extractedReason) setReason(extractedReason);
-      } catch (err) {
-        setUploadError('Lỗi đọc file: ' + (err as Error).message);
+    try {
+      let rows: string[][] = [];
+      if (/\.xlsx$/i.test(file.name)) {
+        const { Workbook } = await import('exceljs');
+        const workbook = new Workbook();
+        await workbook.xlsx.load(await file.arrayBuffer());
+        const sheet = workbook.worksheets[0];
+        if (!sheet) throw new Error('Không tìm thấy trang tính trong tệp Excel.');
+        sheet.eachRow({ includeEmpty: false }, row => {
+          const vals: string[] = [];
+          row.eachCell({ includeEmpty: true }, cell => {
+            vals.push((cell.text ?? String(cell.value ?? '')).trim());
+          });
+          if (vals.some(v => v)) rows.push(vals);
+        });
+      } else {
+        rows = csvRows(await file.text());
       }
-    };
-    reader.readAsText(file);
+
+      if (rows.length <= 1) {
+        setUploadError('File rỗng hoặc không có dữ liệu hàng!');
+        return;
+      }
+
+      const header = rows[0].map(h => h.toLowerCase().trim());
+      const colIdx = (keys: string[], fallback: number) => {
+        const found = header.findIndex(h => keys.some(k => h.includes(k)));
+        return found >= 0 ? found : fallback;
+      };
+
+      const skuCol = colIdx(['sku', 'ma'], 1);
+      const nameCol = colIdx(['ten', 'name'], 2);
+      const unitCol = colIdx(['donvi', 'dvt', 'unit'], 3);
+      const qtyCol = colIdx(['soluong', 'qty', 'sl'], 4);
+      const priceCol = colIdx(['dongia', 'gia', 'price'], 5);
+      const recCol = colIdx(['nguoinhan', 'receiver'], 6);
+      const phoneCol = colIdx(['sdt', 'dienthoai', 'phone'], 7);
+      const destCol = colIdx(['diachi', 'diemden', 'address'], 8);
+      const reasonCol = colIdx(['lydo', 'reason'], 9);
+
+      const parsed: OutboundItemInput[] = [];
+      let extractedDest = '';
+      let extractedReceiver = '';
+      let extractedPhone = '';
+      let extractedReason = '';
+
+      for (let i = 1; i < rows.length; i++) {
+        const cols = rows[i];
+        const rawSku = (cols[skuCol] || '').trim();
+        const rawName = (cols[nameCol] || '').trim();
+        if (!rawSku && !rawName) continue;
+
+        const matchedProd = rawSku
+          ? productCatalog.find(p => p.sku.toLowerCase() === rawSku.toLowerCase())
+          : productCatalog.find(p => p.name.toLowerCase() === rawName.toLowerCase());
+        const sku = matchedProd?.sku || rawSku || `SKU-${i}`;
+        const name = matchedProd?.name || rawName || sku;
+        const unit = (cols[unitCol] || '').trim() || matchedProd?.unit || 'Cái';
+        const qty = Math.max(1, parseInt(cols[qtyCol] || '1', 10) || 1);
+        const parsedPrice = parseFloat(cols[priceCol] || '');
+        const price = !Number.isNaN(parsedPrice)
+          ? parsedPrice
+          : transactionType === 'XUAT_BAN_FEFO'
+          ? (matchedProd?.price || 0)
+          : 0;
+
+        if (cols[recCol]?.trim()) extractedReceiver = cols[recCol].trim();
+        if (cols[phoneCol]?.trim()) extractedPhone = cols[phoneCol].trim();
+        if (cols[destCol]?.trim()) extractedDest = cols[destCol].trim();
+        if (cols[reasonCol]?.trim()) extractedReason = cols[reasonCol].trim();
+
+        parsed.push({ productName: name, sku, unit, requestedQuantity: qty, unitPrice: price });
+      }
+
+      if (parsed.length === 0) {
+        setUploadError('Không thể trích xuất sản phẩm từ file. Vui lòng dùng đúng file mẫu!');
+        return;
+      }
+
+      setFileParsedItems(parsed);
+      if (extractedReceiver && !requesterName) setRequesterName(extractedReceiver);
+      if (extractedPhone && !receiverPhone) setReceiverPhone(extractedPhone);
+      if (extractedDest && !destination) setDestination(extractedDest);
+      if (extractedReason) setReason(extractedReason);
+
+      // Immediate strict stock & SKU check upon file load
+      const qtyBySku = new Map<string, { name: string; req: number; unit: string }>();
+      for (const pItem of parsed) {
+        const prev = qtyBySku.get(pItem.sku);
+        if (prev) prev.req += pItem.requestedQuantity;
+        else qtyBySku.set(pItem.sku, { name: pItem.productName, req: pItem.requestedQuantity, unit: pItem.unit });
+      }
+      const fileIssues: string[] = [];
+      for (const [sku, info] of qtyBySku.entries()) {
+        const inCatalog = productCatalog.some(p => p.sku.toLowerCase() === sku.toLowerCase());
+        const avail = getProductStock(sku);
+        if (!inCatalog) {
+          fileIssues.push(`Mã "${sku}" (${info.name}) không tồn tại trong danh mục sản phẩm.`);
+        } else if (avail <= 0 || info.req > avail) {
+          fileIssues.push(`"${info.name}" (${sku}): Kho ${warehouseCode} còn ${avail} ${info.unit}, file yêu cầu ${info.req}.`);
+        }
+      }
+      if (fileIssues.length > 0) {
+        setUploadError(`Kiểm tra tồn kho tại ${warehouseCode} chưa đạt:\n• ${fileIssues.join('\n• ')}`);
+      }
+    } catch (err: any) {
+      setUploadError(err?.message || 'Lỗi đọc file! Vui lòng kiểm tra định dạng .xlsx hoặc .csv.');
+    }
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) void processUploadedFile(file);
   };
 
   // Submit Handler with Stock Shortage & Input Verification
@@ -360,15 +475,21 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
       }
     }
 
-    // 4. Check for Stock Shortages & Anomalies
-    const shortageItems: { name: string; sku: string; requested: number; available: number }[] = [];
+    // 4. Check for Stock Shortages & Anomalies (aggregate quantities per SKU)
+    const qtyBySku = new Map<string, { name: string; requested: number }>();
     for (const it of finalItems) {
-      const available = getProductStock(it.sku);
-      if (it.requestedQuantity > available || available <= 0) {
+      const prev = qtyBySku.get(it.sku);
+      if (prev) prev.requested += it.requestedQuantity;
+      else qtyBySku.set(it.sku, { name: it.productName || it.sku, requested: it.requestedQuantity });
+    }
+    const shortageItems: { name: string; sku: string; requested: number; available: number }[] = [];
+    for (const [sku, info] of qtyBySku.entries()) {
+      const available = getProductStock(sku);
+      if (info.requested > available || available <= 0) {
         shortageItems.push({
-          name: it.productName,
-          sku: it.sku,
-          requested: it.requestedQuantity,
+          name: info.name,
+          sku,
+          requested: info.requested,
           available
         });
       }
@@ -381,6 +502,21 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
       return;
     }
 
+    // Warn if non-sale transaction has non-zero unitPrice
+    if (transactionType !== 'XUAT_BAN_FEFO' && finalItems.some((it) => Number(it.unitPrice || 0) > 0)) {
+      setPriceWarningOpen(true);
+      return;
+    }
+
+    await executeCreateOrder(finalItems);
+  };
+
+  const executeCreateOrder = async (finalItems: OutboundItemInput[]) => {
+    const trimmedName = requesterName.trim();
+    const normalizedPhone = receiverPhone.replace(/[\s.-]/g, '');
+    const trimmedDest = destination.trim();
+    const calcTotal = finalItems.reduce((sum, it) => sum + (it.requestedQuantity * it.unitPrice), 0);
+
     if (submitting) return;
     setSubmitting(true);
     try {
@@ -388,8 +524,14 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
         warehouseCode,
         warehouseId: warehouseCode,
         requesterName: trimmedName,
+        customerPhone: normalizedPhone,
         destination: `${trimmedDest} (SĐT: ${normalizedPhone})`,
-        notes: `[Lý do: ${reason}] ${notes ? '- Ghi chú: ' + notes : ''}`,
+        latitude: coords?.lat,
+        longitude: coords?.lng,
+        notes: `[${transactionType}] [Lý do: ${reason}] ${notes ? '- Ghi chú: ' + notes : ''}`,
+        totalAmount: calcTotal,
+        paymentStatus: isPaid ? 'PAID' : 'UNPAID',
+        paymentMethod: isPaid ? 'BANK_TRANSFER' : 'COD',
         items: finalItems.map(it => ({
           sku: it.sku,
           productName: it.productName,
@@ -565,7 +707,45 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                 </label>
                 <select
                   value={transactionType}
-                  onChange={e => setTransactionType(e.target.value as any)}
+                  onChange={e => {
+                    const nextType = e.target.value as 'XUAT_BAN_FEFO' | 'DIEU_CHUYEN' | 'TRA_HANG_NCC' | 'XUAT_HUY';
+                    setTransactionType(nextType);
+                    setIsPaid(false);
+                    if (nextType === 'XUAT_BAN_FEFO') {
+                      setReason('Xuất bán hàng thương mại điện tử (E-Commerce)');
+                      setItems(prev => prev.map(it => {
+                        const prod = productCatalog.find(p => p.sku === it.sku);
+                        return { ...it, unitPrice: prod ? prod.price : it.unitPrice };
+                      }));
+                    } else {
+                      setItems(prev => prev.map(it => ({ ...it, unitPrice: 0 })));
+                      if (nextType === 'DIEU_CHUYEN') {
+                        setReason('Xuất điều chuyển nội bộ giữa các kho');
+                        const branchAddrMap: Record<string, { dest: string; lat: number; lng: number }> = {
+                          'WH-001': { dest: '12 Tô Ký, Tân Chánh Hiệp, Quận 12, TP.HCM', lat: 10.8672, lng: 106.6412 },
+                          'WH-002': { dest: '1 Võ Văn Ngân, Linh Chiểu, TP. Thủ Đức, TP.HCM', lat: 10.8504, lng: 106.7719 },
+                          'WH-005': { dest: '150 Điện Biên Phủ, Phường 17, Bình Thạnh, TP.HCM', lat: 10.8033, lng: 106.6997 },
+                          'WH-006': { dest: '350 Quang Trung, Phường 10, Gò Vấp, TP.HCM', lat: 10.8385, lng: 106.6660 },
+                        };
+                        const b = branchAddrMap[targetBranchCode];
+                        if (b) {
+                          setDestination(b.dest);
+                          setCoords({ lat: b.lat, lng: b.lng });
+                        }
+                      } else if (nextType === 'TRA_HANG_NCC') {
+                        setReason('Xuất trả hàng lỗi / cận hạn cho nhà cung cấp');
+                        setSelectedSupplierId('');
+                        setRequesterName('');
+                        setReceiverPhone('');
+                        setDestination('');
+                        setCoords(null);
+                      } else if (nextType === 'XUAT_HUY') {
+                        setReason('Xuất tiêu hủy hàng hết hạn / hư hỏng');
+                        setDestination('');
+                        setCoords(null);
+                      }
+                    }
+                  }}
                   style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 700, background: '#fff', color: '#1e293b' }}
                 >
                   <option value="XUAT_BAN_FEFO">1. Xuất bán hàng (Ưu tiên hạn dùng)</option>
@@ -591,9 +771,51 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                 </select>
               </div>
 
+              {transactionType === 'TRA_HANG_NCC' && (
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                    Chọn Nhà Cung Cấp (Từ Hệ Thống) *
+                  </label>
+                  <select
+                    value={selectedSupplierId}
+                    onChange={e => {
+                      const id = e.target.value;
+                      setSelectedSupplierId(id);
+                      const sup = suppliers.find(s => s.id === id);
+                      if (sup) {
+                        setRequesterName(sup.name || '');
+                        setReceiverPhone(sup.phone || '');
+                        setDestination(sup.address || '');
+                        setCoords(null);
+                        setFieldErrors(prev => ({
+                          ...prev,
+                          requesterName: validateRequesterName(sup.name || ''),
+                          receiverPhone: sup.phone ? validateReceiverPhone(sup.phone) : '',
+                          destination: sup.address ? validateDestination(sup.address) : '',
+                        }));
+                      }
+                    }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 600, background: '#fff', color: '#0f766e' }}
+                  >
+                    <option value="">-- Chọn nhà cung cấp --</option>
+                    {suppliers.map(s => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}{s.phone ? ` (${s.phone})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div>
                 <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
-                  Họ và Tên Người Nhận Hàng *
+                  {transactionType === 'DIEU_CHUYEN'
+                    ? 'Người Phụ Trách Nhận (Chi Nhánh) *'
+                    : transactionType === 'TRA_HANG_NCC'
+                    ? 'Tên Nhà Cung Cấp / Người Nhận Trả *'
+                    : transactionType === 'XUAT_HUY'
+                    ? 'Đơn Vị / Người Giám Sát Tiêu Hủy *'
+                    : 'Họ và Tên Người Nhận Hàng *'}
                 </label>
                 <input
                   required
@@ -604,7 +826,15 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                     setRequesterName(val);
                     setFieldErrors(prev => ({ ...prev, requesterName: validateRequesterName(val) }));
                   }}
-                  placeholder="VD: Nguyễn Văn An (tối thiểu 2 chữ cái)"
+                  placeholder={
+                    transactionType === 'DIEU_CHUYEN'
+                      ? 'VD: Trần Minh (Quản lý kho nhận)'
+                      : transactionType === 'TRA_HANG_NCC'
+                      ? 'VD: Công ty CP Sữa Đà Lạt'
+                      : transactionType === 'XUAT_HUY'
+                      ? 'VD: Trạm xử lý Đa Phước / Nguyễn Văn B'
+                      : 'Nhập họ và tên người nhận...'
+                  }
                   style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: `1px solid ${fieldErrors.requesterName ? '#dc2626' : '#cbd5e1'}`, fontSize: '0.9rem' }}
                 />
                 {fieldErrors.requesterName && (
@@ -614,7 +844,11 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
 
               <div>
                 <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
-                  Số Điện Thoại Người Nhận *
+                  {transactionType === 'TRA_HANG_NCC'
+                    ? 'SĐT Liên Hệ NCC *'
+                    : transactionType === 'XUAT_HUY'
+                    ? 'SĐT Người Giám Sát *'
+                    : 'Số Điện Thoại Người Nhận *'}
                 </label>
                 <input
                   required
@@ -625,13 +859,46 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                     setReceiverPhone(val);
                     setFieldErrors(prev => ({ ...prev, receiverPhone: validateReceiverPhone(val) }));
                   }}
-                  placeholder="VD: 0908123456 (10 số di động VN)"
+                  placeholder="Nhập SĐT 10 số (VD: 0908123456)..."
                   style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: `1px solid ${fieldErrors.receiverPhone ? '#dc2626' : '#cbd5e1'}`, fontSize: '0.9rem' }}
                 />
                 {fieldErrors.receiverPhone && (
                   <div style={{ color: '#dc2626', fontSize: '0.75rem', marginTop: '4px' }}>{fieldErrors.receiverPhone}</div>
                 )}
               </div>
+
+              {transactionType === 'DIEU_CHUYEN' && (
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                    Kho / Chi Nhánh Đích *
+                  </label>
+                  <select
+                    value={targetBranchCode}
+                    onChange={e => {
+                      const code = e.target.value;
+                      setTargetBranchCode(code);
+                      const branchAddrMap: Record<string, { dest: string; lat: number; lng: number }> = {
+                        'WH-001': { dest: '12 Tô Ký, Tân Chánh Hiệp, Quận 12, TP.HCM', lat: 10.8672, lng: 106.6412 },
+                        'WH-002': { dest: '1 Võ Văn Ngân, Linh Chiểu, TP. Thủ Đức, TP.HCM', lat: 10.8504, lng: 106.7719 },
+                        'WH-005': { dest: '150 Điện Biên Phủ, Phường 17, Bình Thạnh, TP.HCM', lat: 10.8033, lng: 106.6997 },
+                        'WH-006': { dest: '350 Quang Trung, Phường 10, Gò Vấp, TP.HCM', lat: 10.8385, lng: 106.6660 },
+                      };
+                      const b = branchAddrMap[code];
+                      if (b) {
+                        setDestination(b.dest);
+                        setCoords({ lat: b.lat, lng: b.lng });
+                        setFieldErrors(prev => ({ ...prev, destination: '' }));
+                      }
+                    }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 600, background: '#fff' }}
+                  >
+                    <option value="WH-001">Kho Quận 12 (WH-001)</option>
+                    <option value="WH-002">Kho Thủ Đức (WH-002)</option>
+                    <option value="WH-005">Kho Bình Thạnh (WH-005)</option>
+                    <option value="WH-006">Kho Gò Vấp (WH-006)</option>
+                  </select>
+                </div>
+              )}
 
               <div>
                 <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
@@ -642,28 +909,55 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                   onChange={e => setReason(e.target.value)}
                   style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem', background: '#fff' }}
                 >
-                  <option value="Xuất bán hàng thương mại điện tử (E-Commerce)">Xuất bán hàng thương mại điện tử (E-Commerce)</option>
-                  <option value="Xuất điều chuyển nội bộ giữa các kho">Xuất điều chuyển nội bộ giữa các kho</option>
-                  <option value="Xuất bán buôn cho đại lý / cửa hàng">Xuất bán buôn cho đại lý / cửa hàng</option>
-                  <option value="Xuất trả hàng nhà cung cấp">Xuất trả hàng nhà cung cấp</option>
+                  {transactionType === 'XUAT_BAN_FEFO' && (
+                    <>
+                      <option value="Xuất bán hàng thương mại điện tử (E-Commerce)">Xuất bán hàng thương mại điện tử (E-Commerce)</option>
+                      <option value="Xuất bán buôn cho đại lý / cửa hàng">Xuất bán buôn cho đại lý / cửa hàng</option>
+                    </>
+                  )}
+                  {transactionType === 'DIEU_CHUYEN' && (
+                    <option value="Xuất điều chuyển nội bộ giữa các kho">Xuất điều chuyển nội bộ giữa các kho</option>
+                  )}
+                  {transactionType === 'TRA_HANG_NCC' && (
+                    <>
+                      <option value="Xuất trả hàng lỗi / cận hạn cho nhà cung cấp">Xuất trả hàng lỗi / cận hạn cho nhà cung cấp</option>
+                      <option value="Xuất trả hàng không đạt kiểm định QC">Xuất trả hàng không đạt kiểm định QC</option>
+                    </>
+                  )}
+                  {transactionType === 'XUAT_HUY' && (
+                    <>
+                      <option value="Xuất tiêu hủy hàng hết hạn / hư hỏng">Xuất tiêu hủy hàng hết hạn / hư hỏng</option>
+                      <option value="Xuất hủy hàng bị vỡ / biến chất">Xuất hủy hàng bị vỡ / biến chất</option>
+                    </>
+                  )}
                 </select>
               </div>
 
               <div style={{ gridColumn: 'span 2' }}>
                 <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
-                  Địa Chỉ Điểm Đến (Nơi Nhận Hàng) *
+                  {transactionType === 'DIEU_CHUYEN'
+                    ? 'Địa Chỉ Kho Nhận *'
+                    : transactionType === 'TRA_HANG_NCC'
+                    ? 'Địa Chỉ Trả Hàng NCC *'
+                    : transactionType === 'XUAT_HUY'
+                    ? 'Địa Điểm Tiêu Hủy *'
+                    : 'Địa Chỉ Điểm Đến / Giao Hàng *'}
                 </label>
-                <input
-                  required
-                  type="text"
-                  value={destination}
-                  onChange={e => {
-                    const val = e.target.value;
-                    setDestination(val);
-                    setFieldErrors(prev => ({ ...prev, destination: validateDestination(val) }));
+                <AddressPicker
+                  key={
+                    transactionType === 'DIEU_CHUYEN'
+                      ? `branch-${targetBranchCode}`
+                      : transactionType === 'TRA_HANG_NCC'
+                      ? `sup-${selectedSupplierId}`
+                      : transactionType
+                  }
+                  initialAddress={destination}
+                  placeholder="Nhập địa chỉ để gợi ý vị trí chính xác..."
+                  onAddressChange={(addr, c) => {
+                    setDestination(addr);
+                    if (c) setCoords(c);
+                    setFieldErrors(prev => ({ ...prev, destination: validateDestination(addr) }));
                   }}
-                  placeholder="VD: 120 Quang Trung, P.10, Q.Gò Vấp, TP.HCM"
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: `1px solid ${fieldErrors.destination ? '#dc2626' : '#cbd5e1'}`, fontSize: '0.9rem' }}
                 />
                 {fieldErrors.destination && (
                   <div style={{ color: '#dc2626', fontSize: '0.75rem', marginTop: '4px' }}>{fieldErrors.destination}</div>
@@ -735,8 +1029,9 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                       const isNameActive = activeSearch?.index === idx && activeSearch?.field === 'name';
                       const isSkuActive = activeSearch?.index === idx && activeSearch?.field === 'sku';
                       
-                      const availableStock = getProductStock(it.sku);
-                      const isShortage = (it.requestedQuantity || 0) > availableStock || availableStock <= 0;
+                      const hasProduct = Boolean(it.sku && it.sku.trim().length > 0);
+                      const availableStock = hasProduct ? getProductStock(it.sku) : 0;
+                      const isShortage = hasProduct && ((it.requestedQuantity || 0) > availableStock || availableStock <= 0);
 
                       return (
                         <tr 
@@ -961,13 +1256,15 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                             )}
                           </td>
 
-                          {/* UNIT */}
+                          {/* UNIT (Read-only from catalog) */}
                           <td style={{ padding: '8px 8px' }}>
                             <input
                               type="text"
-                              value={it.unit}
-                              onChange={e => handleItemFieldChange(idx, 'unit', e.target.value)}
-                              style={{ width: '100%', padding: '6px 4px', borderRadius: '6px', border: '1px solid #cbd5e1', textAlign: 'center', fontSize: '0.85rem' }}
+                              readOnly
+                              tabIndex={-1}
+                              value={it.unit || '—'}
+                              title="Đơn vị tính lấy từ danh mục sản phẩm, không thể sửa"
+                              style={{ width: '100%', padding: '6px 4px', borderRadius: '6px', border: '1px solid #e2e8f0', backgroundColor: '#f8fafc', color: '#475569', fontWeight: 600, textAlign: 'center', fontSize: '0.85rem', cursor: 'not-allowed', outline: 'none' }}
                             />
                           </td>
 
@@ -976,11 +1273,11 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', justifyContent: 'center' }}>
                               <span style={{ 
                                 fontSize: '0.75rem', fontWeight: 700, 
-                                color: availableStock > 0 ? '#15803d' : '#dc2626',
-                                background: availableStock > 0 ? '#dcfce7' : '#fee2e2',
+                                color: !hasProduct ? '#64748b' : availableStock > 0 ? '#15803d' : '#dc2626',
+                                background: !hasProduct ? '#f1f5f9' : availableStock > 0 ? '#dcfce7' : '#fee2e2',
                                 padding: '3px 6px', borderRadius: '6px'
                               }}>
-                                Tồn: {availableStock}
+                                {hasProduct ? `Tồn: ${availableStock}` : 'Tồn: —'}
                               </span>
 
                               <input
@@ -998,15 +1295,21 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                             </div>
                           </td>
 
-                          {/* UNIT PRICE */}
+                          {/* UNIT PRICE (VND vi-VN formatted) */}
                           <td style={{ padding: '8px 10px' }}>
-                            <input
-                              type="number"
-                              min={0}
-                              value={it.unitPrice}
-                              onChange={e => handleItemFieldChange(idx, 'unitPrice', parseFloat(e.target.value) || 0)}
-                              style={{ width: '100%', padding: '6px 6px', borderRadius: '6px', border: '1px solid #cbd5e1', textAlign: 'right', fontSize: '0.85rem' }}
-                            />
+                            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                value={Number(it.unitPrice || 0).toLocaleString('vi-VN')}
+                                onChange={e => {
+                                  const rawDigits = e.target.value.replace(/\D/g, '');
+                                  handleItemFieldChange(idx, 'unitPrice', rawDigits ? parseInt(rawDigits, 10) : 0);
+                                }}
+                                style={{ width: '100%', padding: '6px 20px 6px 6px', borderRadius: '6px', border: '1px solid #cbd5e1', textAlign: 'right', fontSize: '0.85rem', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}
+                              />
+                              <span style={{ position: 'absolute', right: '6px', fontSize: '0.75rem', color: '#64748b', pointerEvents: 'none' }}>₫</span>
+                            </div>
                           </td>
 
                           {/* ITEM TOTAL */}
@@ -1039,27 +1342,33 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f0fdfa', padding: '14px 18px', borderRadius: '12px', border: '1px solid #ccfbf1' }}>
                 <div>
-                  <h4 style={{ margin: 0, color: '#0f766e', fontWeight: 800, fontSize: '0.95rem' }}>File Mẫu Chuẩn (Template CSV/Excel)</h4>
+                  <h4 style={{ margin: 0, color: '#0f766e', fontWeight: 800, fontSize: '0.95rem' }}>File Mẫu Thông Minh (Excel .xlsx)</h4>
                   <p style={{ margin: '2px 0 0 0', fontSize: '0.8rem', color: '#64748b' }}>
-                    Tải file mẫu về máy, điền thông tin hàng hóa cần xuất và tải lên lại hệ thống.
+                    Tự động điền sẵn các sản phẩm đang còn tồn tại <b>{warehouseCode}</b> kèm sheet tra cứu tồn kho.
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={handleDownloadTemplate}
+                  onClick={() => void handleDownloadTemplate()}
                   style={{
                     padding: '8px 16px', borderRadius: '8px', border: 'none',
                     background: '#0f766e', color: '#fff', fontWeight: 700, fontSize: '0.85rem',
                     cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', boxShadow: '0 2px 4px rgba(15,118,110,0.2)'
                   }}
                 >
-                  <Download size={16} /> Tải File Mẫu (.csv)
+                  <Download size={16} /> Tải File Mẫu (.xlsx)
                 </button>
               </div>
 
               {/* Dropzone */}
               <div
                 onClick={() => fileInputRef.current?.click()}
+                onDragOver={e => e.preventDefault()}
+                onDrop={e => {
+                  e.preventDefault();
+                  const dropped = e.dataTransfer.files?.[0];
+                  if (dropped) void processUploadedFile(dropped);
+                }}
                 style={{
                   border: '2px dashed #0f766e',
                   borderRadius: '16px',
@@ -1073,22 +1382,23 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".csv,.xlsx,.xls,.txt"
+                  accept=".csv,.xlsx,.txt"
                   onChange={handleFileUpload}
                   style={{ display: 'none' }}
                 />
                 <Upload size={36} color="#0f766e" style={{ margin: '0 auto 10px' }} />
                 <p style={{ margin: 0, fontWeight: 700, fontSize: '0.95rem', color: '#0f172a' }}>
-                  {uploadedFileName ? `Đã chọn: ${uploadedFileName}` : 'Nhấn vào đây để tải file danh sách xuất kho'}
+                  {uploadedFileName ? `Đã chọn: ${uploadedFileName}` : 'Nhấn vào đây hoặc kéo thả file Excel / CSV'}
                 </p>
                 <p style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: '#64748b' }}>
-                  Hỗ trợ định dạng: .CSV, .XLSX (Tự động đọc mã sản phẩm, số lượng, đơn vị, giá)
+                  Hỗ trợ .XLSX và .CSV (tự động nhận diện cột SKU, tên, số lượng, đơn giá, SĐT, địa chỉ)
                 </p>
               </div>
 
               {uploadError && (
-                <div style={{ background: '#ffe4e6', color: '#be123c', padding: '10px 14px', borderRadius: '8px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <AlertCircle size={16} /> {uploadError}
+                <div style={{ background: '#ffe4e6', color: '#be123c', padding: '10px 14px', borderRadius: '8px', fontSize: '0.85rem', display: 'flex', alignItems: 'flex-start', gap: '8px', whiteSpace: 'pre-line', lineHeight: 1.45 }}>
+                  <AlertCircle size={16} style={{ marginTop: '2px', flexShrink: 0 }} />
+                  <div>{uploadError}</div>
                 </div>
               )}
 
@@ -1106,25 +1416,34 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                           <th style={{ padding: '8px 12px' }}>Tên Sản Phẩm</th>
                           <th style={{ padding: '8px 12px' }}>Mã Sản Phẩm</th>
                           <th style={{ padding: '8px 12px', textAlign: 'center' }}>ĐVT</th>
+                          <th style={{ padding: '8px 12px', textAlign: 'center' }}>Tồn ({warehouseCode})</th>
                           <th style={{ padding: '8px 12px', textAlign: 'center' }}>Số Lượng</th>
                           <th style={{ padding: '8px 12px', textAlign: 'right' }}>Đơn Giá</th>
                           <th style={{ padding: '8px 12px', textAlign: 'right' }}>Thành Tiền</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {fileParsedItems.map((it, idx) => (
-                          <tr key={idx} style={{ borderTop: idx > 0 ? '1px solid #f1f5f9' : 'none' }}>
-                            <td style={{ padding: '8px 12px', textAlign: 'center' }}>{idx + 1}</td>
-                            <td style={{ padding: '8px 12px', fontWeight: 600 }}>{it.productName}</td>
-                            <td style={{ padding: '8px 12px', fontFamily: 'monospace' }}>{it.sku}</td>
-                            <td style={{ padding: '8px 12px', textAlign: 'center' }}>{it.unit}</td>
-                            <td style={{ padding: '8px 12px', textAlign: 'center', fontWeight: 700 }}>{it.requestedQuantity}</td>
-                            <td style={{ padding: '8px 12px', textAlign: 'right' }}>{it.unitPrice.toLocaleString('vi-VN')} ₫</td>
-                            <td style={{ padding: '8px 12px', textAlign: 'right', fontWeight: 800, color: '#0f766e' }}>
-                              {(it.requestedQuantity * it.unitPrice).toLocaleString('vi-VN')} ₫
-                            </td>
-                          </tr>
-                        ))}
+                        {fileParsedItems.map((it, idx) => {
+                          const inCatalog = productCatalog.some(p => p.sku.toLowerCase() === it.sku.toLowerCase());
+                          const avail = getProductStock(it.sku);
+                          const rowShortage = !inCatalog || avail <= 0 || it.requestedQuantity > avail;
+                          return (
+                            <tr key={idx} style={{ borderTop: idx > 0 ? '1px solid #f1f5f9' : 'none', background: rowShortage ? '#fff5f5' : 'transparent' }}>
+                              <td style={{ padding: '8px 12px', textAlign: 'center' }}>{idx + 1}</td>
+                              <td style={{ padding: '8px 12px', fontWeight: 600 }}>{it.productName}</td>
+                              <td style={{ padding: '8px 12px', fontFamily: 'monospace' }}>{it.sku}</td>
+                              <td style={{ padding: '8px 12px', textAlign: 'center' }}>{it.unit}</td>
+                              <td style={{ padding: '8px 12px', textAlign: 'center', fontWeight: 700, color: rowShortage ? '#dc2626' : '#15803d' }}>
+                                {!inCatalog ? 'Sai mã' : `${avail}`}
+                              </td>
+                              <td style={{ padding: '8px 12px', textAlign: 'center', fontWeight: 700, color: rowShortage ? '#dc2626' : '#0f172a' }}>{it.requestedQuantity}</td>
+                              <td style={{ padding: '8px 12px', textAlign: 'right' }}>{it.unitPrice.toLocaleString('vi-VN')} ₫</td>
+                              <td style={{ padding: '8px 12px', textAlign: 'right', fontWeight: 800, color: '#0f766e' }}>
+                                {(it.requestedQuantity * it.unitPrice).toLocaleString('vi-VN')} ₫
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1133,24 +1452,71 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
             </div>
           )}
 
-          {/* Footer Summary & Actions */}
+          {/* Footer Summary, VietQR & Actions */}
           <div style={{
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
+            gap: '16px',
+            flexWrap: 'wrap',
             background: '#f8fafc',
-            padding: '16px 20px',
+            padding: '14px 18px',
             borderRadius: '14px',
             border: '1px solid #e2e8f0',
             marginTop: 'auto'
           }}>
-            <div>
-              <p style={{ margin: 0, fontSize: '0.8rem', color: '#64748b' }}>
-                Tổng Số Lượng: <b style={{ color: '#0f172a', fontSize: '0.95rem' }}>{totalQty} sản phẩm</b>
-              </p>
-              <p style={{ margin: '2px 0 0 0', fontSize: '0.8rem', color: '#64748b' }}>
-                Tổng Giá Trị Phiếu: <b style={{ color: '#ea580c', fontSize: '1.15rem' }}>{totalAmount.toLocaleString('vi-VN')} ₫</b>
-              </p>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
+              {totalAmount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setQrZoomOpen(true)}
+                  title="Bấm để phóng to mã QR thanh toán"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    background: '#ffffff',
+                    padding: '6px 10px',
+                    borderRadius: '10px',
+                    border: '1px solid #cbd5e1',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <img
+                    src={`https://img.vietqr.io/image/MB-0909123456-compact2.png?amount=${Math.round(totalAmount)}&addInfo=${encodeURIComponent(`CITYMART ${receiverPhone || 'XUATKHO'}`)}&accountName=${encodeURIComponent('CONG TY CITYMART')}`}
+                    alt="QR thanh toán"
+                    style={{ width: '68px', height: '68px', borderRadius: '6px', objectFit: 'contain', border: '1px solid #e2e8f0' }}
+                  />
+                  <div style={{ fontSize: '11.5px', color: '#334155', lineHeight: 1.4 }}>
+                    <div style={{ fontWeight: 700, color: '#0f766e', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      <span>Mã QR thanh toán</span>
+                      <Maximize2 size={12} color="#0f766e" />
+                    </div>
+                    <div>Bấm để phóng to gửi khách</div>
+                    <div style={{ fontSize: '10.5px', color: '#64748b' }}>Chưa trả vẫn tạo phiếu (COD)</div>
+                  </div>
+                </button>
+              )}
+
+              <div>
+                <p style={{ margin: 0, fontSize: '0.8rem', color: '#64748b' }}>
+                  Tổng Số Lượng: <b style={{ color: '#0f172a', fontSize: '0.95rem' }}>{totalQty} sản phẩm</b>
+                </p>
+                <p style={{ margin: '2px 0 6px 0', fontSize: '0.8rem', color: '#64748b' }}>
+                  Tổng Giá Trị Phiếu: <b style={{ color: '#ea580c', fontSize: '1.15rem' }}>{totalAmount.toLocaleString('vi-VN')} ₫</b>
+                </p>
+                {totalAmount > 0 && (
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 600, color: isPaid ? '#15803d' : '#475569', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={isPaid}
+                      onChange={(e) => setIsPaid(e.target.checked)}
+                    />
+                    <span>{isPaid ? 'Khách đã thanh toán (0đ COD)' : 'Khách đã thanh toán trước'}</span>
+                  </label>
+                )}
+              </div>
             </div>
 
             <div style={{ display: 'flex', gap: '10px' }}>
@@ -1176,6 +1542,176 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
           </div>
         </form>
       </div>
+
+      {/* Modal phóng to mã QR thanh toán */}
+      {qrZoomOpen && totalAmount > 0 && (
+        <div
+          onClick={() => setQrZoomOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.72)',
+            zIndex: 1300,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{
+              background: '#ffffff',
+              borderRadius: '16px',
+              padding: '24px',
+              maxWidth: '380px',
+              width: '100%',
+              textAlign: 'center',
+              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h4 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: '#0f172a' }}>
+                Mã QR Thanh Toán Đơn Xuất
+              </h4>
+              <button
+                type="button"
+                onClick={() => setQrZoomOpen(false)}
+                style={{ border: 'none', background: '#f1f5f9', borderRadius: '8px', padding: '6px', cursor: 'pointer' }}
+              >
+                <X size={18} color="#475569" />
+              </button>
+            </div>
+            <img
+              src={`https://img.vietqr.io/image/MB-0909123456-compact2.png?amount=${Math.round(totalAmount)}&addInfo=${encodeURIComponent(`CITYMART ${receiverPhone || 'XUATKHO'}`)}&accountName=${encodeURIComponent('CONG TY CITYMART')}`}
+              alt="QR thanh toán phóng to"
+              style={{ width: '260px', height: '260px', objectFit: 'contain', borderRadius: '12px', border: '1px solid #e2e8f0', margin: '0 auto' }}
+            />
+            <div style={{ marginTop: '12px', fontSize: '1.15rem', fontWeight: 800, color: '#ea580c' }}>
+              {totalAmount.toLocaleString('vi-VN')} ₫
+            </div>
+            <div style={{ fontSize: '0.82rem', color: '#475569', marginTop: '4px' }}>
+              Nội dung: <b>CITYMART {receiverPhone || 'XUATKHO'}</b>
+            </div>
+            <button
+              type="button"
+              onClick={() => setQrZoomOpen(false)}
+              style={{
+                marginTop: '16px',
+                width: '100%',
+                padding: '10px',
+                borderRadius: '10px',
+                border: 'none',
+                background: '#0f766e',
+                color: '#fff',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Đóng
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Modal cảnh báo nếu nhập đơn giá > 0 ở hình thức không phải Xuất bán hàng */}
+      {priceWarningOpen && (
+        <div
+          onClick={() => setPriceWarningOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.65)',
+            zIndex: 1300,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{
+              background: '#ffffff',
+              borderRadius: '16px',
+              padding: '22px',
+              maxWidth: '460px',
+              width: '100%',
+              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.3)',
+              border: '1px solid #fde68a',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '10px' }}>
+              <AlertTriangle size={22} color="#d97706" />
+              <h4 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: '#92400e' }}>
+                Xác nhận đơn giá xuất kho
+              </h4>
+            </div>
+            <p style={{ margin: '0 0 16px 0', fontSize: '0.88rem', color: '#334155', lineHeight: 1.5 }}>
+              Bạn đang chọn hình thức <b>{transactionType === 'DIEU_CHUYEN' ? 'Điều chuyển chi nhánh' : transactionType === 'TRA_HANG_NCC' ? 'Trả hàng lỗi cho NCC' : 'Xuất tiêu hủy sản phẩm'}</b> nhưng có mặt hàng đang có đơn giá lớn hơn 0 ₫ (Tổng: <b>{totalAmount.toLocaleString('vi-VN')} ₫</b>). Bạn muốn xử lý thế nào?
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={async () => {
+                  const source = activeTab === 'FILE' && fileParsedItems.length > 0 ? fileParsedItems : items;
+                  const zeroed = source.map(it => ({ ...it, unitPrice: 0 }));
+                  setItems(prev => prev.map(it => ({ ...it, unitPrice: 0 })));
+                  setPriceWarningOpen(false);
+                  await executeCreateOrder(zeroed);
+                }}
+                style={{
+                  padding: '10px 14px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  background: '#0f766e',
+                  color: '#fff',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Đặt đơn giá về 0 ₫ &amp; Tạo phiếu
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={async () => {
+                  const source = activeTab === 'FILE' && fileParsedItems.length > 0 ? fileParsedItems : items;
+                  setPriceWarningOpen(false);
+                  await executeCreateOrder(source);
+                }}
+                style={{
+                  padding: '10px 14px',
+                  borderRadius: '10px',
+                  border: '1px solid #d97706',
+                  background: '#fffbeb',
+                  color: '#92400e',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Giữ nguyên đơn giá &amp; Tạo phiếu
+              </button>
+              <button
+                type="button"
+                onClick={() => setPriceWarningOpen(false)}
+                style={{
+                  padding: '9px 14px',
+                  borderRadius: '10px',
+                  border: '1px solid #cbd5e1',
+                  background: '#fff',
+                  color: '#475569',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Quay lại chỉnh sửa
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

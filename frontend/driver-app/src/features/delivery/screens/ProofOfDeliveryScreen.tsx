@@ -327,11 +327,11 @@ export const ProofOfDeliveryScreen: React.FC<ProofOfDeliveryScreenProps> = ({
       <StatusBar barStyle="light-content" backgroundColor={COLORS.primaryDark} />
 
       {/* Header */}
-      <View style={[styles.header, { paddingTop: topPadding + 8, height: topPadding + 56 }]}>
+      <View style={[styles.header, { paddingTop: topPadding + 8, minHeight: topPadding + 62, paddingBottom: 12 }]}>
         <TouchableOpacity style={styles.backBtn} onPress={onBack}>
           <ArrowLeft size={20} color={COLORS.surface} />
         </TouchableOpacity>
-        <View style={{ flex: 1, marginLeft: 10 }}>
+        <View style={{ flex: 1, flexShrink: 1, marginLeft: 10 }}>
           <Text style={styles.headerTitle}>Xác Nhận Đơn #{task.orderCode}</Text>
           <Text style={styles.headerSub}>{task.customerName}</Text>
         </View>
@@ -382,7 +382,7 @@ export const ProofOfDeliveryScreen: React.FC<ProofOfDeliveryScreenProps> = ({
                   <Text style={styles.stepNumberText}>1</Text>
                 </View>
                 <Banknote size={16} color={COLORS.primary} />
-                <Text style={styles.cardTitle}>Thu hộ tiền mặt COD</Text>
+                <Text style={styles.cardTitle}>Thu hộ COD (Tiền mặt / CK tài xế)</Text>
               </View>
 
               {totalCombinedCod > 0 ? (
@@ -399,7 +399,7 @@ export const ProofOfDeliveryScreen: React.FC<ProofOfDeliveryScreenProps> = ({
                     )}
                     <View style={{ marginLeft: 10, flex: 1 }}>
                       <Text style={styles.codCheckText}>
-                        Đã thu đủ tổng tiền mặt COD từ khách ({selectedPeers.length > 0 ? `Gộp ${selectedPeers.length + 1} đơn` : '1 đơn'})
+                        Đã thu đủ tổng tiền COD từ khách (Tiền mặt hoặc CK vào TK tài xế) {selectedPeers.length > 0 ? `• Gộp ${selectedPeers.length + 1} đơn` : ''}
                       </Text>
                       <Text style={styles.codCheckVal}>{formatPrice(totalCombinedCod)}</Text>
                     </View>
@@ -530,10 +530,10 @@ export const ProofOfDeliveryScreen: React.FC<ProofOfDeliveryScreenProps> = ({
                   <View style={styles.watermarkOverlay}>
                     <Text style={styles.watermarkText}>#{task.orderCode} • {task.customerName}</Text>
                     <Text style={styles.watermarkText}>{task.latitude?.toFixed(4) || '10.8354'}, {task.longitude?.toFixed(4) || '106.6668'} • {nowString}</Text>
-                    <Text style={styles.watermarkText}>Kho Gò Vấp (WH-006) • Thùng bảo quản 0-4°C</Text>
+                    <Text style={styles.watermarkText}>Kho Gò Vấp (WH-006)</Text>
                   </View>
 
-                  {/* S3 Upload Status Badge */}
+                  {/* Upload Status Badge */}
                   <View style={[styles.s3Badge, s3UploadedUrl && { backgroundColor: 'rgba(22, 101, 52, 0.92)' }]}>
                     {isUploadingS3 ? (
                       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -542,8 +542,8 @@ export const ProofOfDeliveryScreen: React.FC<ProofOfDeliveryScreenProps> = ({
                       </View>
                     ) : s3UploadedUrl ? (
                       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                        <Cloud size={12} color="#fff" style={{ marginRight: 4 }} />
-                        <Text style={styles.s3BadgeText}>Đã lưu trữ an toàn (S3)</Text>
+                        <Check size={12} color="#fff" style={{ marginRight: 4 }} />
+                        <Text style={styles.s3BadgeText}>Đã lưu ảnh</Text>
                       </View>
                     ) : (
                       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -590,17 +590,6 @@ export const ProofOfDeliveryScreen: React.FC<ProofOfDeliveryScreenProps> = ({
                   <ImageIcon size={15} color="#0f172a" style={{ marginRight: 5 }} />
                   <Text style={styles.photoActionBtnTextSecondary}>
                     Thư viện
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.photoActionBtnSample}
-                  onPress={handleQuickSamplePhoto}
-                  activeOpacity={0.8}
-                >
-                  <ShieldCheck size={15} color="#0f766e" style={{ marginRight: 5 }} />
-                  <Text style={styles.photoActionBtnTextSample}>
-                    Ảnh mẫu
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -811,17 +800,6 @@ export const ProofOfDeliveryScreen: React.FC<ProofOfDeliveryScreenProps> = ({
                   <ImageIcon size={16} color="#0f172a" style={{ marginRight: 6 }} />
                   <Text style={styles.photoActionBtnTextSecondary}>
                     {photoUri ? 'Chọn ảnh khác' : 'Chọn từ thư viện'}
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.photoActionBtnSample}
-                  onPress={() => processAndUploadPhoto(SAMPLE_RETURN_IMAGE, 'EXCEPTION')}
-                  activeOpacity={0.8}
-                >
-                  <ShieldCheck size={15} color="#0f766e" style={{ marginRight: 5 }} />
-                  <Text style={styles.photoActionBtnTextSample}>
-                    Ảnh mẫu
                   </Text>
                 </TouchableOpacity>
               </View>

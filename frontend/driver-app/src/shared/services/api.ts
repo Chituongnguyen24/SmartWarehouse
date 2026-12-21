@@ -17,6 +17,10 @@ const getResolvedHost = (): string => {
     }
   }
   
+  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+    return Platform.OS === 'android' ? '127.0.0.1' : 'localhost';
+  }
+
   return DEPLOYED_HOST;
 };
 
@@ -112,6 +116,36 @@ export const driverApi = {
   },
 
   /**
+   * Phiên bản an toàn: trả về null khi lỗi mạng hoặc server đang restart/lỗi 5xx
+   * để caller phân biệt được "server tạm mất kết nối" với "danh sách đơn rỗng thật sự".
+   */
+  async getOrdersSafe(warehouseCode?: string): Promise<any[] | null> {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 10000);
+
+      const url = warehouseCode && warehouseCode !== 'ALL'
+        ? `${API_CONFIG.ORDER_SERVICE}/orders?warehouseCode=${encodeURIComponent(warehouseCode)}`
+        : `${API_CONFIG.ORDER_SERVICE}/orders`;
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: getAuthHeaders(),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+
+      if (response.ok) {
+        const data = await response.json();
+        return Array.isArray(data) ? data : [];
+      }
+      return null;
+    } catch (error) {
+      return null;
+    }
+  },
+
+  /**
    * Lấy danh sách đơn xuất kho / tiêu hủy / chuyển kho từ Outbound Service (:3007)
    */
   async getOutboundOrders(warehouseCode?: string): Promise<any[]> {
@@ -136,6 +170,35 @@ export const driverApi = {
       return [];
     } catch (error) {
       return [];
+    }
+  },
+
+  /**
+   * Phiên bản an toàn: trả về null khi Outbound Service tạm mất kết nối / restart.
+   */
+  async getOutboundOrdersSafe(warehouseCode?: string): Promise<any[] | null> {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 10000);
+
+      const url = warehouseCode && warehouseCode !== 'ALL'
+        ? `${API_CONFIG.OUTBOUND_SERVICE}/outbound-orders?warehouseCode=${encodeURIComponent(warehouseCode)}`
+        : `${API_CONFIG.OUTBOUND_SERVICE}/outbound-orders`;
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: getAuthHeaders(),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+
+      if (response.ok) {
+        const data = await response.json();
+        return Array.isArray(data) ? data : [];
+      }
+      return null;
+    } catch (error) {
+      return null;
     }
   },
 
@@ -223,7 +286,7 @@ export const driverApi = {
       const rawId = (orderId || '').trim();
       const cleanId = rawId.replace(/^ECOMM-/, '').replace(/^OB-/, '').replace(/^OUT-/, '');
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4000);
+      const timeoutId = setTimeout(() => controller.abort(), 15000);
 
       const targetStatus = status === 'IN_TRANSIT' || status === 'DELIVERING' ? 'SHIPPED' : status;
 
@@ -234,6 +297,7 @@ export const driverApi = {
         body: JSON.stringify({ status: targetStatus, ...extraPayload }),
         signal: controller.signal,
       }).catch(() => null);
+      clearTimeout(timeoutId);
 
       if (!response || !response.ok) {
         response = await fetch(`${API_CONFIG.OUTBOUND_SERVICE}/outbound-orders/${encodeURIComponent(cleanId)}/status`, {
@@ -389,19 +453,91 @@ export const driverApi = {
   } | null> {
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 5000);
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
       const q = new URLSearchParams({ driverId });
       if (date) q.append('date', date);
 
-      const response = await fetch(`${API_CONFIG.ORDER_SERVICE}/orders/driver-cod/summary?${q.toString()}`, {
-        method: 'GET',
-        headers: getAuthHeaders(),
-        signal: controller.signal,
-      });
+      const [response, obResponse] = await Promise.all([
+        fetch(`${API_CONFIG.ORDER_SERVICE}/orders/driver-cod/summary?${q.toString()}`, {
+          method: 'GET',
+          headers: getAuthHeaders(),
+          signal: controller.signal,
+        }).catch(() => null),
+        fetch(`${API_CONFIG.OUTBOUND_SERVICE}/outbound-orders`, {
+          method: 'GET',
+          headers: getAuthHeaders(),
+          signal: controller.signal,
+        }).catch(() => null),
+      ]);
       clearTimeout(timeoutId);
-      if (response.ok) {
-        return await response.json();
+
+      const baseSummary: any =
+        response && response.ok
+          ? await response.json()
+          : {
+              driverId,
+              shiftDate: date || new Date().toISOString().split('T')[0],
+              totalOrders: 0,
+              deliveredCount: 0,
+              pendingCount: 0,
+              failedCount: 0,
+              totalCodCollected: 0,
+              totalSettled: 0,
+              totalCodSettled: 0,
+              pendingCodAmount: 0,
+              orders: [],
+              settlements: [],
+            };
+
+      if (!Array.isArray(baseSummary.orders)) baseSummary.orders = [];
+
+      if (obResponse && obResponse.ok) {
+        const obRaw = await obResponse.json().catch(() => []);
+        const obList = Array.isArray(obRaw) ? obRaw : obRaw?.data || obRaw?.items || [];
+        const existingCodes = new Set(
+          baseSummary.orders.flatMap((o: any) => [o.orderCode, o.id, o.orderId].filter(Boolean).map((s: string) => String(s).toUpperCase()))
+        );
+        const cleanDrvId = String(driverId || '').toUpperCase().trim();
+
+        obList.forEach((ob: any) => {
+          const obDrvId = String(ob.assignedDriverId || '').toUpperCase().trim();
+          if (!cleanDrvId || obDrvId !== cleanDrvId) return;
+          if (ob.status !== 'DELIVERED' && ob.status !== 'COMPLETED') return;
+
+          const obDate = String(ob.updatedAt || ob.createdAt || '').slice(0, 10);
+          if (date && obDate && obDate < date) return;
+
+          const codeKey = String(ob.orderCode || '').toUpperCase();
+          const idKey = String(ob.id || '').toUpperCase();
+          if ((codeKey && existingCodes.has(codeKey)) || (idKey && existingCodes.has(idKey))) return;
+
+          const isCod = String(ob.paymentMethod || 'cod').toLowerCase() === 'cod' && ob.paymentStatus !== 'PAID';
+          const codAmt = isCod ? Number(ob.totalAmount || 0) : 0;
+
+          existingCodes.add(codeKey || idKey);
+          baseSummary.orders.push({
+            id: ob.id,
+            orderId: ob.id,
+            orderCode: ob.orderCode || idKey,
+            customerName: ob.requesterName || 'Khách Hàng',
+            customerAddress: ob.destination || '',
+            deliveryAddress: ob.destination || '',
+            codCollectedAmount: codAmt,
+            totalAmount: Number(ob.totalAmount || 0),
+            codAmount: codAmt,
+            paymentMethod: isCod ? 'cod' : 'online',
+            status: 'DELIVERED',
+            codSettledStatus: 'PENDING',
+            completedAt: ob.updatedAt || ob.createdAt,
+          });
+          baseSummary.totalOrders = (baseSummary.totalOrders || 0) + 1;
+          baseSummary.deliveredCount = (baseSummary.deliveredCount || 0) + 1;
+          baseSummary.totalCodCollected = (baseSummary.totalCodCollected || 0) + codAmt;
+          baseSummary.pendingCodAmount = (baseSummary.pendingCodAmount || 0) + codAmt;
+        });
       }
+
+      return baseSummary;
     } catch (error) {
       console.warn('getDriverCodSummary error:', error);
     }
@@ -416,6 +552,7 @@ export const driverApi = {
     driverName?: string;
     amount: number;
     paymentMethod?: string;
+    status?: 'PENDING_CASHIER' | 'CONFIRMED';
     warehouseCode?: string;
     notes?: string;
     shiftDate?: string;
@@ -432,7 +569,8 @@ export const driverApi = {
       });
       clearTimeout(timeoutId);
       if (response.ok) {
-        return await response.json();
+        const data = await response.json();
+        return typeof data?.success === 'boolean' ? data : { success: true, settlement: data };
       }
       const err = await response.json().catch(() => ({}));
       return { success: false, error: err.message || 'Lỗi khi nộp tiền COD' };
@@ -556,6 +694,7 @@ export const driverApi = {
       setAuthToken(token);
       return { success: true, token, user };
     } catch (error: any) {
+      console.warn(`[DriverAuth] URL=${API_CONFIG.AUTH_SERVICE}/auth/login Error=${error?.name}: ${error?.message}`);
       const isTimeout = error?.name === 'AbortError';
       return {
         success: false,

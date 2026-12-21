@@ -2,13 +2,12 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Platform, StatusBar } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDriverTask } from '@/features/delivery';
-import { Truck, Thermometer, AlertTriangle, Power, LogOut } from 'lucide-react-native';
+import { Truck, LocateFixed, Power, LogOut } from 'lucide-react-native';
 
 export const DriverHeader: React.FC = () => {
   const insets = useSafeAreaInsets();
   const { driverProfile, toggleOnline, logout } = useDriverTask();
 
-  const isTempNormal = driverProfile.currentTemp <= driverProfile.targetTempMax;
   const topPadding = Math.max(insets.top, Platform.OS === 'android' ? (StatusBar.currentHeight || 20) : 0);
 
   return (
@@ -29,33 +28,20 @@ export const DriverHeader: React.FC = () => {
               {driverProfile.name}
             </Text>
 
-            {/* Vehicle, License Plate & Warehouse */}
-            <View style={styles.subRow}>
+            {/* Vehicle, License Plate & Warehouse (Full Display) */}
+            <View style={[styles.subRow, { flexWrap: 'wrap' }]}>
               <View style={styles.plateBadge}>
                 <Text style={styles.plateText}>{driverProfile.licensePlate}</Text>
               </View>
-              <Text style={styles.vehicleType} numberOfLines={1}>
+              <Text style={styles.vehicleType}>
                 {driverProfile.vehicleType} • {driverProfile.warehouseCode || 'WH-006'}
               </Text>
             </View>
           </View>
         </View>
 
-        {/* Right Action Group: Telemetry Pill + Online Toggle + Logout */}
+        {/* Right Action Group: GPS Tracking Toggle + Logout */}
         <View style={styles.rightActionsRow}>
-          {/* Telemetry Pill: Compact 0-4°C sensor monitor */}
-          <View style={[styles.telemetryPill, isTempNormal ? styles.telemetryNormal : styles.telemetryAlert]}>
-            {isTempNormal ? (
-              <Thermometer size={12} color="#10b981" style={{ marginRight: 3 }} />
-            ) : (
-              <AlertTriangle size={12} color="#ef4444" style={{ marginRight: 3 }} />
-            )}
-            <Text style={[styles.telemetryVal, isTempNormal ? { color: '#10b981' } : { color: '#ef4444' }]}>
-              {driverProfile.currentTemp.toFixed(1)}°C
-            </Text>
-          </View>
-
-          {/* Online Toggle */}
           <TouchableOpacity
             style={[
               styles.onlineBtn,
@@ -63,14 +49,19 @@ export const DriverHeader: React.FC = () => {
             ]}
             onPress={toggleOnline}
             activeOpacity={0.85}
+            accessibilityLabel="Bật hoặc tắt chia sẻ vị trí GPS"
           >
-            <Power size={11} color="#ffffff" style={{ marginRight: 3 }} />
+            {driverProfile.isOnline ? (
+              <LocateFixed size={12} color="#ffffff" style={{ marginRight: 4 }} />
+            ) : (
+              <Power size={12} color="#ffffff" style={{ marginRight: 4 }} />
+            )}
             <Text style={styles.onlineText}>
-              {driverProfile.isOnline ? 'ON' : 'OFF'}
+              {driverProfile.isOnline ? 'GPS: BẬT' : 'GPS: TẮT'}
             </Text>
           </TouchableOpacity>
 
-          {/* Logout Button (Dùng khi muốn đổi sang tài khoản tài xế khác) */}
+          {/* Logout Button */}
           <TouchableOpacity
             style={styles.logoutBtn}
             onPress={logout}
@@ -81,16 +72,6 @@ export const DriverHeader: React.FC = () => {
           </TouchableOpacity>
         </View>
       </View>
-
-      {/* Temperature Alert Banner (Only appears if temperature exceeds safe threshold > 4°C) */}
-      {!isTempNormal && (
-        <View style={styles.tempAlertStrip}>
-          <AlertTriangle size={12} color="#ffffff" style={{ marginRight: 5 }} />
-          <Text style={styles.tempAlertStripText}>
-            CẢNH BÁO: Thùng xe {driverProfile.currentTemp.toFixed(1)}°C vượt ngưỡng an toàn (0-4°C)!
-          </Text>
-        </View>
-      )}
     </View>
   );
 };

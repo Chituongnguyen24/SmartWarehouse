@@ -206,6 +206,7 @@ export class OrderController {
       shiftDate?: string;
       amount: number;
       paymentMethod?: string;
+      status?: string;
       notes?: string;
     },
   ) {

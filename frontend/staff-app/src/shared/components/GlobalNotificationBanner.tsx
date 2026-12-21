@@ -143,7 +143,7 @@ export const GlobalNotificationBanner: React.FC = () => {
     // ──────────────────────────────────────────────────────────────────────────
     // 2. NOTIFICATION FOR READY FOR PACKING (Only when status is strictly PICKED)
     // ──────────────────────────────────────────────────────────────────────────
-    if (lastEvent.type === 'order_status_updated' || lastEvent.type === 'outbound_order_updated') {
+    if (lastEvent.type === 'order_status_updated' || lastEvent.type === 'outbound_order_updated' || lastEvent.type === 'order_cancelled') {
       // TUYỆT ĐỐI BỎ QUA nếu đơn này đã được đóng gói hoặc đang đóng gói hoặc đã hoàn tất
       const isAlreadyPackedOrDone = (
         ['PACKED', 'CONFIRMED', 'SHIPPED', 'DELIVERED', 'COMPLETED', 'CANCELLED', 'PACKING'].includes(status) ||

@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { CameraView, useCameraPermissions } from 'expo-camera';
 import {
   View,
   Text,
@@ -11,11 +12,10 @@ import {
   Image,
   Platform,
 } from 'react-native';
-import { DriverHeader } from '@/shared';
+import { DriverHeader, COLORS, storageHelper } from '@/shared';
 import { TaskCard } from '@/features/delivery';
 import { GoongDriverLiveMap } from '@/features/delivery';
 import { useDriverTask } from '@/features/delivery';
-import { COLORS } from '@/shared';
 import { DeliveryTask } from '@/types/driver';
 import {
   Navigation,
@@ -42,15 +42,18 @@ import {
   MessageSquare,
   ChevronDown,
   ChevronUp,
+  AlertTriangle,
 } from 'lucide-react-native';
 import { openMultiStopGoogleMapsRoute, openSingleGoogleMapsNavigation } from '@/features/delivery';
 
 interface HomeScreenProps {
+  mode?: 'ACTIVE' | 'PENDING';
+  onSwitchMode?: (mode: 'ACTIVE' | 'PENDING') => void;
   onSelectTask: (task: DeliveryTask) => void;
   onOpenPOD?: (task: DeliveryTask) => void;
 }
 
-export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectTask, onOpenPOD }) => {
+export const HomeScreen: React.FC<HomeScreenProps> = ({ mode, onSwitchMode, onSelectTask, onOpenPOD }) => {
   const {
     tasks,
     assignedTasks,
@@ -78,15 +81,238 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectTask, onOpenPOD 
 
   // Mặc định: nếu có đơn đang giao thì ưu tiên tab Đang Giao, ngược lại chọn Chờ Nhận
   const [activeTab, setActiveTab] = useState<'ACTIVE' | 'PENDING' | 'DONE' | 'FAILED'>(
-    inTransitTasks.length > 0 ? 'ACTIVE' : (failedTasks.length > 0 ? 'FAILED' : 'PENDING')
+    mode || (inTransitTasks.length > 0 ? 'ACTIVE' : 'PENDING')
   );
+
+  useEffect(() => {
+    if (mode) setActiveTab(mode);
+  }, [mode]);
 
   // VietQR Dynamic Modal State
   const [showVietQrModal, setShowVietQrModal] = useState<boolean>(false);
   const [isCopied, setIsCopied] = useState<boolean>(false);
 
-  // Map View Mode (Collapsible for maximizing task card visibility)
-  const [isMapExpanded, setIsMapExpanded] = useState<boolean>(false);
+  // Map View Mode (Expanded by default like Grab/Be, collapsible anytime)
+  const [isMapExpanded, setIsMapExpanded] = useState<boolean>(true);
+  const [loadedTaskIds, setLoadedTaskIds] = useState<Record<string, boolean>>({});
+  const loadedTaskIdsRef = useRef<Record<string, boolean>>({});
+  const loadedStorageKey = `sfwms_driver_loaded_task_ids_${driverProfile?.id || 'default'}`;
+
+  type PendingUnloadItem = {
+    id: string;
+    orderCode: string;
+    customerName?: string;
+  };
+  const [pendingUnloadOrders, setPendingUnloadOrders] = useState<PendingUnloadItem[]>([]);
+  const pendingUnloadStorageKey = `sfwms_driver_pending_unload_${driverProfile?.id || 'default'}`;
+
+  useEffect(() => {
+    loadedTaskIdsRef.current = loadedTaskIds;
+  }, [loadedTaskIds]);
+
+  useEffect(() => {
+    let mounted = true;
+    storageHelper.getItem(loadedStorageKey).then((raw) => {
+      if (!mounted || !raw) return;
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          setLoadedTaskIds(parsed);
+          loadedTaskIdsRef.current = parsed;
+        }
+      } catch {
+        // ignore invalid json
+      }
+    });
+    storageHelper.getItem(pendingUnloadStorageKey).then((raw) => {
+      if (!mounted || !raw) return;
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setPendingUnloadOrders(parsed);
+        }
+      } catch {
+        // ignore invalid json
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [loadedStorageKey, pendingUnloadStorageKey]);
+
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const [scanModalTask, setScanModalTask] = useState<DeliveryTask | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const scanLockedRef = useRef<boolean>(false);
+  const prevAssignedMapRef = useRef<Map<string, { orderCode: string; customerName?: string }>>(new Map());
+
+  // Tự động đồng bộ khi đơn trong Chờ nhận bị hủy hoặc thu hồi khỏi chuyến
+  useEffect(() => {
+    const curIds = new Set(assignedTasks.map(t => t.id));
+    const movedIds = new Set([
+      ...inTransitTasks.map(t => t.id),
+      ...deliveredTasks.map(t => t.id),
+      ...failedTasks.map(t => t.id),
+      ...nextWaveTasks.map(t => t.id),
+    ]);
+
+    const removedLoaded: PendingUnloadItem[] = [];
+    const removedNotLoadedCodes: string[] = [];
+    const removedIds: string[] = [];
+
+    prevAssignedMapRef.current.forEach((meta, id) => {
+      if (!curIds.has(id) && !movedIds.has(id)) {
+        removedIds.push(id);
+        if (loadedTaskIdsRef.current[id]) {
+          removedLoaded.push({
+            id,
+            orderCode: meta.orderCode,
+            customerName: meta.customerName,
+          });
+        } else {
+          removedNotLoadedCodes.push(`#${meta.orderCode}`);
+        }
+      }
+    });
+
+    if (removedIds.length > 0) {
+      if (removedLoaded.length > 0) {
+        setPendingUnloadOrders(prev => {
+          const existingIds = new Set(prev.map(x => x.id));
+          const merged = [...prev, ...removedLoaded.filter(x => !existingIds.has(x.id))];
+          storageHelper.saveItem(pendingUnloadStorageKey, JSON.stringify(merged));
+          return merged;
+        });
+      }
+
+      setLoadedTaskIds(prev => {
+        const next = { ...prev };
+        let changed = false;
+        removedIds.forEach(id => {
+          if (next[id]) {
+            delete next[id];
+            changed = true;
+          }
+        });
+        if (changed) {
+          loadedTaskIdsRef.current = next;
+          storageHelper.saveItem(loadedStorageKey, JSON.stringify(next));
+        }
+        return changed ? next : prev;
+      });
+
+      if (scanModalTask && removedIds.includes(scanModalTask.id)) {
+        setScanModalTask(null);
+      }
+
+      if (removedLoaded.length > 0) {
+        const loadedCodes = removedLoaded.map(x => `#${x.orderCode}`).join(', ');
+        Alert.alert(
+          'Cần gỡ hàng khỏi xe!',
+          `Đơn ${loadedCodes} đã được xếp lên xe nhưng vừa bị hủy/thu hồi. Vui lòng lấy kiện hàng xuống khỏi xe và bấm "Xác nhận gỡ hàng xuống".`,
+        );
+      } else if (removedNotLoadedCodes.length > 0) {
+        Alert.alert(
+          'Đơn hàng đã bị hủy / thu hồi',
+          `Đơn ${removedNotLoadedCodes.join(', ')} không còn trong danh sách Chờ nhận.`,
+        );
+      }
+    }
+
+    const nextMap = new Map<string, { orderCode: string; customerName?: string }>();
+    assignedTasks.forEach(t => nextMap.set(t.id, { orderCode: t.orderCode, customerName: t.customerName }));
+    prevAssignedMapRef.current = nextMap;
+  }, [assignedTasks, inTransitTasks, deliveredTasks, failedTasks, nextWaveTasks, loadedStorageKey, pendingUnloadStorageKey, scanModalTask]);
+
+  const handleConfirmUnloadCancelled = async (orderId: string) => {
+    setPendingUnloadOrders(prev => {
+      const next = prev.filter(item => item.id !== orderId);
+      if (next.length > 0) {
+        storageHelper.saveItem(pendingUnloadStorageKey, JSON.stringify(next));
+      } else {
+        storageHelper.removeItem(pendingUnloadStorageKey);
+      }
+      return next;
+    });
+  };
+
+  const handleOpenLoadScanner = async (task: DeliveryTask) => {
+    if (loadedTaskIds[task.id]) return;
+    setScanError(null);
+    scanLockedRef.current = false;
+    if (Platform.OS !== 'web' && !cameraPermission?.granted) {
+      const perm = await requestCameraPermission();
+      if (!perm.granted) {
+        Alert.alert(
+          'Cần quyền Camera',
+          'Vui lòng cấp quyền Camera để quét mã đơn hàng xác nhận đã xếp lên xe.',
+        );
+        return;
+      }
+    }
+    setScanModalTask(task);
+  };
+
+  const handleOrderBarcodeScanned = async (rawData: string) => {
+    if (!scanModalTask || scanLockedRef.current) return;
+    const scanned = String(rawData || '').trim().toUpperCase();
+    const expectedCode = String(scanModalTask.orderCode || '').trim().toUpperCase();
+    const shortExpected = expectedCode.replace(/^OB-/, '').replace(/^ECOMM-/, '');
+    const expectedId = String(scanModalTask.id || '').trim().toUpperCase();
+
+    const isMatch =
+      scanned === expectedCode ||
+      scanned === expectedId ||
+      (shortExpected.length >= 6 && scanned.includes(shortExpected)) ||
+      (expectedCode.length >= 6 && expectedCode.includes(scanned));
+
+    if (!isMatch) {
+      scanLockedRef.current = true;
+      setScanError(`Mã vừa quét "${rawData}" không khớp với đơn #${scanModalTask.orderCode}. Vui lòng quét đúng mã trên kiện hàng!`);
+      setTimeout(() => {
+        scanLockedRef.current = false;
+      }, 1400);
+      return;
+    }
+
+    scanLockedRef.current = true;
+    const confirmedTask = scanModalTask;
+    setScanModalTask(null);
+    setScanError(null);
+
+    const nextLoaded = { ...loadedTaskIds, [confirmedTask.id]: true };
+    setLoadedTaskIds(nextLoaded);
+    await storageHelper.saveItem(loadedStorageKey, JSON.stringify(nextLoaded));
+  };
+
+  const allPendingLoaded =
+    assignedTasks.length > 0 && assignedTasks.every((t) => Boolean(loadedTaskIds[t.id]));
+  const canStartDelivery = allPendingLoaded && pendingUnloadOrders.length === 0;
+
+  const handleStartBatchDeliveryAfterLoad = async () => {
+    if (pendingUnloadOrders.length > 0) {
+      Alert.alert(
+        'Chưa gỡ hàng đã hủy',
+        `Bạn còn ${pendingUnloadOrders.length} đơn đã hủy/thu hồi cần lấy xuống khỏi xe. Vui lòng bấm "Xác nhận gỡ hàng xuống" trước khi bắt đầu giao!`,
+      );
+      return;
+    }
+    if (!allPendingLoaded) {
+      const loadedCount = assignedTasks.filter((t) => loadedTaskIds[t.id]).length;
+      Alert.alert(
+        'Chưa xếp đủ hàng',
+        `Bạn mới xếp ${loadedCount}/${assignedTasks.length} đơn hàng lên xe. Vui lòng quét đủ tất cả đơn trước khi bắt đầu giao!`,
+      );
+      return;
+    }
+    if (!isLoadedOnVehicle) confirmLoadOntoVehicle();
+    await startBatchDelivery();
+    setLoadedTaskIds({});
+    loadedTaskIdsRef.current = {};
+    await storageHelper.removeItem(loadedStorageKey);
+    setActiveTab('ACTIVE');
+    onSwitchMode?.('ACTIVE');
+  };
 
   // Customer Contact Modal State (Phone & SMS)
   const [contactModal, setContactModal] = useState<{
@@ -237,91 +463,62 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectTask, onOpenPOD 
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.mainScroll} showsVerticalScrollIndicator={false}>
 
-        {/* ── CASE 1: RETURNING TO HUB (GIAO XONG ĐỢT -> QUAY VỀ KHO NHẬN ĐỢT MỚI) ── */}
-        {tripStatus === 'RETURNING_TO_HUB' && (
+        {/* ── CASE 1: RETURNING TO HUB (CHỈ HIỆN KHI CÓ CHUYẾN CHỜ GIAO MỚI) ── */}
+        {tripStatus === 'RETURNING_TO_HUB' && nextWaveTasks.length > 0 && tasks.length > 0 && tasks.every(t => t.status === 'DELIVERED' || t.status === 'FAILED') && (
           <View style={styles.returnHubCard}>
             <View style={styles.returnHeaderRow}>
               <View style={styles.returnIconBox}>
-                <RotateCcw size={20} color="#fff" />
+                <CheckCircle2 size={20} color="#fff" />
               </View>
               <View style={{ flex: 1, marginLeft: 10 }}>
-                <Text style={styles.returnTitle}>ĐÃ HOÀN TẤT CHUYẾN #{currentTripNumber}</Text>
-                <Text style={styles.returnSub}>Vui lòng quay về Kho nhận đợt hàng tiếp theo & nộp COD</Text>
-              </View>
-              <View style={styles.tripBadgeSuccess}>
-                <Text style={styles.tripBadgeSuccessText}>100% Đạt</Text>
-              </View>
-            </View>
-
-            {/* Destination Warehouse Box */}
-            <View style={styles.hubDestinationBox}>
-              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <Store size={18} color="#059669" />
-                <Text style={styles.hubNameText}>Kho Trung Tâm Gò Vấp (WH-006)</Text>
-              </View>
-              <Text style={styles.hubAddressText}>350 Quang Trung, Phường 10, Quận Gò Vấp</Text>
-
-              {/* COD & Gel Ice Status */}
-              <View style={styles.returnMetricsRow}>
-                <View style={styles.returnMetricItem}>
-                  <Text style={styles.returnMetricLabel}>Tiền COD đã thu:</Text>
-                  <Text style={styles.returnMetricVal}>{totalCodCollectedCurrentTrip.toLocaleString('vi-VN')}đ</Text>
-                </View>
-                <View style={styles.returnMetricItem}>
-                  <Text style={styles.returnMetricLabel}>Đợt tiếp theo (Chuyến #{currentTripNumber + 1}):</Text>
-                  <Text style={styles.returnMetricValGreen}>
-                    {nextWaveTasks.length > 0 ? `${nextWaveTasks.length} đơn (${nextTripBoxes} thùng đóng gói)` : 'Chưa có đơn mới (Chờ kho phân bổ)'}
-                  </Text>
-                </View>
-              </View>
-            </View>
-
-            {/* VietQR COD Settlement CTA Button */}
-            {totalCodCollectedCurrentTrip > 0 && (
-              <TouchableOpacity
-                style={styles.vietQrPayBtn}
-                onPress={() => setShowVietQrModal(true)}
-                activeOpacity={0.85}
-              >
-                <QrCode size={18} color="#fff" style={{ marginRight: 8 }} />
-                <Text style={styles.vietQrPayBtnText}>
-                  Nộp Tiền COD Bằng VietQR ({totalCodCollectedCurrentTrip.toLocaleString('vi-VN')}đ)
+                <Text style={styles.returnTitle}>ĐÃ HOÀN TẤT CHUYẾN GIAO</Text>
+                <Text style={styles.returnSub}>
+                  {nextWaveTasks.length > 0
+                    ? `Có ${nextWaveTasks.length} đơn ở chuyến chờ giao đang đợi tại kho`
+                    : 'Vui lòng quay về kho để hoàn tất chuyến'}
                 </Text>
-              </TouchableOpacity>
-            )}
+              </View>
+            </View>
 
-            {/* Action Buttons: Navigate to Hub & Confirm Arrival */}
-            <TouchableOpacity
-              style={styles.navigateHubBtn}
-              onPress={handleNavigateToHub}
-              activeOpacity={0.85}
-            >
-              <Compass size={18} color="#fff" style={{ marginRight: 8 }} />
-              <Text style={styles.navigateHubBtnText}>Dẫn Đường Quay Về Kho Gò Vấp (Google Maps)</Text>
-            </TouchableOpacity>
+            <View style={styles.returnMetricsRow}>
+              <View style={styles.returnMetricItem}>
+                <Text style={styles.returnMetricLabel}>Giao thành công:</Text>
+                <Text style={styles.returnMetricValGreen}>
+                  {deliveredTasks.length}/{tasks.length} đơn{failedTasks.length > 0 ? ` (${failedTasks.length} hoàn)` : ''}
+                </Text>
+              </View>
+              <View style={styles.returnMetricItem}>
+                <Text style={styles.returnMetricLabel}>Tiền COD cần nộp:</Text>
+                <Text style={styles.returnMetricVal}>{totalCodCollectedCurrentTrip.toLocaleString('vi-VN')}đ</Text>
+              </View>
+            </View>
 
             <TouchableOpacity
-              style={styles.confirmArrivedBtn}
+              style={[styles.confirmArrivedBtn, { marginTop: 12 }]}
               onPress={() => {
                 arrivedAtHubAndStartNextBatch();
               }}
               activeOpacity={0.85}
             >
               <PackageCheck size={18} color="#fff" style={{ marginRight: 8 }} />
-              <Text style={styles.confirmArrivedBtnText}>TÔI ĐÃ VỀ TỚI KHO (Nhận Chuyến #{currentTripNumber + 1})</Text>
+              <Text style={styles.confirmArrivedBtnText}>
+                {nextWaveTasks.length > 0
+                  ? 'Đã về tới kho (Nhận chuyến chờ giao)'
+                  : 'Đã về tới kho'}
+              </Text>
             </TouchableOpacity>
           </View>
         )}
 
         {/* ── CASE 2: WAITING BATCH ACCEPTANCE (TẠI KHO - NHẬN TOÀN BỘ DANH SÁCH ĐỢT MỚI) ── */}
-        {tripStatus === 'WAITING_ACCEPT' && (
+        {tripStatus === 'WAITING_ACCEPT' && assignedTasks.length > 0 && (
           <View style={styles.waitingAcceptCard}>
             <View style={styles.waitingHeaderRow}>
               <View style={styles.waitingIconBox}>
                 <Route size={20} color="#fff" />
               </View>
               <View style={{ flex: 1, marginLeft: 10 }}>
-                <Text style={styles.waitingTitle}>ĐỢT PHÂN BỔ MỚI: CHUYẾN #{currentTripNumber}</Text>
+                <Text style={styles.waitingTitle}>ĐỢT PHÂN BỔ MỚI: CHUYẾN ĐANG GIAO</Text>
                 <Text style={styles.waitingSub}>
                   Đợt giao hàng: {displayShipOrdersCount} đơn ({displayShipBoxesCount} thùng đóng gói • {displayShipItemsCount} sản phẩm)
                 </Text>
@@ -355,8 +552,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectTask, onOpenPOD 
         {/* ── 1. ROUTE CORRIDOR BAR & MAP EXPAND TOGGLE ── */}
         <View style={styles.corridorBar}>
           <View style={styles.corridorLeft}>
-            <Route size={14} color="#0284c7" style={{ marginRight: 6 }} />
-            <Text style={styles.corridorText} numberOfLines={1}>
+            <Route size={14} color="#0284c7" style={{ marginRight: 6, flexShrink: 0 }} />
+            <Text style={styles.corridorText}>
               Kho Gò Vấp • {displayShipOrdersCount} Đơn hàng • Tổng {displayShipBoxesCount} Kiện ({displayShipItemsCount} sản phẩm • {displayShipWeightKg} kg)
             </Text>
           </View>
@@ -368,17 +565,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectTask, onOpenPOD 
             >
               <MapPin size={11} color={isMapExpanded ? '#ffffff' : '#0284c7'} style={{ marginRight: 3 }} />
               <Text style={[styles.corridorPillText, isMapExpanded && styles.corridorPillTextActive]}>
-                {isMapExpanded ? 'Đóng map' : 'Bản đồ'}
+                {isMapExpanded ? 'Thu gọn bản đồ' : 'Mở bản đồ'}
               </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.corridorPillBtn}
-              onPress={handleOpenMasterGoogleMapsRoute}
-              activeOpacity={0.8}
-            >
-              <Compass size={11} color="#0284c7" style={{ marginRight: 3 }} />
-              <Text style={styles.corridorPillText}>Google Maps</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -406,7 +594,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectTask, onOpenPOD 
           >
             <Layers size={13} color={waveMode === 'CURRENT_BATCH' ? '#0f766e' : '#64748b'} style={{ marginRight: 5 }} />
             <Text style={[styles.waveSegmentText, waveMode === 'CURRENT_BATCH' && styles.waveSegmentTextActive]}>
-              Chuyến #{currentTripNumber}: {displayShipOrdersCount} Đơn ({displayShipBoxesCount} Kiện)
+              Chuyến đang giao: {displayShipOrdersCount} Đơn ({displayShipBoxesCount} Kiện)
             </Text>
           </TouchableOpacity>
 
@@ -417,46 +605,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectTask, onOpenPOD 
           >
             <Clock size={13} color={waveMode === 'NEXT_WAVE' ? '#7c3aed' : '#64748b'} style={{ marginRight: 5 }} />
             <Text style={[styles.waveSegmentText, waveMode === 'NEXT_WAVE' && styles.waveSegmentTextActivePurple]}>
-              Chuyến #{currentTripNumber + 1}: {nextWaveTasks.length} Đơn ({nextTripBoxes} Kiện)
+              Chuyến chờ giao: {nextWaveTasks.length} Đơn ({nextTripBoxes} Kiện)
             </Text>
           </TouchableOpacity>
         </View>
 
-        {/* ── 4. COMPACT LOADING / DEPARTURE ACTION BAR ── */}
-        {waveMode === 'CURRENT_BATCH' && tasksToShip.length > 0 && tripStatus !== 'RETURNING_TO_HUB' && (
-          <View style={styles.loadingBanner}>
-            <View style={{ flex: 1, marginRight: 8 }}>
-              <Text style={styles.loadingBannerTitle}>
-                Kiểm đếm xe: {displayShipOrdersCount} Đơn hàng ({displayShipBoxesCount} Kiện hàng)
-              </Text>
-              <Text style={styles.loadingBannerSub} numberOfLines={1}>
-                {assignedTasks.length > 0 ? `${assignedTasks.length} đơn chờ nhận • ` : ''}Tổng {displayShipItemsCount} sản phẩm ({displayShipWeightKg} kg)
-              </Text>
-            </View>
-            {!isLoadedOnVehicle ? (
-              <TouchableOpacity
-                style={styles.loadingBannerBtn}
-                onPress={() => {
-                  confirmLoadOntoVehicle();
-                }}
-                activeOpacity={0.85}
-              >
-                <CheckCheck size={14} color="#ffffff" style={{ marginRight: 4 }} />
-                <Text style={styles.loadingBannerBtnText}>ĐÃ XẾP LÊN XE</Text>
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity
-                style={[styles.loadingBannerBtn, { backgroundColor: '#0284c7' }]}
-                onPress={async () => {
-                  await startBatchDelivery();
-                  setActiveTab('ACTIVE');
-                }}
-                activeOpacity={0.85}
-              >
-                <Navigation size={14} color="#ffffff" style={{ marginRight: 4 }} />
-                <Text style={styles.loadingBannerBtnText}>BẮT ĐẦU GIAO</Text>
-              </TouchableOpacity>
-            )}
+        {/* Đã bỏ thanh Đã xếp lên xe gộp; tài xế bấm Đã xếp hàng trên từng đơn và bắt buộc xếp đủ mới được giao */}
+        {activeTab === 'ACTIVE' && assignedTasks.length > 0 && (
+          <View style={{ backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 10 }}>
+            <Text style={{ fontSize: 12, fontWeight: '700', color: '#b91c1c', textAlign: 'center' }}>
+              Còn {assignedTasks.length} đơn chưa xếp lên xe ở mục Chờ nhận. Vui lòng lấy đủ toàn bộ hàng của chuyến trước khi xác nhận giao!
+            </Text>
           </View>
         )}
 
@@ -465,111 +624,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectTask, onOpenPOD 
           <View style={styles.nextWaveBanner}>
             <Clock size={15} color="#7c3aed" style={{ marginRight: 6 }} />
             <Text style={styles.nextWaveBannerTitle}>
-              Chuyến #{currentTripNumber + 1}: {nextWaveTasks.length} đơn đang soạn hàng tại Kho Gò Vấp (14:00 - 16:00)
+              Chuyến chờ giao: {nextWaveTasks.length} đơn đang chờ tại Kho Gò Vấp
             </Text>
           </View>
         )}
 
-        {/* ── 6. SAME-DESTINATION CLUSTER BATCH HANDOVER ── */}
-        {sameDestinationClusters.length > 0 && (
-          <View style={styles.clusterBannerBox}>
-            {sameDestinationClusters.map(([locName, clusterTasks]) => {
-              const clusterTotalCod = clusterTasks.reduce((s, t) => s + (t.codAmount || 0), 0);
-              const clusterTotalBoxes = clusterTasks.reduce((s, t) => s + (t.packageCount || 1), 0);
-
-              return (
-                <View key={locName} style={styles.clusterRow}>
-                  <Layers size={15} color="#0284c7" style={{ marginRight: 8 }} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.clusterTitle} numberOfLines={1}>
-                      Cụm {clusterTasks.length} đơn cùng điểm: {clusterTasks[0].customerName} ({clusterTotalBoxes} kiện)
-                    </Text>
-                    <Text style={styles.clusterDesc} numberOfLines={1}>
-                      {clusterTasks.map(t => `#${t.orderCode} (${t.codAmount > 0 ? (t.codAmount).toLocaleString('vi-VN') + 'đ' : '0đ COD'})`).join(' • ')}
-                    </Text>
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: clusterTotalCod > 0 ? '#b91c1c' : '#047857', marginTop: 2 }}>
-                      {clusterTotalCod > 0 ? `Tổng thu hộ COD cả cụm: ${clusterTotalCod.toLocaleString('vi-VN')}đ` : 'Đã thanh toán Online (0đ COD)'}
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    style={styles.clusterBtn}
-                    onPress={() => {
-                      if (onOpenPOD) onOpenPOD(clusterTasks[0]);
-                      else onSelectTask(clusterTasks[0]);
-                    }}
-                    activeOpacity={0.85}
-                  >
-                    <CheckCheck size={13} color="#ffffff" style={{ marginRight: 4 }} />
-                    <Text style={styles.clusterBtnText}>Bàn giao cả cụm</Text>
-                  </TouchableOpacity>
-                </View>
-              );
-            })}
-          </View>
-        )}
-
-        {/* ── 7. SLEEK STATUS FILTER TABS (UBER/GRAB SEGMENTED BAR) ── */}
-        <View style={styles.statusTabsRow}>
-          <TouchableOpacity
-            style={[styles.statusTabItem, activeTab === 'ACTIVE' && styles.statusTabItemActiveEmerald]}
-            onPress={() => setActiveTab('ACTIVE')}
-            activeOpacity={0.85}
-          >
-            <Text style={[styles.statusTabTitle, activeTab === 'ACTIVE' && styles.statusTabTitleActiveEmerald]}>
-              Đang giao
-            </Text>
-            <View style={[styles.statusBadge, activeTab === 'ACTIVE' ? styles.statusBadgeActiveEmerald : styles.statusBadgeMuted]}>
-              <Text style={[styles.statusBadgeText, activeTab === 'ACTIVE' && styles.statusBadgeTextActiveEmerald]}>
-                {inTransitTasks.length}
-              </Text>
-            </View>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.statusTabItem, activeTab === 'PENDING' && styles.statusTabItemActiveAmber]}
-            onPress={() => setActiveTab('PENDING')}
-            activeOpacity={0.85}
-          >
-            <Text style={[styles.statusTabTitle, activeTab === 'PENDING' && styles.statusTabTitleActiveAmber]}>
-              Chờ nhận
-            </Text>
-            <View style={[styles.statusBadge, activeTab === 'PENDING' ? styles.statusBadgeActiveAmber : styles.statusBadgeMuted]}>
-              <Text style={[styles.statusBadgeText, activeTab === 'PENDING' && styles.statusBadgeTextActiveAmber]}>
-                {assignedTasks.length}
-              </Text>
-            </View>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.statusTabItem, activeTab === 'DONE' && styles.statusTabItemActiveBlue]}
-            onPress={() => setActiveTab('DONE')}
-            activeOpacity={0.85}
-          >
-            <Text style={[styles.statusTabTitle, activeTab === 'DONE' && styles.statusTabTitleActiveBlue]}>
-              Đã giao
-            </Text>
-            <View style={[styles.statusBadge, activeTab === 'DONE' ? styles.statusBadgeActiveBlue : styles.statusBadgeMuted]}>
-              <Text style={[styles.statusBadgeText, activeTab === 'DONE' && styles.statusBadgeTextActiveBlue]}>
-                {deliveredTasks.length}
-              </Text>
-            </View>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.statusTabItem, activeTab === 'FAILED' && styles.statusTabItemActiveRose]}
-            onPress={() => setActiveTab('FAILED')}
-            activeOpacity={0.85}
-          >
-            <Text style={[styles.statusTabTitle, activeTab === 'FAILED' && styles.statusTabTitleActiveRose]}>
-              Hàng hoàn
-            </Text>
-            <View style={[styles.statusBadge, activeTab === 'FAILED' ? styles.statusBadgeActiveRose : styles.statusBadgeMuted]}>
-              <Text style={[styles.statusBadgeText, activeTab === 'FAILED' && styles.statusBadgeTextActiveRose]}>
-                {failedTasks.length}
-              </Text>
-            </View>
-          </TouchableOpacity>
-        </View>
+        {/* Status tabs moved to bottom navigation bar (Đang giao / Chờ nhận) and Đối soát & COD (Đã giao / Hàng hoàn) */}
 
         {/* TASK LIST */}
         <View style={styles.taskListContainer}>
@@ -591,44 +651,225 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectTask, onOpenPOD 
                 />
               ))
             )
-          ) : currentTasks.length === 0 ? (
-            <View style={styles.emptyContainer}>
-              <CheckCircle2 size={44} color={COLORS.textMuted} />
-              <Text style={styles.emptyTitle}>
-                {activeTab === 'ACTIVE'
-                  ? 'Chưa có đơn hàng đang giao'
-                  : activeTab === 'PENDING'
-                  ? 'Không còn đơn chờ nhận'
-                  : activeTab === 'FAILED'
-                  ? 'Không có đơn sự cố / hàng hoàn'
-                  : 'Chưa có đơn hoàn thành trong chuyến này'}
-              </Text>
-              <Text style={styles.emptySub}>
-                {activeTab === 'ACTIVE'
-                  ? 'Hãy chọn một đơn trong mục "Chờ Nhận" và bấm "Bắt Đầu Giao".'
-                  : activeTab === 'FAILED'
-                  ? 'Tất cả đơn hàng đều giao thuận lợi, không phát sinh hàng hoàn.'
-                  : 'Vui lòng kiểm tra lại lộ trình hoặc đợi đợt phân bổ tiếp theo.'}
-              </Text>
-            </View>
           ) : (
-            currentTasks.map(task => (
-              <TaskCard
-                key={task.id}
-                task={task}
-                onPress={() => onSelectTask(task)}
-                onOpenPOD={(t) => {
-                  if (onOpenPOD) onOpenPOD(t);
-                  else onSelectTask(t);
-                }}
-                onCallCustomer={() => handleCallCustomer(task.customerPhone, task.customerName)}
-                onOpenSms={() => handleSmsCustomer(task)}
-                onStartDelivery={() => {
-                  startDelivery(task.id);
-                  setActiveTab('ACTIVE');
-                }}
-              />
-            ))
+            <>
+              {activeTab === 'PENDING' && pendingUnloadOrders.length > 0 && (
+                <View style={{
+                  backgroundColor: '#fef2f2',
+                  borderWidth: 1.5,
+                  borderColor: '#fca5a5',
+                  borderRadius: 12,
+                  padding: 12,
+                  marginBottom: 12,
+                }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
+                    <AlertTriangle size={16} color="#dc2626" style={{ marginRight: 6 }} />
+                    <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#991b1b', flex: 1 }}>
+                      Đơn đã hủy cần gỡ khỏi xe ({pendingUnloadOrders.length})
+                    </Text>
+                  </View>
+                  <Text style={{ fontSize: 12, color: '#7f1d1d', marginBottom: 10 }}>
+                    Các đơn dưới đây đã được bạn quét xếp lên xe nhưng vừa bị hủy/thu hồi. Vui lòng bỏ hàng xuống xe và bấm xác nhận:
+                  </Text>
+                  {pendingUnloadOrders.map((item) => (
+                    <View
+                      key={item.id}
+                      style={{
+                        backgroundColor: '#ffffff',
+                        borderWidth: 1,
+                        borderColor: '#fecaca',
+                        borderRadius: 10,
+                        padding: 10,
+                        marginBottom: 8,
+                      }}
+                    >
+                      <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#dc2626' }}>
+                        #{item.orderCode}
+                      </Text>
+                      {!!item.customerName && (
+                        <Text style={{ fontSize: 12, color: '#475569', marginTop: 2 }}>
+                          Khách hàng: {item.customerName}
+                        </Text>
+                      )}
+                      <TouchableOpacity
+                        style={{
+                          marginTop: 8,
+                          backgroundColor: '#dc2626',
+                          paddingVertical: 9,
+                          paddingHorizontal: 12,
+                          borderRadius: 8,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                        onPress={() => handleConfirmUnloadCancelled(item.id)}
+                        activeOpacity={0.85}
+                      >
+                        <CheckCircle2 size={15} color="#ffffff" style={{ marginRight: 6 }} />
+                        <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#ffffff' }}>
+                          Xác nhận gỡ hàng xuống
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+                </View>
+              )}
+              {currentTasks.length === 0 ? (
+                <View style={styles.emptyContainer}>
+                  <CheckCircle2 size={44} color={COLORS.textMuted} />
+                  <Text style={styles.emptyTitle}>
+                    {activeTab === 'ACTIVE'
+                      ? 'Chưa có đơn hàng đang giao'
+                      : activeTab === 'PENDING'
+                      ? 'Không còn đơn chờ nhận'
+                      : activeTab === 'FAILED'
+                      ? 'Không có đơn sự cố / hàng hoàn'
+                      : 'Chưa có đơn hoàn thành trong chuyến này'}
+                  </Text>
+                  <Text style={styles.emptySub}>
+                    {activeTab === 'ACTIVE'
+                      ? 'Hãy chọn một đơn trong mục "Chờ Nhận" và bấm "Bắt Đầu Giao".'
+                      : activeTab === 'FAILED'
+                      ? 'Tất cả đơn hàng đều giao thuận lợi, không phát sinh hàng hoàn.'
+                      : 'Vui lòng kiểm tra lại lộ trình hoặc đợi đợt phân bổ tiếp theo.'}
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  {activeTab === 'PENDING' && (
+                <View style={{ backgroundColor: '#fffbeb', borderWidth: 1, borderColor: '#fde68a', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, marginBottom: 10 }}>
+                  <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#92400e', textAlign: 'center' }}>
+                    Thứ tự xếp hàng lên xe (Điểm xa xếp vào trong trước → Điểm gần xếp ngoài cùng)
+                  </Text>
+                </View>
+              )}
+              {(() => {
+                const displayList = activeTab === 'PENDING' ? [...currentTasks].reverse() : currentTasks;
+                const renderedClusters = new Set<string>();
+
+                const renderTaskCard = (t: DeliveryTask) => (
+                  <TaskCard
+                    key={t.id}
+                    task={t}
+                    isLoaded={Boolean(loadedTaskIds[t.id])}
+                    pendingUnloadedCount={assignedTasks.length}
+                    onMarkLoaded={() => handleOpenLoadScanner(t)}
+                    onPress={() => onSelectTask(t)}
+                    onOpenPOD={(target) => {
+                      if (assignedTasks.length > 0) {
+                        Alert.alert(
+                          'Chưa lấy đủ hàng',
+                          `Vẫn còn ${assignedTasks.length} đơn ở mục "Chờ nhận" chưa xếp lên xe. Vui lòng bấm "Đã xếp hàng" cho tất cả đơn trước khi giao!`,
+                        );
+                        return;
+                      }
+                      if (onOpenPOD) onOpenPOD(target);
+                      else onSelectTask(target);
+                    }}
+                    onCallCustomer={() => handleCallCustomer(t.customerPhone, t.customerName)}
+                    onOpenSms={() => handleSmsCustomer(t)}
+                    onStartDelivery={() => {
+                      startDelivery(t.id);
+                    }}
+                  />
+                );
+
+                return displayList.map((task) => {
+                  const matchedCluster =
+                    activeTab === 'ACTIVE'
+                      ? sameDestinationClusters.find(
+                          ([, cTasks]) =>
+                            cTasks.some(ct => ct.status === 'IN_TRANSIT') &&
+                            cTasks.some(ct => ct.id === task.id)
+                        )
+                      : undefined;
+
+                  if (matchedCluster) {
+                    const [locName, clusterTasks] = matchedCluster;
+                    if (renderedClusters.has(locName)) return null;
+                    renderedClusters.add(locName);
+
+                    const clusterTotalCod = clusterTasks.reduce((s, t) => s + (t.codAmount || 0), 0);
+                    const clusterTotalBoxes = clusterTasks.reduce((s, t) => s + (t.packageCount || 1), 0);
+
+                    return (
+                      <View
+                        key={`cluster-group-${locName}`}
+                        style={{
+                          backgroundColor: '#e0f2fe',
+                          borderWidth: 1.5,
+                          borderColor: '#7dd3fc',
+                          borderRadius: 14,
+                          padding: 10,
+                          marginBottom: 14,
+                        }}
+                      >
+                        <View style={[styles.clusterRow, { marginBottom: 8 }]}>
+                          <Layers size={15} color="#0284c7" style={{ marginRight: 8 }} />
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.clusterTitle}>
+                              Cụm {clusterTasks.length} đơn cùng điểm: {clusterTasks[0].customerName} ({clusterTotalBoxes} kiện)
+                            </Text>
+                            <Text style={styles.clusterDesc}>
+                              {clusterTasks.map(t => `#${t.orderCode} (${t.codAmount > 0 ? (t.codAmount).toLocaleString('vi-VN') + 'đ' : '0đ COD'})`).join(' • ')}
+                            </Text>
+                            <Text style={{ fontSize: 11, fontWeight: '700', color: clusterTotalCod > 0 ? '#b91c1c' : '#047857', marginTop: 2 }}>
+                              {clusterTotalCod > 0 ? `Tổng thu hộ COD cả cụm: ${clusterTotalCod.toLocaleString('vi-VN')}đ` : 'Đã thanh toán Online (0đ COD)'}
+                            </Text>
+                          </View>
+                          <TouchableOpacity
+                            style={styles.clusterBtn}
+                            onPress={() => {
+                              if (onOpenPOD) onOpenPOD(clusterTasks[0]);
+                              else onSelectTask(clusterTasks[0]);
+                            }}
+                            activeOpacity={0.85}
+                          >
+                            <CheckCheck size={13} color="#ffffff" style={{ marginRight: 4 }} />
+                            <Text style={styles.clusterBtnText}>Bàn giao cả cụm</Text>
+                          </TouchableOpacity>
+                        </View>
+                        {clusterTasks.map(ct => renderTaskCard(ct))}
+                      </View>
+                    );
+                  }
+
+                  return renderTaskCard(task);
+                });
+              })()}
+              {activeTab === 'PENDING' && (
+                <View style={{ backgroundColor: '#f8fafc', borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 12, marginTop: 4, marginBottom: 12 }}>
+                  <Text style={{ fontSize: 13.5, fontWeight: '800', color: allPendingLoaded ? '#059669' : '#0f766e', textAlign: 'center' }}>
+                    Đã xếp {assignedTasks.filter(t => loadedTaskIds[t.id]).length}/{assignedTasks.length} đơn hàng lên xe
+                  </Text>
+                  <TouchableOpacity
+                    style={{
+                      marginTop: 10,
+                      backgroundColor: canStartDelivery ? '#059669' : '#cbd5e1',
+                      paddingVertical: 11,
+                      borderRadius: 8,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexDirection: 'row',
+                    }}
+                    disabled={!canStartDelivery}
+                    onPress={handleStartBatchDeliveryAfterLoad}
+                    activeOpacity={0.85}
+                  >
+                    <Navigation size={15} color={canStartDelivery ? '#ffffff' : '#64748b'} style={{ marginRight: 6 }} />
+                    <Text style={{ fontSize: 13.5, fontWeight: '800', color: canStartDelivery ? '#ffffff' : '#64748b' }}>
+                      {pendingUnloadOrders.length > 0
+                        ? `Cần gỡ ${pendingUnloadOrders.length} đơn đã hủy khỏi xe`
+                        : allPendingLoaded
+                        ? 'Bắt đầu giao'
+                        : `Bắt đầu giao (Cần xếp đủ ${assignedTasks.length} đơn)`}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </>
+          )}
+          </>
           )}
         </View>
       </ScrollView>
@@ -649,7 +890,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectTask, onOpenPOD 
                   <QrCode size={20} color="#fff" />
                 </View>
                 <View style={{ marginLeft: 10 }}>
-                  <Text style={styles.modalTitle}>Nộp Tiền COD Chuyến #{currentTripNumber}</Text>
+                  <Text style={styles.modalTitle}>Nộp Tiền COD Chuyến đang giao</Text>
                   <Text style={styles.modalSub}>Chuyển khoản Napas247 (VietQR)</Text>
                 </View>
               </View>
@@ -842,6 +1083,91 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectTask, onOpenPOD 
           </View>
         </View>
       </Modal>
+
+      {/* ── MANDATORY CAMERA QR/BARCODE SCAN MODAL FOR LOADING CONFIRMATION ── */}
+      <Modal
+        visible={Boolean(scanModalTask)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setScanModalTask(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, { padding: 16 }]}>
+            <View style={styles.modalHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+                <View style={[styles.qrHeaderIconBox, { backgroundColor: '#0f766e' }]}>
+                  <QrCode size={18} color="#ffffff" />
+                </View>
+                <View style={{ marginLeft: 10, flex: 1 }}>
+                  <Text style={styles.modalTitle}>Quét mã đơn hàng xếp lên xe</Text>
+                  <Text style={styles.modalSub}>
+                    Đơn cần quét: #{scanModalTask?.orderCode}
+                  </Text>
+                </View>
+              </View>
+              <TouchableOpacity onPress={() => setScanModalTask(null)} style={styles.modalCloseBtn}>
+                <X size={18} color="#475569" />
+              </TouchableOpacity>
+            </View>
+
+            <View style={{ height: 260, borderRadius: 12, overflow: 'hidden', backgroundColor: '#0f172a', position: 'relative', marginBottom: 12 }}>
+              {Platform.OS !== 'web' ? (
+                <CameraView
+                  style={{ flex: 1 }}
+                  facing="back"
+                  barcodeScannerSettings={{
+                    barcodeTypes: ['qr', 'code128', 'code39', 'ean13', 'ean8'],
+                  }}
+                  onBarcodeScanned={(res) => {
+                    if (res?.data) handleOrderBarcodeScanned(res.data);
+                  }}
+                />
+              ) : (
+                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+                  <QrCode size={42} color="#38bdf8" />
+                  <Text style={{ color: '#e2e8f0', fontSize: 12, textAlign: 'center', marginTop: 10 }}>
+                    Camera quét mã QR hoạt động trực tiếp trên thiết bị di động Android/iOS.
+                  </Text>
+                </View>
+              )}
+
+              {/* Viewfinder guide box */}
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  top: '22%',
+                  left: '18%',
+                  right: '18%',
+                  bottom: '22%',
+                  borderWidth: 2,
+                  borderColor: '#34d399',
+                  borderRadius: 12,
+                }}
+              />
+            </View>
+
+            {scanError ? (
+              <View style={{ backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca', borderRadius: 8, padding: 10, marginBottom: 10 }}>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: '#b91c1c', textAlign: 'center' }}>
+                  {scanError}
+                </Text>
+              </View>
+            ) : (
+              <Text style={{ fontSize: 12, color: '#475569', textAlign: 'center', marginBottom: 10 }}>
+                Hướng camera vào mã QR / mã vạch trên kiện hàng <Text style={{ fontWeight: '800', color: '#0f172a' }}>#{scanModalTask?.orderCode}</Text> để xác nhận đã xếp lên xe.
+              </Text>
+            )}
+
+            <TouchableOpacity
+              style={{ backgroundColor: '#f1f5f9', paddingVertical: 11, borderRadius: 10, alignItems: 'center' }}
+              onPress={() => setScanModalTask(null)}
+            >
+              <Text style={{ fontSize: 13, fontWeight: '700', color: '#475569' }}>Đóng Camera</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 };
@@ -858,15 +1184,15 @@ const styles = StyleSheet.create({
 
   // ── RETURN TO HUB CARD ──
   returnHubCard: {
-    backgroundColor: '#0f172a',
-    borderRadius: 10,
+    backgroundColor: '#ffffff',
+    borderRadius: 12,
     padding: 14,
     marginBottom: 14,
-    borderWidth: 1,
-    borderColor: '#0284c7',
+    borderWidth: 1.5,
+    borderColor: '#10b981',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
+    shadowOpacity: 0.08,
     shadowRadius: 3,
     elevation: 2,
   },
@@ -879,18 +1205,18 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#0284c7',
+    backgroundColor: '#059669',
     alignItems: 'center',
     justifyContent: 'center',
   },
   returnTitle: {
     fontSize: 15,
     fontWeight: '900',
-    color: '#fff',
+    color: '#0f172a',
   },
   returnSub: {
     fontSize: 12,
-    color: '#94a3b8',
+    color: '#475569',
     marginTop: 2,
   },
   tripBadgeSuccess: {
@@ -926,28 +1252,29 @@ const styles = StyleSheet.create({
   returnMetricsRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginTop: 10,
-    paddingTop: 8,
+    marginTop: 4,
+    paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: '#334155',
+    borderTopColor: '#e2e8f0',
   },
   returnMetricItem: {
     flex: 1,
   },
   returnMetricLabel: {
-    fontSize: 11,
-    color: '#94a3b8',
+    fontSize: 11.5,
+    color: '#64748b',
+    fontWeight: '600',
   },
   returnMetricVal: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '800',
-    color: '#fbbf24',
+    color: '#b45309',
     marginTop: 2,
   },
   returnMetricValGreen: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '800',
-    color: '#34d399',
+    color: '#059669',
     marginTop: 2,
   },
   vietQrPayBtn: {
@@ -1315,17 +1642,19 @@ const styles = StyleSheet.create({
   waveSegmentBar: {
     flexDirection: 'row',
     backgroundColor: '#f1f5f9',
-    borderRadius: 8,
-    padding: 3,
-    marginBottom: 8,
+    borderRadius: 10,
+    padding: 4,
+    gap: 6,
+    marginBottom: 10,
   },
   waveSegmentBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 6,
-    borderRadius: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: 8,
   },
   waveSegmentBtnActive: {
     backgroundColor: '#ffffff',
@@ -1347,6 +1676,8 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '600',
     color: '#64748b',
+    textAlign: 'center',
+    flexShrink: 1,
   },
   waveSegmentTextActive: {
     color: '#0f766e',

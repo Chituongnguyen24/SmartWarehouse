@@ -1,6 +1,7 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState, useEffect } from 'react';
 import { Printer, Download, X, FileText, CheckCircle2, ShieldAlert, Truck, RefreshCw } from 'lucide-react';
 import { detectSlipClassification } from './PrintOrderSlipModal';
+import { getApiHost } from '@/shared/utils/apiConfig';
 
 interface OutboundReceiptModalProps {
   order: any;
@@ -56,10 +57,59 @@ function numberToVietnameseWords(num: number): string {
   return str.charAt(0).toUpperCase() + str.slice(1) + ' đồng';
 }
 
-export const OutboundReceiptModal: React.FC<OutboundReceiptModalProps> = ({ order, onClose }) => {
+export const OutboundReceiptModal: React.FC<OutboundReceiptModalProps> = ({ order: rawOrder, onClose }) => {
   const printRef = useRef<HTMLDivElement>(null);
+  const [productPriceMap, setProductPriceMap] = useState<Record<string, number>>({});
+  const [fetchedOutbound, setFetchedOutbound] = useState<any>(null);
 
-  if (!order) return null;
+  useEffect(() => {
+    if (!rawOrder) return;
+    setFetchedOutbound(null);
+    const lookupKey = rawOrder.orderCode || rawOrder.id;
+    if (lookupKey) {
+      fetch(`${getApiHost(3007)}/outbound-orders/${encodeURIComponent(lookupKey)}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((ob) => {
+          if (ob && ob.id) setFetchedOutbound(ob);
+        })
+        .catch(() => {});
+    }
+    fetch(`${getApiHost(3010)}/products?limit=500`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        const list = Array.isArray(data) ? data : (data?.items || data?.products || data?.data || []);
+        const map: Record<string, number> = {};
+        list.forEach((p: any) => {
+          if (p.sku && p.price != null) map[String(p.sku)] = Number(p.price);
+          if (p.id && p.price != null) map[String(p.id)] = Number(p.price);
+        });
+        setProductPriceMap(map);
+      })
+      .catch(() => {});
+  }, [rawOrder?.id, rawOrder?.orderCode]);
+
+  if (!rawOrder) return null;
+
+  const order = fetchedOutbound
+    ? {
+        ...rawOrder,
+        ...fetchedOutbound,
+        customerName: rawOrder.customerName || fetchedOutbound.requesterName,
+        customerAddress: rawOrder.customerAddress || fetchedOutbound.destination,
+        items:
+          fetchedOutbound.items && fetchedOutbound.items.length > 0
+            ? fetchedOutbound.items.map((fi: any) => {
+                const oi = (rawOrder.items || []).find((x: any) => x.sku === fi.sku);
+                return {
+                  ...oi,
+                  ...fi,
+                  unitPrice: fi.unitPrice ?? fi.price ?? undefined,
+                  price: fi.price ?? fi.unitPrice ?? undefined,
+                };
+              })
+            : rawOrder.items,
+      }
+    : rawOrder;
 
   const classification = detectSlipClassification(order);
 
@@ -69,12 +119,19 @@ export const OutboundReceiptModal: React.FC<OutboundReceiptModalProps> = ({ orde
   const year = orderDate.getFullYear();
 
   const items = order.items || [];
-  const defaultUnitPrice = classification === 'DISPOSAL' ? 0 : 27500;
+  const isZeroValueOrder =
+    classification === 'DISPOSAL' ||
+    (Number(order.totalAmount) === 0 && /\[(DIEU_CHUYEN|TRA_HANG_NCC|XUAT_HUY)\]/.test(order.notes || ''));
+  const defaultUnitPrice = isZeroValueOrder ? 0 : 27500;
+
+  const resolveItemPrice = (it: any) => {
+    if (isZeroValueOrder) return 0;
+    return Number(it.unitPrice ?? it.price ?? productPriceMap[it.sku] ?? defaultUnitPrice);
+  };
 
   const totalAmount = items.reduce((sum: number, it: any) => {
     const qty = it.pickedQuantity > 0 ? it.pickedQuantity : (it.requestedQuantity || it.quantity || 1);
-    const price = classification === 'DISPOSAL' ? 0 : (it.unitPrice ?? it.price ?? defaultUnitPrice);
-    return sum + (qty * price);
+    return sum + (qty * resolveItemPrice(it));
   }, 0);
 
   const handlePrint = () => {
@@ -385,7 +442,7 @@ export const OutboundReceiptModal: React.FC<OutboundReceiptModalProps> = ({ orde
                 {items.map((it: any, idx: number) => {
                   const reqQty = it.requestedQuantity || it.quantity || 1;
                   const actQty = it.pickedQuantity > 0 ? it.pickedQuantity : reqQty;
-                  const price = classification === 'DISPOSAL' ? 0 : (it.unitPrice ?? it.price ?? defaultUnitPrice);
+                  const price = resolveItemPrice(it);
                   const itemTotal = actQty * price;
 
                   return (

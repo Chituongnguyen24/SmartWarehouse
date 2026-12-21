@@ -105,6 +105,16 @@ export function calculateLiveDistance(
 
 // Giới hạn thời gian sống của phiên đăng nhập tài xế: 7 ngày (1 tuần)
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const syncedInTransitSet = new Set<string>();
+const syncedDeliveredSet = new Set<string>();
+const acknowledgedTripSet = new Set<string>();
+
+const normalizeDriverVehicle = (raw?: string): string => {
+  const clean = String(raw || 'Xe Máy Thường').replace(/\s*\([^)]*\)/g, '').trim();
+  if (/xe tải|truck|bán tải|van/i.test(clean)) return clean;
+  if (/lạnh|mát|đông/i.test(clean)) return 'Xe Máy Lạnh';
+  return 'Xe Máy Thường';
+};
 
 export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isSessionChecking, setIsSessionChecking] = useState<boolean>(true);
@@ -179,9 +189,42 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               setIsAuthenticated(false);
               return;
             }
-            setDriverProfile(parsed.profile);
+            const normalizedProfile: DriverProfile = {
+              ...parsed.profile,
+              vehicleType: normalizeDriverVehicle(parsed.profile?.vehicleType),
+            };
+            setDriverProfile(normalizedProfile);
             if (parsed.token) setAuthToken(parsed.token);
             setIsAuthenticated(true);
+
+            // Refresh live driver vehicle/plate from user-service (:3012) so StaffManagement updates reflect immediately
+            fetch(`${API_CONFIG.AUTH_SERVICE}/users/drivers?status=ACTIVE`, {
+              headers: parsed.token ? { Authorization: `Bearer ${parsed.token}` } : {},
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((list) => {
+                if (!Array.isArray(list) || !isMounted) return;
+                const match = list.find(
+                  (d: any) =>
+                    (normalizedProfile.id && (d.code === normalizedProfile.id || String(d.id) === normalizedProfile.id)) ||
+                    (normalizedProfile.phone && d.phone === normalizedProfile.phone)
+                );
+                if (match) {
+                  const updatedProfile: DriverProfile = {
+                    ...normalizedProfile,
+                    name: (match.fullName || match.name || normalizedProfile.name).replace(/\s*\(Tài xế[^)]*\)/i, '').trim(),
+                    licensePlate: match.licensePlate || normalizedProfile.licensePlate,
+                    vehicleType: normalizeDriverVehicle(match.vehicleType || match.assignedZone || normalizedProfile.vehicleType),
+                    warehouseCode: match.warehouseCode || normalizedProfile.warehouseCode,
+                  };
+                  setDriverProfile(updatedProfile);
+                  storageHelper.saveItem(
+                    DRIVER_SESSION_KEY,
+                    JSON.stringify({ ...parsed, profile: updatedProfile })
+                  );
+                }
+              })
+              .catch(() => {});
 
             // Scope storage by driver id so session state never leaks across drivers
             const dId = parsed.profile.id || '';
@@ -197,6 +240,11 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             if (savedCompleted) setCompletedTaskIds(new Set(JSON.parse(savedCompleted)));
             const savedFailed = await storageHelper.getItem(`sfwms_driver_failed_ids_${dId}`);
             if (savedFailed) setFailedTaskIds(new Set(JSON.parse(savedFailed)));
+            const savedAck = await storageHelper.getItem(`sfwms_driver_ack_trip_ids_${dId}`);
+            if (savedAck) {
+              const arr = JSON.parse(savedAck);
+              if (Array.isArray(arr)) arr.forEach((id: string) => acknowledgedTripSet.add(id));
+            }
           } else {
             setIsAuthenticated(false);
           }
@@ -233,10 +281,20 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       
       // 1. Fetch E-commerce orders (:3004) and Outbound / Disposal orders (:3007) in parallel
       // Fetch across warehouses so fleet/truck drivers receive all assigned orders
-      const [dbOrders, obOrders] = await Promise.all([
-        driverApi.getOrders('ALL').catch(() => []),
-        driverApi.getOutboundOrders('ALL').catch(() => []),
+      const [dbOrdersRaw, obOrdersRaw] = await Promise.all([
+        driverApi.getOrdersSafe('ALL'),
+        driverApi.getOutboundOrdersSafe('ALL'),
       ]);
+
+      // Nếu một trong các service đang mất kết nối / restart / sập,
+      // giữ nguyên danh sách đơn hiện tại để không xóa nhầm trạng thái xếp hàng local và không báo hủy nhầm
+      if (dbOrdersRaw === null || obOrdersRaw === null) {
+        console.warn('[DriverTaskContext] Service đang tạm mất kết nối, giữ nguyên danh sách đơn hiện tại.');
+        return;
+      }
+
+      const dbOrders = dbOrdersRaw;
+      const obOrders = obOrdersRaw;
 
       // 2. Read local storage assignments from Web Dashboard (cross-tab sync)
       let savedDriverMap: Record<string, any> = {};
@@ -268,7 +326,7 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         if (!primaryKey) {
           const cleanCode = code.toUpperCase().replace(/^ECOMM-/, '').replace(/^OB-/, '').replace(/^ORD-/, '').replace(/[-_]/g, '');
           if (cleanCode.length >= 8) {
-            primaryKey = `ORD-${cleanCode.slice(0, 8).toUpperCase()}`;
+            primaryKey = `ORD-${cleanCode}`;
           } else {
             primaryKey = `ORD-${(code || rawId).toUpperCase().trim()}`;
           }
@@ -358,6 +416,8 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             assignedDriverName: mergedDriverName,
             assignedDriverPhone: mergedDriverPhone,
             assignedDriverPlate: mergedDriverPlate,
+            deliverySequence: orderObj.deliverySequence ?? existing.deliverySequence ?? null,
+            routeId: orderObj.routeId || existing.routeId || null,
             status: mergedStatus,
             failureReason: orderObj.failureReason || existing.failureReason,
             failurePhotoUrl: orderObj.failurePhotoUrl || existing.failurePhotoUrl,
@@ -478,8 +538,31 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           const isCurrentTripLocked = currentTripLockedIds.has(o.id) || currentTripLockedIds.has(o.orderCode);
           const isAlreadyFailed = isServerFailed || failedTaskIds.has(o.id) || failedTaskIds.has(o.orderCode);
           // Backend DB status is the authoritative source of truth for real-time synchronization
-          const isAlreadyDelivered = !isAlreadyFailed && (isServerDelivered || (!isServerAssigned && (completedTaskIds.has(o.id) || completedTaskIds.has(o.orderCode))));
-          const isAlreadyInTransit = !isAlreadyFailed && (isServerInTransit || (!isServerDelivered && !isServerAssigned && (inTransitTaskIds.has(o.id) || inTransitTaskIds.has(o.orderCode))));
+          const isAlreadyDelivered = !isAlreadyFailed && (isServerDelivered || completedTaskIds.has(o.id) || completedTaskIds.has(o.orderCode));
+          const isAlreadyInTransit = !isAlreadyFailed && !isAlreadyDelivered && (isServerInTransit || inTransitTaskIds.has(o.id) || inTransitTaskIds.has(o.orderCode));
+
+          // Self-heal: if driver already started delivery or completed delivery locally while server still has older status, sync once to backend & broadcast WebSocket
+          if ((isServerAssigned || isServerInTransit) && isAlreadyDelivered) {
+            const syncKey = o.orderCode || o.id;
+            if (syncKey && !syncedDeliveredSet.has(syncKey)) {
+              syncedDeliveredSet.add(syncKey);
+              driverApi.syncOutboundStatus(syncKey, 'DELIVERED').then((ok) => {
+                if (!ok) syncedDeliveredSet.delete(syncKey);
+              }).catch(() => {
+                syncedDeliveredSet.delete(syncKey);
+              });
+            }
+          } else if (isServerAssigned && isAlreadyInTransit) {
+            const syncKey = o.orderCode || o.id;
+            if (syncKey && !syncedInTransitSet.has(syncKey)) {
+              syncedInTransitSet.add(syncKey);
+              driverApi.syncOutboundStatus(syncKey, 'IN_TRANSIT').then((ok) => {
+                if (!ok) syncedInTransitSet.delete(syncKey);
+              }).catch(() => {
+                syncedInTransitSet.delete(syncKey);
+              });
+            }
+          }
 
           // QUY TẮC PHÂN CHUYẾN CHUẨN TMS:
           // Nếu chuyến hiện tại đã xuất bến/đang lăn bánh giao hàng (effectiveBatchDeparted):
@@ -497,6 +580,14 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             return isSamePhone || isSameAddr;
           });
 
+          // Bỏ qua các đơn đã hoàn tất & tài xế đã bấm "Đã về tới kho" chốt chuyến trước đó
+          const isAcknowledgedPastTrip =
+            (isAlreadyDelivered || isAlreadyFailed) &&
+            (acknowledgedTripSet.has(o.id) || acknowledgedTripSet.has(o.orderCode));
+          if (isAcknowledgedPastTrip) {
+            return;
+          }
+
           if (effectiveBatchDeparted && !isAlreadyFailed && !isAlreadyInTransit && !isAlreadyDelivered && !isSameCustomerWithCurrentTrip && (!isCurrentTripLocked || nextWaveOrders.length > 0)) {
             nextWaveOrders.push(o);
           } else {
@@ -504,9 +595,10 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           }
         });
 
-        // Display each dispatched order individually as a distinct delivery task
-        const finalCurrentOrders = currentBatchOrders;
-        const finalNextOrders = nextWaveOrders;
+        // Sort strictly by deliverySequence (from route optimizer / manager adjustment)
+        const bySeq = (a: any, b: any) => Number(a.deliverySequence ?? 9999) - Number(b.deliverySequence ?? 9999);
+        const finalCurrentOrders = [...currentBatchOrders].sort(bySeq);
+        const finalNextOrders = [...nextWaveOrders].sort(bySeq);
 
         // 1. Map Current Batch Tasks (Chuyến hiện tại)
         const mappedCurrentTasks: DeliveryTask[] = finalCurrentOrders.map((o: any, idx: number) => {
@@ -522,12 +614,12 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             taskStatus = 'FAILED';
           } else if (o.status === 'DELIVERING' || o.status === 'SHIPPED' || o.status === 'IN_TRANSIT') {
             taskStatus = 'IN_TRANSIT';
-          } else if (o.status === 'READY_FOR_DELIVERY' || o.status === 'CONFIRMED' || o.status === 'PACKED' || o.status === 'ASSIGNED') {
-            taskStatus = 'ASSIGNED';
           } else if (completedTaskIds.has(o.id) || completedTaskIds.has(o.orderCode)) {
             taskStatus = 'DELIVERED';
           } else if (inTransitTaskIds.has(o.id) || inTransitTaskIds.has(o.orderCode)) {
             taskStatus = 'IN_TRANSIT';
+          } else if (o.status === 'READY_FOR_DELIVERY' || o.status === 'CONFIRMED' || o.status === 'PACKED' || o.status === 'ASSIGNED') {
+            taskStatus = 'ASSIGNED';
           }
 
           const addr = (o.customerAddress || '').toLowerCase();
@@ -596,21 +688,23 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             longitude: lng,
             distanceKm: liveNav.distanceKm,
             estimatedTimeMinutes: liveNav.estimatedTimeMinutes,
-            codAmount: (o.isDisposal || o.paymentMethod !== 'cod') ? 0 : Number(o.totalAmount || 0),
-            isPaid: o.isDisposal || o.paymentMethod !== 'cod',
-            paymentMethodText: o.isDisposal 
-              ? 'Xuất Tiêu Hủy (Không thu tiền)' 
-              : (o.paymentMethod === 'cod' ? 'Thu hộ tiền mặt (COD)' : 'Đã thanh toán Online'),
-            timeSlotText: o.isDisposal ? 'Lệnh Xuất Hủy Môi Trường' : `Chuyến #${currentTripNumber}`,
+            codAmount: (o.isDisposal || o.paymentStatus === 'PAID') ? 0 : Number(o.totalAmount || o.codAmount || 0),
+            isPaid: Boolean(o.isDisposal || o.paymentStatus === 'PAID'),
+            paymentMethodText: o.isDisposal
+              ? 'Xuất Tiêu Hủy (Không thu tiền)'
+              : o.paymentStatus === 'PAID'
+              ? 'Khách đã thanh toán (0đ COD)'
+              : 'Thu hộ COD (Tiền mặt / CK tài xế)',
+            timeSlotText: o.isDisposal ? 'Lệnh Xuất Hủy Môi Trường' : 'Chuyến đang giao',
             status: taskStatus,
-            sequenceOrder: idx + 1,
+            sequenceOrder: Number(o.deliverySequence || (idx + 1)),
             storageType: o.isDisposal ? 'FROZEN' : 'COLD',
             items: orderItems,
             packageCount: packingBoxes,
             packageType: o.isDisposal 
               ? `${packingBoxes} Thùng Tiêu Hủy (Niêm phong QC)` 
               : `${packingBoxes} Thùng đóng gói (${totalQty} món • Khâu QC đóng gói)`,
-            notes: o.notes || o.note || (o.isDisposal ? 'Vận chuyển tiêu hủy tại Khu xử lý chất thải Đa Phước' : 'Giao hàng tận tay khách'),
+            notes: ((o.notes || o.note || '').replace(/\[(?:ORDER_)?ID:[^\]]+\]/gi, '').trim()) || (o.isDisposal ? 'Vận chuyển tiêu hủy tại Khu xử lý chất thải Đa Phước' : undefined),
             failureReason: o.failureReason || (o.notes?.startsWith('[HÀNG HOÀN]') ? o.notes.replace('[HÀNG HOÀN]', '').trim() : undefined),
             failurePhotoUrl: o.failurePhotoUrl,
             isOutbound: o.isOutbound,
@@ -664,21 +758,23 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             longitude: lng,
             distanceKm: liveNav.distanceKm,
             estimatedTimeMinutes: liveNav.estimatedTimeMinutes,
-            codAmount: (o.isDisposal || o.paymentMethod !== 'cod') ? 0 : Number(o.totalAmount || 0),
-            isPaid: o.isDisposal || o.paymentMethod !== 'cod',
-            paymentMethodText: o.isDisposal 
-              ? 'Xuất Tiêu Hủy (Không thu tiền)' 
-              : (o.paymentMethod === 'cod' ? 'Thu hộ tiền mặt (COD)' : 'Đã thanh toán Online'),
-            timeSlotText: `Chuyến #${currentTripNumber + 1}`,
+            codAmount: (o.isDisposal || o.paymentStatus === 'PAID') ? 0 : Number(o.totalAmount || o.codAmount || 0),
+            isPaid: Boolean(o.isDisposal || o.paymentStatus === 'PAID'),
+            paymentMethodText: o.isDisposal
+              ? 'Xuất Tiêu Hủy (Không thu tiền)'
+              : o.paymentStatus === 'PAID'
+              ? 'Khách đã thanh toán (0đ COD)'
+              : 'Thu hộ COD (Tiền mặt / CK tài xế)',
+            timeSlotText: 'Chuyến chờ giao',
             status: 'ASSIGNED',
-            sequenceOrder: idx + 1,
+            sequenceOrder: Number(o.deliverySequence || (idx + 1)),
             storageType: o.isDisposal ? 'FROZEN' : 'COLD',
             items: orderItems,
             packageCount: packingBoxes,
             packageType: o.isDisposal 
               ? `${packingBoxes} Thùng Tiêu Hủy (Niêm phong QC)` 
               : `${packingBoxes} Thùng đóng gói (${totalQty} món • Khâu QC đóng gói)`,
-            notes: o.notes || o.note || 'Đang chờ gom hàng tại kho cho chuyến tiếp theo',
+            notes: ((o.notes || o.note || '').replace(/\[(?:ORDER_)?ID:[^\]]+\]/gi, '').trim()) || undefined,
             isOutbound: o.isOutbound,
           };
         });
@@ -687,12 +783,15 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setNextWaveTasks(mappedNextTasks);
         setNextBatchQueueCount(mappedNextTasks.length);
 
-        // Kiểm tra nếu tất cả đơn trong chuyến hiện tại đã giao xong hoặc đã báo hoàn -> Chuyển sang hoàn tất chuyến
-        if (
-          mappedCurrentTasks.length > 0 &&
-          mappedCurrentTasks.every(t => t.status === 'DELIVERED' || t.status === 'FAILED')
-        ) {
+        // Cập nhật tripStatus nhất quán theo danh sách đơn hiện tại
+        if (mappedCurrentTasks.length === 0) {
+          setTripStatus('WAITING_ACCEPT');
+        } else if (mappedCurrentTasks.every(t => t.status === 'DELIVERED' || t.status === 'FAILED')) {
           setTripStatus('RETURNING_TO_HUB');
+        } else if (mappedCurrentTasks.some(t => t.status === 'IN_TRANSIT')) {
+          setTripStatus('IN_TRANSIT');
+        } else {
+          setTripStatus('WAITING_ACCEPT');
         }
 
         const currentActive = mappedCurrentTasks.find(t => t.status === 'IN_TRANSIT');
@@ -703,13 +802,10 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setNextWaveTasks([]);
         setActiveTask(null);
         setNextBatchQueueCount(0);
+        setTripStatus('WAITING_ACCEPT');
       }
     } catch (err) {
-      console.warn('[DriverTaskContext] Lỗi tải danh sách đơn hàng:', err);
-      setTasks([]);
-      setNextWaveTasks([]);
-      setActiveTask(null);
-      setNextBatchQueueCount(0);
+      console.warn('[DriverTaskContext] Lỗi tải danh sách đơn hàng, giữ nguyên dữ liệu hiện tại:', err);
     }
   }, [isAuthenticated, driverProfile, completedTaskIds, inTransitTaskIds, failedTaskIds, currentTripNumber, isBatchDeparted, currentTripLockedIds]);
 
@@ -736,6 +832,14 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
 
       socket.on('order_status_updated', () => {
+        fetchLiveAssignedOrders();
+      });
+
+      socket.on('order_cancelled', () => {
+        fetchLiveAssignedOrders();
+      });
+
+      socket.on('outbound_order_updated', () => {
         fetchLiveAssignedOrders();
       });
 
@@ -915,7 +1019,7 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       email: remoteUser?.email,
       role: 'DRIVER',
       licensePlate: remoteUser?.licensePlate || parsedPlate || '59-V1 888.99',
-      vehicleType: remoteUser?.vehicleType || parsedVehicle || 'Xe Máy Thùng Lạnh',
+      vehicleType: normalizeDriverVehicle(remoteUser?.vehicleType || parsedVehicle || 'Xe Máy Lạnh'),
       warehouseCode,
       warehouseName,
       isOnline: true,
@@ -1006,6 +1110,15 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setIsBatchDeparted(false);
     setActiveTask(null);
 
+    const finishedIds = tasks
+      .filter(t => t.status === 'DELIVERED' || t.status === 'FAILED')
+      .flatMap(t => [t.id, t.orderCode])
+      .filter(Boolean);
+
+    const dId = driverProfile?.id || 'default';
+    finishedIds.forEach(id => acknowledgedTripSet.add(id));
+    storageHelper.saveItem(`sfwms_driver_ack_trip_ids_${dId}`, JSON.stringify(Array.from(acknowledgedTripSet)));
+
     // Promote next wave tasks into active current trip tasks
     const newLocked = new Set(nextWaveTasks.flatMap(t => [t.id, t.orderCode]).filter(Boolean));
     setCurrentTripLockedIds(newLocked);
@@ -1016,12 +1129,12 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setCompletedTaskIds(new Set());
     setFailedTaskIds(new Set());
 
-    const dId = driverProfile?.id || '';
-    if (dId) {
-      storageHelper.removeItem(`sfwms_driver_intransit_ids_${dId}`);
-      storageHelper.removeItem(`sfwms_driver_completed_ids_${dId}`);
-      storageHelper.removeItem(`sfwms_driver_failed_ids_${dId}`);
-    }
+    storageHelper.saveItem(`sfwms_driver_trip_number_${dId}`, String(nextTrip));
+    storageHelper.saveItem(`sfwms_driver_batch_departed_${dId}`, JSON.stringify(false));
+    storageHelper.saveItem(`sfwms_driver_locked_trip_ids_${dId}`, JSON.stringify(Array.from(newLocked)));
+    storageHelper.removeItem(`sfwms_driver_intransit_ids_${dId}`);
+    storageHelper.removeItem(`sfwms_driver_completed_ids_${dId}`);
+    storageHelper.removeItem(`sfwms_driver_failed_ids_${dId}`);
 
     if (typeof window !== 'undefined' && window.localStorage) {
       try {
@@ -1033,8 +1146,6 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         window.localStorage.removeItem('sfwms_driver_failed_ids');
       } catch (e) {}
     }
-
-    setTimeout(fetchLiveAssignedOrders, 100);
   };
 
   const startBatchDelivery = async () => {
@@ -1048,6 +1159,10 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const allCurrentIds = new Set(tasks.flatMap(t => [t.id, t.orderCode]).filter(Boolean));
     setCurrentTripLockedIds(allCurrentIds);
 
+    const dId = driverProfile?.id || 'default';
+    storageHelper.saveItem(`sfwms_driver_batch_departed_${dId}`, JSON.stringify(true));
+    storageHelper.saveItem(`sfwms_driver_locked_trip_ids_${dId}`, JSON.stringify(Array.from(allCurrentIds)));
+
     if (typeof window !== 'undefined' && window.localStorage) {
       try {
         window.localStorage.setItem('sfwms_driver_batch_departed', JSON.stringify(true));
@@ -1057,6 +1172,7 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     setInTransitTaskIds(prev => {
       const updated = new Set([...prev, ...newIds]);
+      storageHelper.saveItem(`sfwms_driver_intransit_ids_${dId}`, JSON.stringify(Array.from(updated)));
       if (typeof window !== 'undefined' && window.localStorage) {
         try {
           window.localStorage.setItem('sfwms_driver_intransit_ids', JSON.stringify(Array.from(updated)));
@@ -1070,13 +1186,18 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     // Sync with backend for all assigned orders
     if (toStart.length > 0) {
       setActiveTask({ ...toStart[0], status: 'IN_TRANSIT' });
-      for (const t of toStart) {
-        driverApi.syncOrderStatus(t.id, 'DELIVERING', {
-          destination: t.deliveryAddress,
-          customerName: t.customerName,
-        }).catch(() => {});
-        driverApi.syncOutboundStatus(t.id, 'IN_TRANSIT').catch(() => {});
-      }
+      await Promise.all(
+        toStart.map(async (t) => {
+          await driverApi.syncOrderStatus(t.id, 'DELIVERING', {
+            destination: t.deliveryAddress,
+            customerName: t.customerName,
+          }).catch(() => {});
+          const ok = await driverApi.syncOutboundStatus(t.id, 'IN_TRANSIT').catch(() => false);
+          if (!ok && t.orderCode) {
+            await driverApi.syncOutboundStatus(t.orderCode, 'IN_TRANSIT').catch(() => false);
+          }
+        })
+      );
     }
   };
 
@@ -1164,9 +1285,12 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (cleanK) completedIds.push(cleanK);
     });
 
+    const dId = driverProfile?.id || 'default';
+
     // Track completed ID locally
     setCompletedTaskIds(prev => {
       const updated = new Set([...prev, ...completedIds]);
+      storageHelper.saveItem(`sfwms_driver_completed_ids_${dId}`, JSON.stringify(Array.from(updated)));
       if (typeof window !== 'undefined' && window.localStorage) {
         try {
           window.localStorage.setItem('sfwms_driver_completed_ids', JSON.stringify(Array.from(updated)));
@@ -1179,6 +1303,7 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setInTransitTaskIds(prev => {
       const updated = new Set(prev);
       completedIds.forEach(id => updated.delete(id));
+      storageHelper.saveItem(`sfwms_driver_intransit_ids_${dId}`, JSON.stringify(Array.from(updated)));
       if (typeof window !== 'undefined' && window.localStorage) {
         try {
           window.localStorage.setItem('sfwms_driver_intransit_ids', JSON.stringify(Array.from(updated)));

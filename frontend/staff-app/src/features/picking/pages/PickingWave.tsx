@@ -621,7 +621,7 @@ export const PickingWave: React.FC = () => {
   // Realtime WebSocket trigger immediate silent reload when new orders arrive
   useEffect(() => {
     if (lastEvent) {
-      if (['outbound_order_created', 'new_order', 'order_created', 'outbound_order_updated', 'order_status_updated', 'all_alerts'].includes(lastEvent.type)) {
+      if (['outbound_order_created', 'new_order', 'order_created', 'outbound_order_updated', 'order_status_updated', 'order_cancelled', 'all_alerts'].includes(lastEvent.type)) {
         const evtOrder = lastEvent.data || (lastEvent as any);
         if (evtOrder?.orderCode) {
           const hasRejected = Array.isArray(evtOrder.substitutionRequests) && evtOrder.substitutionRequests.some((r: any) => r.status === 'REJECTED');

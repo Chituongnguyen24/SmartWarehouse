@@ -5,6 +5,7 @@ node_modules/
 # Build & Dist
 dist/
 build/
+.next/
 .expo/
 .expo-shared/
 web-build/

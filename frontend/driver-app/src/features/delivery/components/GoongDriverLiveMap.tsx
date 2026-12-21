@@ -241,6 +241,7 @@ function buildMapHtml(params: {
           updateDriver: updateDriver,
           updateStops: updateStops,
           updateRoute: updateRoute,
+          updateMultiStopRoute: updateMultiStopRoute,
           recenter: recenter,
           fitAll: fitAll
         };
@@ -318,21 +319,24 @@ function buildMapHtml(params: {
           );
           stopsLayer.push(marker);
         });
+      }
 
-        // Remaining coords polyline
+      function updateMultiStopRoute(points) {
+        if (!map || !window.L) return;
+        var L = window.L;
         if (allStopsLine) {
           allStopsLine.remove();
           allStopsLine = null;
         }
-        var remaining = stops.filter(function(s) { return !s.isDelivered; }).map(function(s) { return [s.lat, s.lng]; });
-        if (remaining.length > 1) {
-          allStopsLine = L.polyline(remaining, {
-            color: '#f59e0b',
-            weight: 3,
-            dashArray: '6, 6',
-            opacity: 0.6
-          }).addTo(map);
-        }
+        if (!points || points.length < 2) return;
+        allStopsLine = L.polyline(points, {
+          color: '#f59e0b',
+          weight: 3.5,
+          dashArray: '6, 6',
+          opacity: 0.75,
+          lineCap: 'round',
+          lineJoin: 'round'
+        }).addTo(map);
       }
 
       function updateRoute(points) {
@@ -346,10 +350,11 @@ function buildMapHtml(params: {
         activeRouteLine = L.polyline(points, {
           color: '#0284c7',
           weight: 5,
-          opacity: 0.9,
+          opacity: 0.95,
           lineCap: 'round',
           lineJoin: 'round'
         }).addTo(map);
+        activeRouteLine.bringToFront();
       }
 
       function recenter() {
@@ -384,6 +389,8 @@ function buildMapHtml(params: {
             updateStops(msg.stops);
           } else if (msg.type === 'UPDATE_ROUTE') {
             updateRoute(msg.points);
+          } else if (msg.type === 'UPDATE_MULTI_ROUTE') {
+            updateMultiStopRoute(msg.points);
           } else if (msg.type === 'RECENTER') {
             recenter();
           } else if (msg.type === 'FIT_ALL') {
@@ -431,6 +438,7 @@ export const GoongDriverLiveMap: React.FC<GoongDriverLiveMapProps> = ({
 
   // Smart API Throttling & Caching Refs
   const lastRoutedTaskIdRef = useRef<string | null>(null);
+  const lastStopsSigRef = useRef<string>('');
   const lastRoutedCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const lastFetchTimeRef = useRef<number>(0);
 
@@ -714,7 +722,9 @@ export const GoongDriverLiveMap: React.FC<GoongDriverLiveMapProps> = ({
       const destGeo = resolveCoordsAndCleanAddress(address, latVal, lngVal);
 
       const now = Date.now();
+      const stopsSig = preparedStops.map((s) => `${s.id}:${s.isDelivered ? 1 : 0}`).join('|');
       const hasTaskChanged = lastRoutedTaskIdRef.current !== targetTask.id;
+      const hasStopsChanged = lastStopsSigRef.current !== stopsSig;
       const lastCoords = lastRoutedCoordsRef.current;
 
       let distanceMovedKm = 999;
@@ -724,92 +734,149 @@ export const GoongDriverLiveMap: React.FC<GoongDriverLiveMapProps> = ({
         distanceMovedKm = Math.sqrt(dLat * dLat + dLng * dLng);
       }
 
-      const shouldCallGoongApi = hasTaskChanged || (distanceMovedKm > 0.3 && now - lastFetchTimeRef.current > 30000);
+      const shouldCallGoongApi =
+        hasTaskChanged || hasStopsChanged || (distanceMovedKm > 0.3 && now - lastFetchTimeRef.current > 30000);
 
       if (shouldCallGoongApi) {
         lastRoutedTaskIdRef.current = targetTask.id;
+        lastStopsSigRef.current = stopsSig;
         lastRoutedCoordsRef.current = { lat: driverLocation.lat, lng: driverLocation.lng };
         lastFetchTimeRef.current = now;
 
         const vehicle = vehicleType === 'TRUCK' || vehicleType === 'VAN' ? 'car' : 'bike';
-        const goongUrl = `https://rsapi.goong.io/Direction?origin=${driverLocation.lat},${driverLocation.lng}&destination=${destGeo.lat},${destGeo.lng}&vehicle=${vehicle}&api_key=${GOONG_API_KEY}`;
+
+        const fetchOsrmRoadRoute = async (waypoints: [number, number][]) => {
+          const coordStr = waypoints.map(([lat, lng]) => `${lng},${lat}`).join(';');
+          const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=polyline`;
+          const res = await fetch(osrmUrl);
+          if (!res.ok) return null;
+          const data = await res.json();
+          const route = data?.routes?.[0];
+          if (!route?.geometry) return null;
+          return {
+            points: decodePolyline(route.geometry),
+            distanceKm: (route.distance || 0) / 1000,
+            durationMin: Math.ceil((route.duration || 0) / 60),
+          };
+        };
+
+        const fetchRoadRoute = async (waypoints: [number, number][]) => {
+          if (waypoints.length === 2) {
+            try {
+              const goongUrl = `https://rsapi.goong.io/Direction?origin=${waypoints[0][0]},${waypoints[0][1]}&destination=${waypoints[1][0]},${waypoints[1][1]}&vehicle=${vehicle}&api_key=${GOONG_API_KEY}`;
+              const res = await fetch(goongUrl);
+              if (res.ok) {
+                const data = await res.json();
+                const route = data?.routes?.[0];
+                const encoded = route?.overview_polyline?.points;
+                if (encoded) {
+                  return {
+                    points: decodePolyline(encoded),
+                    distanceKm: (route.legs?.[0]?.distance?.value || 0) / 1000,
+                    durationMin: Math.ceil((route.legs?.[0]?.duration?.value || 0) / 60),
+                  };
+                }
+              }
+            } catch {
+              // Fallback to OSRM below
+            }
+          }
+          try {
+            return await fetchOsrmRoadRoute(waypoints);
+          } catch {
+            return null;
+          }
+        };
+
+        const applyActiveRoute = (polyPoints: [number, number][], isFallback = false) => {
+          setActiveRoutePoints(polyPoints);
+          if (Platform.OS === 'web' && leafletMapRef.current && (window as any).L) {
+            const L = (window as any).L;
+            if (activeRoutePolylineRef.current) activeRoutePolylineRef.current.remove();
+            activeRoutePolylineRef.current = L.polyline(polyPoints, {
+              color: '#0284c7',
+              weight: isFallback ? 4 : 5,
+              opacity: 0.9,
+              dashArray: isFallback ? '8, 8' : undefined,
+              lineCap: 'round',
+              lineJoin: 'round',
+            }).addTo(leafletMapRef.current);
+          }
+          if (Platform.OS !== 'web' && webViewRef.current) {
+            const ptsJson = JSON.stringify(polyPoints);
+            const js = `if(window.driverMap&&window.driverMap.updateRoute){window.driverMap.updateRoute(${ptsJson});}true;`;
+            webViewRef.current.injectJavaScript(js);
+          }
+        };
+
+        const applyMultiStopRoute = (polyPoints: [number, number][]) => {
+          if (Platform.OS === 'web' && leafletMapRef.current && (window as any).L) {
+            const L = (window as any).L;
+            if (allStopsPolylineRef.current) allStopsPolylineRef.current.remove();
+            if (polyPoints.length >= 2) {
+              allStopsPolylineRef.current = L.polyline(polyPoints, {
+                color: '#f59e0b',
+                weight: 3.5,
+                dashArray: '6, 6',
+                opacity: 0.75,
+                lineCap: 'round',
+                lineJoin: 'round',
+              }).addTo(leafletMapRef.current);
+            }
+          }
+          if (Platform.OS !== 'web' && webViewRef.current) {
+            const ptsJson = JSON.stringify(polyPoints);
+            const js = `if(window.driverMap&&window.driverMap.updateMultiStopRoute){window.driverMap.updateMultiStopRoute(${ptsJson});}true;`;
+            webViewRef.current.injectJavaScript(js);
+          }
+        };
 
         setIsRoutingLoading(true);
-        fetch(goongUrl)
-          .then((res) => res.json())
-          .then((data) => {
-            if (data && data.routes && data.routes[0]) {
-              const route = data.routes[0];
-              const distanceKm = (route.legs[0]?.distance?.value || 0) / 1000;
-              const durationMin = Math.ceil((route.legs[0]?.duration?.value || 0) / 60);
+        const upcomingStopsCoords: [number, number][] = preparedStops
+          .filter((s) => !s.isDelivered && s.id !== targetTask.id)
+          .map((s) => [s.lat, s.lng]);
 
-              setDistanceEtaText(
-                `Đến ${targetTask.customerName}: ${distanceKm.toFixed(1)} km (~${durationMin} phút)`
-              );
-
-              const encoded = route.overview_polyline?.points;
-              if (encoded) {
-                const polyPoints = decodePolyline(encoded);
-                setActiveRoutePoints(polyPoints);
-
-                // Update Web
-                if (Platform.OS === 'web' && leafletMapRef.current && (window as any).L) {
-                  const L = (window as any).L;
-                  if (activeRoutePolylineRef.current) activeRoutePolylineRef.current.remove();
-                  activeRoutePolylineRef.current = L.polyline(polyPoints, {
-                    color: '#0284c7',
-                    weight: 5,
-                    opacity: 0.9,
-                    lineCap: 'round',
-                    lineJoin: 'round',
-                  }).addTo(leafletMapRef.current);
-                }
-
-                // Update Native
-                if (Platform.OS !== 'web' && webViewRef.current) {
-                  const ptsJson = JSON.stringify(polyPoints);
-                  const js = `if(window.driverMap&&window.driverMap.updateRoute){window.driverMap.updateRoute(${ptsJson});}true;`;
-                  webViewRef.current.injectJavaScript(js);
-                }
-              }
+        Promise.all([
+          fetchRoadRoute([
+            [driverLocation.lat, driverLocation.lng],
+            [destGeo.lat, destGeo.lng],
+          ]),
+          upcomingStopsCoords.length > 0
+            ? fetchOsrmRoadRoute([[destGeo.lat, destGeo.lng], ...upcomingStopsCoords]).catch(() => null)
+            : Promise.resolve(null),
+        ])
+          .then(([activeRes, multiRes]) => {
+            if (multiRes && multiRes.points.length >= 2) {
+              applyMultiStopRoute(multiRes.points);
             } else {
-              const fallbackPoints: [number, number][] = [
-                [driverLocation.lat, driverLocation.lng],
-                [destGeo.lat, destGeo.lng],
-              ];
-              setActiveRoutePoints(fallbackPoints);
+              applyMultiStopRoute([]);
+            }
+
+            if (activeRes && activeRes.points.length >= 2) {
+              setDistanceEtaText(
+                `Đến ${targetTask.customerName}: ${activeRes.distanceKm.toFixed(1)} km (~${activeRes.durationMin} phút)`
+              );
+              applyActiveRoute(activeRes.points, false);
+            } else {
               setDistanceEtaText(`Đang dẫn đường đến ${targetTask.customerName}`);
-
-              if (Platform.OS === 'web' && leafletMapRef.current && (window as any).L) {
-                const L = (window as any).L;
-                if (activeRoutePolylineRef.current) activeRoutePolylineRef.current.remove();
-                activeRoutePolylineRef.current = L.polyline(fallbackPoints, {
-                  color: '#0284c7',
-                  weight: 4,
-                  dashArray: '8, 8',
-                }).addTo(leafletMapRef.current);
-              }
-
-              if (Platform.OS !== 'web' && webViewRef.current) {
-                const ptsJson = JSON.stringify(fallbackPoints);
-                const js = `if(window.driverMap&&window.driverMap.updateRoute){window.driverMap.updateRoute(${ptsJson});}true;`;
-                webViewRef.current.injectJavaScript(js);
-              }
+              applyActiveRoute(
+                [
+                  [driverLocation.lat, driverLocation.lng],
+                  [destGeo.lat, destGeo.lng],
+                ],
+                true
+              );
             }
           })
           .catch((err) => {
-            console.warn('Goong driver route fetch fallback:', err);
-            const fallbackPoints: [number, number][] = [
-              [driverLocation.lat, driverLocation.lng],
-              [destGeo.lat, destGeo.lng],
-            ];
-            setActiveRoutePoints(fallbackPoints);
-
-            if (Platform.OS !== 'web' && webViewRef.current) {
-              const ptsJson = JSON.stringify(fallbackPoints);
-              const js = `if(window.driverMap&&window.driverMap.updateRoute){window.driverMap.updateRoute(${ptsJson});}true;`;
-              webViewRef.current.injectJavaScript(js);
-            }
+            console.warn('Driver road route fetch fallback:', err);
+            applyActiveRoute(
+              [
+                [driverLocation.lat, driverLocation.lng],
+                [destGeo.lat, destGeo.lng],
+              ],
+              true
+            );
           })
           .finally(() => {
             setIsRoutingLoading(false);
@@ -844,68 +911,16 @@ export const GoongDriverLiveMap: React.FC<GoongDriverLiveMapProps> = ({
 
   return (
     <View style={styles.cardContainer}>
-      {/* ── TOP MAP HUD BAR ── */}
-      <View style={styles.topHud}>
-        <View style={styles.gpsStatusWrap}>
-          <View style={styles.pulsingDot} />
-          <View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={styles.gpsTitle}>GOONG MAPS DẪN ĐƯỜNG GPS</Text>
-              <View style={styles.liveTag}>
-                <Text style={styles.liveTagText}>TRỰC TUYẾN</Text>
-              </View>
-            </View>
-            <Text style={styles.gpsCoords}>
-              {driverLocation.lat.toFixed(4)}, {driverLocation.lng.toFixed(4)} • Tốc độ:{' '}
-              <Text style={{ color: '#166534', fontWeight: '700' }}>
-                {driverLocation.speedKmh || 0} km/h
-              </Text>
-            </Text>
-          </View>
-        </View>
-
-        {/* Action Controls */}
-        <View style={styles.hudActions}>
-          <TouchableOpacity
-            style={styles.hudBtn}
-            onPress={handleRecenter}
-            activeOpacity={0.8}
-          >
-            <LocateFixed size={16} color="#38bdf8" />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.hudBtn}
-            onPress={handleFitAll}
-            activeOpacity={0.8}
-          >
-            <Route size={16} color="#fbbf24" />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.hudBtn, isExpanded && { backgroundColor: '#0284c7' }]}
-            onPress={() => setIsExpanded(!isExpanded)}
-            activeOpacity={0.8}
-          >
-            {isExpanded ? (
-              <Minimize2 size={16} color="#ffffff" />
-            ) : (
-              <Maximize2 size={16} color="#cbd5e1" />
-            )}
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* ── INTERACTIVE GOONG MAP VIEW CONTAINER ── */}
-      <View style={[styles.mapWrap, { height: isExpanded ? 420 : 250 }]}>
+      {/* ── INTERACTIVE LIVE MAP CONTAINER (GRAB / BE STYLE) ── */}
+      <View style={[styles.mapWrap, { height: isExpanded ? 420 : 280 }]}>
         {Platform.OS === 'web' ? (
           <div
             ref={mapContainerRef as any}
             style={{
               width: '100%',
               height: '100%',
-              borderRadius: '0 0 10px 10px',
-              backgroundColor: '#090d16',
+              borderRadius: '16px',
+              backgroundColor: '#e2e8f0',
             }}
           />
         ) : WebViewComponent ? (
@@ -920,7 +935,6 @@ export const GoongDriverLiveMap: React.FC<GoongDriverLiveMapProps> = ({
             scrollEnabled={false}
             style={styles.webView}
             onLoadEnd={() => {
-              // Sync latest route points if available once map loads
               if (webViewRef.current && activeRoutePoints.length > 0) {
                 const ptsJson = JSON.stringify(activeRoutePoints);
                 webViewRef.current.injectJavaScript(`if(window.driverMap&&window.driverMap.updateRoute){window.driverMap.updateRoute(${ptsJson});}true;`);
@@ -929,22 +943,52 @@ export const GoongDriverLiveMap: React.FC<GoongDriverLiveMapProps> = ({
           />
         ) : (
           <View style={styles.nativeFallback}>
-            <ActivityIndicator size="small" color="#0284c7" />
-            <Text style={{ color: '#94a3b8', fontSize: 12, marginTop: 8 }}>
-              Đang khởi tạo bản đồ...
+            <ActivityIndicator size="small" color="#059669" />
+            <Text style={{ color: '#475569', fontSize: 12, marginTop: 8 }}>
+              Đang tải bản đồ lộ trình...
             </Text>
           </View>
         )}
 
-        {/* Bottom Floating Route Info Banner */}
+        {/* Top Floating Ride-Hailing Pill (Grab/Be style) */}
+        <View style={styles.topFloatingPill}>
+          <View style={styles.pulsingDot} />
+          <Text style={styles.topPillTitle}>
+            Lộ trình giao • {preparedStops.filter((s) => !s.isDelivered).length} điểm còn lại
+          </Text>
+        </View>
+
+        {/* Right Floating Action Buttons (White Circles with Shadow) */}
+        <View style={styles.floatingActionsCol}>
+          <TouchableOpacity style={styles.floatingCircleBtn} onPress={handleRecenter} activeOpacity={0.85}>
+            <LocateFixed size={17} color="#0f172a" />
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.floatingCircleBtn} onPress={handleFitAll} activeOpacity={0.85}>
+            <Route size={17} color="#059669" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.floatingCircleBtn, isExpanded && { backgroundColor: '#059669' }]}
+            onPress={() => setIsExpanded(!isExpanded)}
+            activeOpacity={0.85}
+          >
+            {isExpanded ? <Minimize2 size={16} color="#ffffff" /> : <Maximize2 size={16} color="#0f172a" />}
+          </TouchableOpacity>
+        </View>
+
+        {/* Bottom Floating White Route Card (Grab/Be style) */}
         <View style={styles.routeFloatingBanner}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, gap: 8 }}>
-            <Navigation size={16} color="#38bdf8" />
-            <Text style={styles.routeBannerText} numberOfLines={1}>
+          <View style={styles.routeNavIconCircle}>
+            <Navigation size={15} color="#ffffff" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.routeBannerText}>
               {distanceEtaText}
             </Text>
+            <Text style={styles.routeSubMeta}>
+              Tốc độ: {driverLocation.speedKmh || 0} km/h • Đang đồng bộ vị trí GPS
+            </Text>
           </View>
-          {isRoutingLoading && <ActivityIndicator size="small" color="#38bdf8" />}
+          {isRoutingLoading && <ActivityIndicator size="small" color="#059669" />}
         </View>
       </View>
     </View>
@@ -953,35 +997,19 @@ export const GoongDriverLiveMap: React.FC<GoongDriverLiveMapProps> = ({
 
 const styles = StyleSheet.create({
   cardContainer: {
-    backgroundColor: '#090d16',
-    borderRadius: 10,
+    backgroundColor: '#f1f5f9',
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#1e293b',
-    marginHorizontal: 16,
-    marginTop: 10,
+    borderColor: '#cbd5e1',
+    marginHorizontal: 14,
+    marginTop: 8,
     marginBottom: 12,
     overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 6,
-    elevation: 3,
-  },
-  topHud: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    backgroundColor: '#0f172a',
-    borderBottomWidth: 1,
-    borderBottomColor: '#1e293b',
-  },
-  gpsStatusWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.14,
+    shadowRadius: 10,
+    elevation: 5,
   },
   pulsingDot: {
     width: 8,
@@ -989,88 +1017,103 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     backgroundColor: '#16a34a',
   },
-  gpsTitle: {
-    color: '#f8fafc',
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-  },
-  liveTag: {
-    backgroundColor: '#f0fdf4',
-    paddingHorizontal: 5,
-    paddingVertical: 1.5,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: '#bbf7d0',
-  },
-  liveTagText: {
-    color: '#166534',
-    fontSize: 8.5,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-  },
-  gpsCoords: {
-    color: '#94a3b8',
-    fontSize: 10.5,
-    fontWeight: '500',
-    marginTop: 2,
-  },
-  hudActions: {
+  topFloatingPill: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 7,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.15,
+    shadowRadius: 4,
+    elevation: 4,
+    zIndex: 999,
   },
-  hudBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 6,
-    backgroundColor: '#1e293b',
+  topPillTitle: {
+    color: '#0f172a',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  floatingActionsCol: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    gap: 8,
+    zIndex: 999,
+  },
+  floatingCircleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255, 255, 255, 0.96)',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#334155',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.16,
+    shadowRadius: 4,
+    elevation: 4,
   },
   mapWrap: {
     width: '100%',
     position: 'relative',
-    backgroundColor: '#090d16',
+    backgroundColor: '#e2e8f0',
   },
   webView: {
     flex: 1,
-    backgroundColor: '#090d16',
-    borderBottomLeftRadius: 10,
-    borderBottomRightRadius: 10,
+    backgroundColor: '#e2e8f0',
+    borderRadius: 16,
   },
   nativeFallback: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#0f172a',
+    backgroundColor: '#f8fafc',
     padding: 20,
   },
   routeFloatingBanner: {
     position: 'absolute',
-    bottom: 8,
+    bottom: 10,
     left: 10,
     right: 10,
-    backgroundColor: 'rgba(15, 23, 42, 0.94)',
-    borderRadius: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.97)',
+    borderRadius: 14,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 10,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    borderWidth: 1,
-    borderColor: '#334155',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
+    gap: 10,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.18,
+    shadowRadius: 8,
+    elevation: 6,
     zIndex: 999,
   },
+  routeNavIconCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#059669',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
   routeBannerText: {
-    color: '#f8fafc',
-    fontSize: 11.5,
-    fontWeight: '600',
+    color: '#0f172a',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  routeSubMeta: {
+    color: '#64748b',
+    fontSize: 10.5,
+    fontWeight: '500',
+    marginTop: 2,
   },
 });

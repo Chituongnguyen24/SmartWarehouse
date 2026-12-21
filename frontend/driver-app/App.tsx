@@ -3,23 +3,22 @@ import { View, StyleSheet, TouchableOpacity, Text, Platform, Image, ActivityIndi
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DriverTaskProvider, useDriverTask, HomeScreen, TaskDetailScreen, ProofOfDeliveryScreen } from '@/features/delivery';
-import { ColdChainScreen } from '@/features/cold-chain';
+// [HƯỚNG PHÁT TRIỂN - TẠM ẨN] Giám sát nhiệt độ thùng xe
+// import { ColdChainScreen } from '@/features/cold-chain';
 import { EarningsScreen } from '@/features/earnings';
 import { LoginScreen } from '@/features/auth';
 import { COLORS } from '@/shared';
 import { DeliveryTask } from '@/types/driver';
-import { Navigation, Thermometer, Receipt } from 'lucide-react-native';
+import { Navigation, PackageCheck, Receipt } from 'lucide-react-native';
 
-type ActiveTab = 'ROUTE' | 'COLD_CHAIN' | 'EARNINGS';
+type ActiveTab = 'ACTIVE' | 'PENDING' | 'EARNINGS';
 
 const DriverMainAppContent: React.FC = () => {
   const insets = useSafeAreaInsets();
-  const [currentTab, setCurrentTab] = useState<ActiveTab>('ROUTE');
+  const { inTransitTasks, assignedTasks, tasks } = useDriverTask();
+  const [currentTab, setCurrentTab] = useState<ActiveTab>(inTransitTasks.length > 0 ? 'ACTIVE' : 'PENDING');
   const [selectedTask, setSelectedTask] = useState<DeliveryTask | null>(null);
   const [inPOD, setInPOD] = useState(false);
-
-  const { inTransitTasks, assignedTasks, tasks } = useDriverTask();
-  const totalActiveTasks = inTransitTasks.length + assignedTasks.length;
 
   // Dynamic safe area bottom padding to protect tab bar from 3-button or gesture nav bar
   const bottomNavPadding = insets.bottom > 0 ? insets.bottom + 2 : (Platform.OS === 'android' ? 16 : 8);
@@ -41,7 +40,7 @@ const DriverMainAppContent: React.FC = () => {
             onSuccess={() => {
               setInPOD(false);
               setSelectedTask(null);
-              setCurrentTab('ROUTE');
+              setCurrentTab('ACTIVE');
             }}
           />
         ) : liveSelectedTask ? (
@@ -52,8 +51,10 @@ const DriverMainAppContent: React.FC = () => {
           />
         ) : (
           <>
-            {currentTab === 'ROUTE' && (
+            {(currentTab === 'ACTIVE' || currentTab === 'PENDING') && (
               <HomeScreen
+                mode={currentTab}
+                onSwitchMode={(m) => setCurrentTab(m)}
                 onSelectTask={(task) => setSelectedTask(task)}
                 onOpenPOD={(task) => {
                   setSelectedTask(task);
@@ -61,7 +62,6 @@ const DriverMainAppContent: React.FC = () => {
                 }}
               />
             )}
-            {currentTab === 'COLD_CHAIN' && <ColdChainScreen />}
             {currentTab === 'EARNINGS' && <EarningsScreen />}
           </>
         )}
@@ -73,48 +73,53 @@ const DriverMainAppContent: React.FC = () => {
           <View style={styles.tabBar}>
             <TouchableOpacity
               style={styles.tabItem}
-              onPress={() => setCurrentTab('ROUTE')}
+              onPress={() => setCurrentTab('ACTIVE')}
               activeOpacity={0.8}
             >
-              <View style={[styles.iconWrapper, currentTab === 'ROUTE' && styles.iconWrapperActive]}>
+              <View style={[styles.iconWrapper, currentTab === 'ACTIVE' && styles.iconWrapperActive]}>
                 <Navigation
                   size={20}
-                  color={currentTab === 'ROUTE' ? '#38bdf8' : '#94a3b8'}
+                  color={currentTab === 'ACTIVE' ? '#38bdf8' : '#94a3b8'}
                 />
-                {totalActiveTasks > 0 && (
+                {inTransitTasks.length > 0 && (
                   <View style={styles.badge}>
-                    <Text style={styles.badgeText}>{totalActiveTasks}</Text>
+                    <Text style={styles.badgeText}>{inTransitTasks.length}</Text>
                   </View>
                 )}
               </View>
               <Text
                 style={[
                   styles.tabLabel,
-                  currentTab === 'ROUTE' && styles.tabLabelActive,
+                  currentTab === 'ACTIVE' && styles.tabLabelActive,
                 ]}
               >
-                Lộ trình giao
+                Đang giao
               </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={styles.tabItem}
-              onPress={() => setCurrentTab('COLD_CHAIN')}
+              onPress={() => setCurrentTab('PENDING')}
               activeOpacity={0.8}
             >
-              <View style={[styles.iconWrapper, currentTab === 'COLD_CHAIN' && styles.iconWrapperActive]}>
-                <Thermometer
+              <View style={[styles.iconWrapper, currentTab === 'PENDING' && styles.iconWrapperActive]}>
+                <PackageCheck
                   size={20}
-                  color={currentTab === 'COLD_CHAIN' ? '#38bdf8' : '#94a3b8'}
+                  color={currentTab === 'PENDING' ? '#38bdf8' : '#94a3b8'}
                 />
+                {assignedTasks.length > 0 && (
+                  <View style={[styles.badge, { backgroundColor: '#f59e0b' }]}>
+                    <Text style={styles.badgeText}>{assignedTasks.length}</Text>
+                  </View>
+                )}
               </View>
               <Text
                 style={[
                   styles.tabLabel,
-                  currentTab === 'COLD_CHAIN' && styles.tabLabelActive,
+                  currentTab === 'PENDING' && styles.tabLabelActive,
                 ]}
               >
-                Nhiệt độ thùng xe
+                Chờ nhận
               </Text>
             </TouchableOpacity>
 

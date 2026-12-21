@@ -27,6 +27,7 @@ export interface PrintableOrder {
   destination?: string;
   totalAmount?: number;
   paymentMethod?: string;
+  paymentStatus?: string;
   status: string;
   assignedDriverName?: string;
   assignedDriverPhone?: string;
@@ -113,6 +114,10 @@ export const PrintOrderSlipModal: React.FC<Props> = ({ order, onClose }) => {
     ? 0
     : (order.totalAmount || calculatedTotal || 0);
 
+  const isCodSale =
+    String(order.paymentMethod || 'cod').toLowerCase() === 'cod' &&
+    order.paymentStatus !== 'PAID';
+
   // Classification specific contents
   const config = {
     SALE: {
@@ -124,19 +129,19 @@ export const PrintOrderSlipModal: React.FC<Props> = ({ order, onClose }) => {
       subTitle: 'DELIVERY & CASH-ON-DELIVERY SLIP (BÁN HÀNG SIÊU THỊ)',
       receiverHeader: 'Thông Tin Người Nhận Hàng (Khách Hàng)',
       receiverName: order.customerName || order.requesterName || 'Khách hàng C.T Mart',
-      receiverPhone: order.customerPhone || '0901234567',
+      receiverPhone: order.customerPhone || '—',
       receiverAddress: order.customerAddress || order.destination || 'Gò Vấp, TP.HCM',
       carrierHeader: 'Đơn Vị Vận Chuyển Siêu Thị',
       carrierName: order.assignedDriverName || 'Đội xe Hỏa tốc Siêu thị CityMart',
       carrierPlate: order.assignedDriverPlate,
-      paymentLabel: order.paymentMethod === 'cod' ? 'Thu hộ tiền mặt (COD)' : 'Đã thanh toán (VNPay / Online)',
-      paymentColor: order.paymentMethod === 'cod' ? '#dc2626' : '#2563eb',
-      codText: order.paymentMethod === 'cod' ? `${displayTotal.toLocaleString('vi-VN')}đ` : '0đ (Đã TT)',
+      paymentLabel: isCodSale ? 'Thu hộ tiền mặt (COD)' : 'Đã thanh toán (Online)',
+      paymentColor: isCodSale ? '#dc2626' : '#2563eb',
+      codText: isCodSale ? `${displayTotal.toLocaleString('vi-VN')}đ` : '0đ (Đã TT)',
       noticeIcon: <ShieldCheck size={16} color="#059669" />,
       noticeText: 'Bảo đảm chuỗi lạnh tiêu chuẩn 0 - 4°C. Quý khách vui lòng kiểm tra kỹ số lượng & chất lượng thực phẩm trước khi nhận hàng.',
       sigCol1: { role: 'Người Soạn Hàng (Kho)', note: '(Ký & ghi rõ họ tên)', name: 'Nhân viên Kho Gò Vấp' },
-      sigCol2: { role: 'Nhân Viên Giao Hàng', note: '(Ký nhận đơn hàng)', name: order.assignedDriverName || 'Shipper C.T Mart' },
-      sigCol3: { role: 'Người Nhận Hàng', note: '(Ký & xác nhận đủ hàng)', name: order.customerName || 'Khách hàng' },
+      sigCol2: { role: 'Nhân Viên Giao Hàng', note: '(Ký nhận đơn hàng)', name: order.assignedDriverName || 'Tài xế C.T Mart' },
+      sigCol3: { role: 'Người Nhận Hàng', note: '(Ký & xác nhận đủ hàng)', name: order.customerName || order.requesterName || 'Khách hàng' },
     },
     DISPOSAL: {
       tag: 'LỆNH XUẤT TIÊU HỦY & XỬ LÝ CHẤT THẢI MÔI TRƯỜNG',
@@ -181,7 +186,7 @@ export const PrintOrderSlipModal: React.FC<Props> = ({ order, onClose }) => {
       noticeIcon: <RefreshCcw size={16} color="#b91c1c" />,
       noticeText: 'BIÊN BẢN HÀNG HOÀN: Hàng hóa xuất trả do lỗi bao bì/chất lượng hoặc giao thất bại. Đề nghị đối chiếu nguyên seal và cấn trừ công nợ.',
       sigCol1: { role: 'Thủ Kho Xuất Trả', note: '(Ký & ghi rõ họ tên)', name: 'Thủ kho C.T Mart Gò Vấp' },
-      sigCol2: { role: 'Tài Xế Hoàn Hàng', note: '(Ký nhận vận chuyển)', name: order.assignedDriverName || 'Shipper Hoàn Hàng' },
+      sigCol2: { role: 'Tài Xế Hoàn Hàng', note: '(Ký nhận vận chuyển)', name: order.assignedDriverName || 'Tài xế Hoàn Hàng' },
       sigCol3: { role: 'Đại Diện Nhà Cung Cấp', note: '(Ký & đóng dấu nhận hàng)', name: 'Đại diện NCC / Đối tác' },
     },
     TRANSFER: {
@@ -394,6 +399,11 @@ export const PrintOrderSlipModal: React.FC<Props> = ({ order, onClose }) => {
                   Biển số xe: <b>{config.carrierPlate}</b>
                 </div>
               )}
+              {order.assignedDriverPhone && (
+                <div style={{ fontSize: '11.5px', color: '#334155', marginTop: '2px' }}>
+                  SĐT tài xế: <b>{order.assignedDriverPhone}</b>
+                </div>
+              )}
               {order.tripNumber && (
                 <div style={{ fontSize: '11.5px', color: '#0284c7', fontWeight: 700, marginTop: '2px' }}>
                   Chuyến giao hàng: <b>Chuyến #{order.tripNumber} (Tuyến giao hàng)</b>
@@ -499,7 +509,7 @@ export const PrintOrderSlipModal: React.FC<Props> = ({ order, onClose }) => {
                 <span style={{ color: '#059669', fontWeight: 700 }}>Miễn phí (Hệ thống)</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 900, color: '#0f172a', borderTop: '1px solid #cbd5e1', paddingTop: '5px' }}>
-                <span>TỔNG THU {order.paymentMethod === 'cod' && classification === 'SALE' ? 'COD' : ''}:</span>
+                <span>TỔNG THU {isCodSale && classification === 'SALE' ? 'COD' : ''}:</span>
                 <span style={{ color: config.paymentColor }}>
                   {config.codText}
                 </span>

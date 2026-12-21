@@ -167,7 +167,7 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({ task: initia
               <View style={styles.navIconBox}>
                 <Navigation size={14} color="#0284c7" />
               </View>
-              <Text style={[styles.mapHeaderTitle, { flexShrink: 1 }]} numberOfLines={1}>Dẫn đường (Điểm #{task.sequenceOrder})</Text>
+              <Text style={[styles.mapHeaderTitle, { flexShrink: 1 }]}>Dẫn đường (Điểm #{task.sequenceOrder})</Text>
             </View>
             <TouchableOpacity style={styles.googleMapBtn} onPress={handleOpenMap} activeOpacity={0.8}>
               <Text style={styles.googleMapText}>Mở Maps</Text>
@@ -182,7 +182,7 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({ task: initia
             <View style={styles.routeLine} />
             <View style={styles.routePoint}>
               <View style={[styles.pointDot, { backgroundColor: '#dc2626' }]} />
-              <Text style={styles.pointLabel} numberOfLines={2}>Đến: <Text style={styles.bold}>{task.deliveryAddress}</Text></Text>
+              <Text style={styles.pointLabel}>Đến: <Text style={styles.bold}>{task.deliveryAddress}</Text></Text>
             </View>
           </View>
 
@@ -192,37 +192,19 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({ task: initia
           </View>
         </View>
 
-        {/* Cold-Chain Container Temperature Check */}
-        <View style={[styles.tempAlertCard, driverProfile.currentTemp <= 4 ? styles.tempGood : styles.tempWarning]}>
-          <View style={styles.tempIconContainer}>
-            <Thermometer size={18} color={driverProfile.currentTemp <= 4 ? '#0f766e' : '#dc2626'} />
-          </View>
-          <View style={{ marginLeft: 10, flex: 1 }}>
-            <Text style={styles.tempTitle}>Nhiệt độ thùng bảo quản: {driverProfile.currentTemp.toFixed(1)}°C</Text>
-            <Text style={styles.tempDesc}>
-              {driverProfile.currentTemp <= 4
-                ? 'Tiêu chuẩn tươi mát (0-4°C) an toàn cho thực phẩm tươi sống.'
-                : 'CẢNH BÁO: Nhiệt độ vượt ngưỡng! Vui lòng kiểm tra lại thiết bị làm lạnh.'}
-            </Text>
-          </View>
-        </View>
-
         {/* Customer Info Card */}
         <View style={styles.card}>
           <Text style={styles.cardSectionTitle}>Thông tin người nhận</Text>
 
           <View style={styles.customerHeaderRow}>
             <View style={{ flex: 1, marginRight: 8, flexShrink: 1 }}>
-              <Text style={styles.customerName} numberOfLines={1}>{task.customerName}</Text>
+              <Text style={styles.customerName}>{task.customerName}</Text>
               <Text style={styles.customerPhone}>{task.customerPhone}</Text>
             </View>
 
             <View style={styles.contactActionGroup}>
               <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: COLORS.primary }]} onPress={handleCall} activeOpacity={0.8}>
                 <Phone size={18} color={COLORS.surface} />
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: COLORS.routeBlue }]} onPress={handleSMS} activeOpacity={0.8}>
-                <MessageSquare size={18} color={COLORS.surface} />
               </TouchableOpacity>
             </View>
           </View>
@@ -279,7 +261,7 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({ task: initia
                   <View key={idx} style={styles.itemRow}>
                     <View style={{ flex: 1, marginRight: 8, flexShrink: 1 }}>
                       <Text style={styles.itemName}>{it.name}</Text>
-                      <Text style={styles.itemMeta}>Đơn vị tính: {unitName} • Bảo quản: {it.temperatureNote || 'Lạnh 0-4°C'}</Text>
+                      <Text style={styles.itemMeta}>Đơn vị tính: {unitName}</Text>
                     </View>
                     <Text style={[styles.itemQty, { flexShrink: 0 }]}>x{it.quantity} {unitName}</Text>
                   </View>
@@ -393,7 +375,7 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({ task: initia
             >
               <CheckCircle size={16} color="#ffffff" style={{ marginRight: 6 }} />
               <Text style={styles.actionBtnText}>
-                Xác nhận bàn giao
+                Xác nhận giao
               </Text>
             </TouchableOpacity>
           </View>
@@ -417,7 +399,7 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({ task: initia
             >
               <CheckCircle size={16} color="#ffffff" style={{ marginRight: 6 }} />
               <Text style={styles.actionBtnText}>
-                Xác nhận bàn giao
+                Xác nhận giao
               </Text>
             </TouchableOpacity>
           </View>

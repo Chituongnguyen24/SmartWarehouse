@@ -434,7 +434,7 @@ export const StockLookup: React.FC = () => {
   // Realtime Socket Trigger
   useEffect(() => {
     if (lastEvent) {
-      if (['outbound_order_created', 'outbound_order_updated', 'order_status_updated', 'inventory_updated'].includes(lastEvent.type)) {
+      if (['outbound_order_created', 'outbound_order_updated', 'order_status_updated', 'order_cancelled', 'inventory_updated'].includes(lastEvent.type)) {
         loadData();
       }
     }

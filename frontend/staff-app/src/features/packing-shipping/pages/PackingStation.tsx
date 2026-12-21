@@ -300,7 +300,7 @@ export const PackingStation: React.FC = () => {
   // Realtime WebSocket Trigger
   useEffect(() => {
     if (lastEvent) {
-      if (['outbound_order_created', 'outbound_order_updated', 'order_status_updated'].includes(lastEvent.type)) {
+      if (['outbound_order_created', 'outbound_order_updated', 'order_status_updated', 'order_cancelled'].includes(lastEvent.type)) {
         loadLivePackingOrders(true);
       }
     }

@@ -277,6 +277,18 @@ export class OutboundOrderController {
     return this.service.stopFulfillment(id, body?.returned === true);
   }
 
+  @Patch(':id/payment')
+  @Put(':id/payment')
+  @ApiOperation({ summary: 'Cập nhật trạng thái thanh toán (PAID / UNPAID) và phát socket realtime' })
+  async updatePayment(
+    @Param('id') id: string,
+    @Headers('authorization') auth: string,
+    @Body() body: { paymentStatus: 'PAID' | 'UNPAID'; paymentMethod?: string },
+  ) {
+    await this.operatorFor(id, auth);
+    return this.service.updatePaymentStatus(id, body);
+  }
+
   @Post(':id/substitute')
   @ApiOperation({ summary: 'Đổi lô cùng SKU (nhân viên) hoặc gửi/duyệt thay thế SKU tương đương (quản lý)' })
   async substitute(

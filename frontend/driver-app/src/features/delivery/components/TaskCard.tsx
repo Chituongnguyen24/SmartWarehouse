@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Linking, Alert } from 'react-native';
-import { MapPin, Phone, Navigation, ExternalLink, MessageSquare, CheckCircle, Package, AlertTriangle, RotateCcw } from 'lucide-react-native';
+import { MapPin, Phone, Navigation, ExternalLink, MessageSquare, CheckCircle, Package, AlertTriangle, RotateCcw, QrCode } from 'lucide-react-native';
 import { DeliveryTask } from '@/types/driver';
 import { COLORS } from '@/shared';
 
@@ -9,6 +9,9 @@ import { resolveProductUnit, calculatePackingBoxes } from '@/shared';
 
 interface TaskCardProps {
   task: DeliveryTask;
+  isLoaded?: boolean;
+  pendingUnloadedCount?: number;
+  onMarkLoaded?: () => void;
   onPress: () => void;
   onCallCustomer: () => void;
   onOpenSms?: () => void;
@@ -18,6 +21,9 @@ interface TaskCardProps {
 
 export const TaskCard: React.FC<TaskCardProps> = ({
   task,
+  isLoaded = false,
+  pendingUnloadedCount = 0,
+  onMarkLoaded,
   onPress,
   onCallCustomer,
   onOpenSms,
@@ -44,7 +50,12 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   };
 
   return (
-    <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.88}>
+    <TouchableOpacity
+      style={styles.card}
+      onPress={task.status === 'ASSIGNED' ? undefined : onPress}
+      disabled={task.status === 'ASSIGNED'}
+      activeOpacity={task.status === 'ASSIGNED' ? 1 : 0.88}
+    >
       {/* Header Row: Phân biệt rõ Đơn Hàng & Thứ Tự Điểm Giao */}
       <View style={styles.headerRow}>
         <View style={styles.headerLeft}>
@@ -53,7 +64,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           </View>
           <View style={styles.orderBadgeWrapper}>
             <Text style={styles.orderLabelBadge}>ĐƠN HÀNG</Text>
-            <Text style={styles.orderCode} numberOfLines={1}>
+            <Text style={styles.orderCode}>
               #{task.orderCode}
             </Text>
           </View>
@@ -77,18 +88,10 @@ export const TaskCard: React.FC<TaskCardProps> = ({
 
       {/* Customer Header & Quick Action Buttons */}
       <View style={styles.customerSection}>
-        <Text style={styles.customerName} numberOfLines={1}>
+        <Text style={styles.customerName}>
           {task.customerName}
         </Text>
         <View style={styles.quickActionsRow}>
-          <TouchableOpacity 
-            style={styles.smsSmallBtn} 
-            onPress={onOpenSms ? onOpenSms : handleQuickSms} 
-            activeOpacity={0.7}
-          >
-            <MessageSquare size={12} color="#059669" style={{ marginRight: 3 }} />
-            <Text style={styles.smsSmallText}>SMS</Text>
-          </TouchableOpacity>
           <TouchableOpacity style={styles.mapSmallBtn} onPress={handleOpenSingleGoogleMap} activeOpacity={0.7}>
             <ExternalLink size={12} color="#0284c7" style={{ marginRight: 3 }} />
             <Text style={styles.mapSmallText}>Maps</Text>
@@ -105,36 +108,36 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         <View style={styles.pinWrapper}>
           <MapPin size={14} color="#0f766e" />
         </View>
-        <Text style={styles.addressText} numberOfLines={2}>
+        <Text style={styles.addressText}>
           {task.deliveryAddress}
         </Text>
       </View>
 
       {/* Package Specification Highlight: Phân định rõ số lượng kiện hàng của đơn */}
       <View style={styles.packageCardHighlight}>
-        <View style={styles.packageCardHeader}>
-          <View style={[styles.packageBadge, { flex: 1, flexShrink: 1, marginRight: 6 }]}>
+        <View style={[styles.packageCardHeader, { flexWrap: 'wrap', gap: 6 }]}>
+          <View style={[styles.packageBadge, { flexShrink: 1 }]}>
             <Package size={13} color="#047857" style={{ marginRight: 4 }} />
-            <Text style={[styles.packageBadgeText, { flexShrink: 1 }]} numberOfLines={1}>
-              {boxCount} Kiện Hàng {task.isDisposal ? '(Tiêu Hủy)' : '(Đóng Gói)'}
+            <Text style={styles.packageBadgeText}>
+              {boxCount} Kiện hàng{task.isDisposal ? ' (Tiêu hủy)' : ''}
             </Text>
           </View>
           <View style={[styles.timeTag, { flexShrink: 0 }]}>
-            <Text style={styles.timeSlotTag} numberOfLines={1}>{task.timeSlotText}</Text>
+            <Text style={styles.timeSlotTag}>{task.timeSlotText}</Text>
           </View>
         </View>
 
         <View style={styles.packageContentRow}>
           <Text style={styles.packageSubText}>
-            Kiện gồm: <Text style={{ fontWeight: '700', color: '#0f172a' }}>{task.items?.length || 1} mặt hàng</Text> ({totalQty} sản phẩm)
+            Kiện gồm: <Text style={{ fontWeight: '700', color: '#0f172a' }}>{totalQty} sản phẩm</Text>
           </Text>
         </View>
 
         {/* Package Items Preview */}
         {task.items && task.items.length > 0 && (
           <View style={styles.itemsPreviewBox}>
-            <Text style={styles.itemsPreviewText} numberOfLines={2}>
-              {task.items.map(it => `• ${it.name} (x${it.quantity} ${resolveProductUnit(it.name, it.unit)})`).join('   ')}
+            <Text style={styles.itemsPreviewText}>
+              {task.items.map(it => `• ${it.name} (x${it.quantity} ${resolveProductUnit(it.name, it.unit)})`).join('\n')}
             </Text>
           </View>
         )}
@@ -144,7 +147,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
       <View style={styles.footerContainer}>
         <View style={[styles.metaBox, { flex: 1, flexShrink: 1, marginRight: 6 }]}>
           <Navigation size={13} color="#0284c7" />
-          <Text style={[styles.metaText, { flexShrink: 1 }]} numberOfLines={1}>
+          <Text style={[styles.metaText, { flexShrink: 1 }]}>
             {task.distanceKm} km (~{task.estimatedTimeMinutes} phút)
           </Text>
         </View>
@@ -160,36 +163,27 @@ export const TaskCard: React.FC<TaskCardProps> = ({
       {/* Action CTA Button */}
       <View style={styles.ctaWrapper}>
         {task.status === 'ASSIGNED' ? (
-          <View style={styles.inTransitBtnGroup}>
-            <TouchableOpacity
-              style={styles.inTransitMapBtn}
-              onPress={() => {
-                if (onStartDelivery) onStartDelivery();
-                else onPress();
-              }}
-              activeOpacity={0.85}
-            >
-              <Navigation size={14} color="#0284c7" style={{ marginRight: 5 }} />
-              <Text style={styles.inTransitMapBtnText}>
-                Bắt đầu giao
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.inTransitPodBtn}
-              onPress={() => {
-                if (onStartDelivery) onStartDelivery();
-                if (onOpenPOD) onOpenPOD(task);
-                else onPress();
-              }}
-              activeOpacity={0.8}
-            >
-              <CheckCircle size={14} color="#ffffff" style={{ marginRight: 5 }} />
-              <Text style={styles.inTransitPodBtnText}>
-                Bàn giao ngay
-              </Text>
-            </TouchableOpacity>
-          </View>
+          <TouchableOpacity
+            style={[
+              styles.inTransitPodBtn,
+              { backgroundColor: isLoaded ? '#334155' : '#0f766e', opacity: isLoaded ? 0.85 : 1 },
+            ]}
+            disabled={isLoaded}
+            onPress={() => {
+              if (onMarkLoaded) onMarkLoaded();
+              else onPress();
+            }}
+            activeOpacity={0.85}
+          >
+            {isLoaded ? (
+              <CheckCircle size={14} color="#cbd5e1" style={{ marginRight: 6 }} />
+            ) : (
+              <QrCode size={14} color="#ffffff" style={{ marginRight: 6 }} />
+            )}
+            <Text style={[styles.inTransitPodBtnText, isLoaded && { color: '#e2e8f0' }]}>
+              {isLoaded ? 'Đã xếp hàng lên xe ✓' : 'Xác nhận xếp hàng'}
+            </Text>
+          </TouchableOpacity>
         ) : task.status === 'IN_TRANSIT' ? (
           <View style={styles.inTransitBtnGroup}>
             <TouchableOpacity
@@ -204,7 +198,10 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={styles.inTransitPodBtn}
+              style={[
+                styles.inTransitPodBtn,
+                pendingUnloadedCount > 0 && { backgroundColor: '#94a3b8' },
+              ]}
               onPress={() => {
                 if (onOpenPOD) onOpenPOD(task);
                 else onPress();
@@ -213,7 +210,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             >
               <CheckCircle size={14} color="#ffffff" style={{ marginRight: 5 }} />
               <Text style={styles.inTransitPodBtnText}>
-                Xác nhận bàn giao
+                {pendingUnloadedCount > 0 ? `Chờ xếp đủ (${pendingUnloadedCount})` : 'Xác nhận giao'}
               </Text>
             </TouchableOpacity>
           </View>

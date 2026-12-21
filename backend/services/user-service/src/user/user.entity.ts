@@ -84,6 +84,15 @@ export class User {
   @Column({ name: 'vehicle_type', nullable: true })
   vehicleType: string;
 
+  @Column({ name: 'vehicle_category', nullable: true })
+  vehicleCategory: string; // MOTORBIKE | VAN | TRUCK
+
+  @Column({ name: 'max_capacity_kg', type: 'float', nullable: true })
+  maxCapacityKg: number;
+
+  @Column({ name: 'max_volume_liters', type: 'float', nullable: true })
+  maxVolumeLiters: number;
+
   @Column({ name: 'current_temp', type: 'float', nullable: true, default: 3.2 })
   currentTemp: number;
 

@@ -106,8 +106,26 @@ export class OutboundOrder {
   @Column({ name: 'assigned_driver_plate', nullable: true })
   assignedDriverPlate: string;
 
+  @Column({ name: 'delivery_sequence', type: 'int', nullable: true })
+  deliverySequence: number | null;
+
+  @Column({ name: 'route_id', nullable: true })
+  routeId: string | null;
+
   @Column({ name: 'customer_phone', nullable: true })
   customerPhone: string;
+
+  @Column({ name: 'total_amount', type: 'double precision', default: 0 })
+  totalAmount: number;
+
+  @Column({ name: 'payment_status', default: 'UNPAID' })
+  paymentStatus: 'UNPAID' | 'PAID';
+
+  @Column({ name: 'payment_method', default: 'COD' })
+  paymentMethod: string;
+
+  @Column({ name: 'paid_at', type: 'timestamp', nullable: true })
+  paidAt: Date | null;
 
   @Column({ name: 'pod_photo_url', type: 'text', nullable: true })
   podPhotoUrl: string;

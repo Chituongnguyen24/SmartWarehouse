@@ -6,16 +6,21 @@ const monorepoRoot = path.resolve(projectRoot, '../..');
 
 const config = getDefaultConfig(projectRoot);
 
-config.watchFolders = [projectRoot, monorepoRoot];
-config.server = {
-  ...(config.server || {}),
-  unstable_serverRoot: projectRoot,
-};
+config.watchFolders = [monorepoRoot];
 
 config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, 'node_modules'),
   path.resolve(monorepoRoot, 'node_modules'),
 ];
+
+config.resolver.extraNodeModules = new Proxy(
+  {},
+  {
+    get: (target, name) => {
+      return path.join(monorepoRoot, 'node_modules', name);
+    },
+  }
+);
 
 config.maxWorkers = 2;
 

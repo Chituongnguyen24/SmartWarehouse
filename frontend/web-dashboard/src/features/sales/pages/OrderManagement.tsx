@@ -1642,7 +1642,7 @@ const OrderManagement: React.FC = () => {
             <div style={{ padding: '18px 24px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#0f766e', color: '#fff', borderRadius: '16px 16px 0 0' }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Truck size={20} /> Điều Phối & Phân Công Shipper Giao Hàng
+                  <Truck size={20} /> Điều Phối & Phân Công Tài Xế Giao Hàng
                 </h3>
                 <p style={{ margin: '3px 0 0 0', fontSize: '0.8rem', opacity: 0.9 }}>
                   Đơn #{dispatchOrderModal.id.slice(0, 8).toUpperCase()} • Kho Gò Vấp (WH-006)

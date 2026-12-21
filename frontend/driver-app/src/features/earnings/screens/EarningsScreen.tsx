@@ -45,9 +45,12 @@ export const EarningsScreen: React.FC = () => {
     driverProfile,
     tasks,
     deliveredTasks,
+    failedTasks,
     currentTripNumber,
     totalCodCollectedCurrentTrip,
   } = useDriverTask();
+
+  const [historyTab, setHistoryTab] = useState<'DELIVERED' | 'FAILED'>('DELIVERED');
 
   const topPadding = Math.max(insets.top, Platform.OS === 'android' ? (StatusBar.currentHeight || 24) : 0);
   const bottomPadding = Math.max(insets.bottom, Platform.OS === 'android' ? 24 : 16) + 20;
@@ -109,15 +112,21 @@ export const EarningsScreen: React.FC = () => {
 
   useEffect(() => {
     loadSummary();
-  }, [driverProfile?.id, selectedDateFilter]);
+    const timer = setInterval(() => {
+      loadSummary();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [driverProfile?.id, selectedDateFilter, deliveredTasks.length]);
 
-  // Fallback calculations if offline or no backend records yet
   const totalCollected = useMemo(() => {
+    const localCod = totalCodCollectedCurrentTrip || 0;
     if (serverSummary && typeof serverSummary.totalCodCollected === 'number') {
-      return serverSummary.totalCodCollected;
+      return selectedDateFilter === 'TODAY'
+        ? Math.max(serverSummary.totalCodCollected, localCod)
+        : serverSummary.totalCodCollected;
     }
-    return (deliveredTasks || []).reduce((sum, t) => sum + (t.codAmount || 0), 0) + totalCodCollectedCurrentTrip;
-  }, [serverSummary, deliveredTasks, totalCodCollectedCurrentTrip]);
+    return localCod;
+  }, [serverSummary, totalCodCollectedCurrentTrip, selectedDateFilter]);
 
   const totalSettled = useMemo(() => {
     if (serverSummary && typeof serverSummary.totalSettled === 'number') {
@@ -127,11 +136,8 @@ export const EarningsScreen: React.FC = () => {
   }, [serverSummary]);
 
   const remainingCod = useMemo(() => {
-    if (serverSummary && typeof serverSummary.remainingCod === 'number') {
-      return serverSummary.remainingCod;
-    }
     return Math.max(0, totalCollected - totalSettled);
-  }, [serverSummary, totalCollected, totalSettled]);
+  }, [totalCollected, totalSettled]);
 
   const settlementsList: any[] = useMemo(() => {
     if (serverSummary && Array.isArray(serverSummary.settlements)) {
@@ -193,13 +199,14 @@ export const EarningsScreen: React.FC = () => {
                 driverName: driverProfile.name,
                 amount: remainingCod,
                 paymentMethod: 'CASH',
+                status: 'PENDING_CASHIER',
                 warehouseCode: 'WH-006',
-                notes: 'Bàn giao tiền mặt tại quầy thủ quỹ',
+                notes: 'Tài xế nộp tiền mặt tại quầy thủ quỹ',
                 shiftDate: todayStr,
               });
 
               if (res.success) {
-                Alert.alert('Thành công', `Đã lập phiếu nộp tiền #${res.settlement?.settlementCode || ''}. Số tiền ${formatPrice(remainingCod)} đã được ghi nhận vào hệ thống.`);
+                Alert.alert('Đã gửi yêu cầu nộp tiền', `Đã lập phiếu chờ thu #${res.settlement?.settlementCode || ''}. Vui lòng giao ${formatPrice(remainingCod)} để thủ quỹ xác nhận.`);
                 await loadSummary();
               } else {
                 Alert.alert('Lỗi', res.error || 'Không thể lập biên bản nộp tiền.');
@@ -311,7 +318,7 @@ export const EarningsScreen: React.FC = () => {
           {/* Card 1: Tổng COD Đã Thu */}
           <View style={styles.kpiCard}>
             <View style={styles.kpiHeaderRow}>
-              <Text style={styles.kpiLabel}>COD đã thu trong ca</Text>
+              <Text style={styles.kpiLabel}>COD đã thu trong ngày</Text>
               <Coins size={14} color="#0284c7" />
             </View>
             <Text style={[styles.kpiVal, { color: '#0f172a' }]}>{formatPrice(totalCollected)}</Text>
@@ -357,30 +364,28 @@ export const EarningsScreen: React.FC = () => {
           </View>
 
           {/* Action Handover CTA Buttons */}
-          {remainingCod > 0 && (
-            <View style={styles.handoverActionGroup}>
-              <TouchableOpacity
-                style={styles.cashHandoverBtn}
-                onPress={handleCashHandover}
-                disabled={isSettling}
-                activeOpacity={0.85}
-              >
-                <HandCoins size={15} color="#ffffff" style={{ marginRight: 6 }} />
-                <Text style={styles.cashHandoverBtnText}>
-                  {isSettling ? 'Đang ghi nhận...' : 'Nộp tiền mặt tại thủ quỹ kho'}
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.vietQrHandoverBtn}
-                onPress={() => setShowQrModal(true)}
-                activeOpacity={0.85}
-              >
-                <QrCode size={15} color="#ffffff" style={{ marginRight: 6 }} />
-                <Text style={styles.vietQrHandoverBtnText}>Nộp qua VietQR Napas247</Text>
-              </TouchableOpacity>
-            </View>
-          )}
+          {remainingCod > 0 && (() => {
+            const hasPendingCashier = settlementsList.some((s: any) => s.status === 'PENDING_CASHIER');
+            return (
+              <View style={styles.handoverActionGroup}>
+                <TouchableOpacity
+                  style={[styles.cashHandoverBtn, hasPendingCashier && { backgroundColor: '#d97706' }]}
+                  onPress={handleCashHandover}
+                  disabled={isSettling || hasPendingCashier}
+                  activeOpacity={0.85}
+                >
+                  <HandCoins size={15} color="#ffffff" style={{ marginRight: 6 }} />
+                  <Text style={styles.cashHandoverBtnText}>
+                    {isSettling
+                      ? 'Đang gửi...'
+                      : hasPendingCashier
+                      ? 'Đã nộp tiền mặt • Chờ thủ quỹ xác nhận'
+                      : 'Nộp tiền mặt tại thủ quỹ kho'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            );
+          })()}
         </View>
 
         {/* Settlement Receipts History Section */}
@@ -424,7 +429,7 @@ export const EarningsScreen: React.FC = () => {
         <View style={styles.sectionContainer}>
           <View style={styles.sectionHeaderRow}>
             <Receipt size={16} color="#0f766e" />
-            <Text style={styles.sectionTitle}>Chi tiết đơn hàng trong ca ({ordersList.length} đơn)</Text>
+            <Text style={styles.sectionTitle}>Chi tiết đơn hàng trong ngày ({ordersList.length} đơn)</Text>
           </View>
 
           {ordersList.length === 0 ? (
@@ -459,10 +464,10 @@ export const EarningsScreen: React.FC = () => {
                       </View>
                     </View>
 
-                    <Text style={styles.orderCustomerName} numberOfLines={1}>
+                    <Text style={styles.orderCustomerName}>
                       {ord.customerName}
                     </Text>
-                    <Text style={styles.orderAddress} numberOfLines={1}>
+                    <Text style={styles.orderAddress}>
                       {ord.deliveryAddress}
                     </Text>
 
@@ -477,6 +482,87 @@ export const EarningsScreen: React.FC = () => {
               })}
             </View>
           )}
+
+          {/* ── ĐÃ GIAO & HÀNG HOÀN (CHUYỂN TỪ MÀN HÌNH CHÍNH SANG ĐỐI SOÁT) ── */}
+          <View style={{ marginTop: 18 }}>
+            <View style={{ flexDirection: 'row', backgroundColor: '#f1f5f9', borderRadius: 10, padding: 4, gap: 6, marginBottom: 12 }}>
+              <TouchableOpacity
+                onPress={() => setHistoryTab('DELIVERED')}
+                style={{
+                  flex: 1,
+                  paddingVertical: 9,
+                  borderRadius: 8,
+                  alignItems: 'center',
+                  backgroundColor: historyTab === 'DELIVERED' ? '#ffffff' : 'transparent',
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: historyTab === 'DELIVERED' ? '#0f766e' : '#64748b' }}>
+                  Đã giao ({deliveredTasks.length})
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setHistoryTab('FAILED')}
+                style={{
+                  flex: 1,
+                  paddingVertical: 9,
+                  borderRadius: 8,
+                  alignItems: 'center',
+                  backgroundColor: historyTab === 'FAILED' ? '#ffffff' : 'transparent',
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: historyTab === 'FAILED' ? '#b91c1c' : '#64748b' }}>
+                  Hàng hoàn ({failedTasks.length})
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {historyTab === 'DELIVERED' ? (
+              deliveredTasks.length === 0 ? (
+                <Text style={{ textAlign: 'center', fontSize: 12, color: '#64748b', paddingVertical: 14 }}>
+                  Chưa có đơn hàng nào đã giao trong phiên này.
+                </Text>
+              ) : (
+                deliveredTasks.map((t) => (
+                  <View key={t.id} style={styles.orderItemCard}>
+                    <View style={styles.orderItemTopRow}>
+                      <Text style={styles.orderItemCode}>#{t.orderCode}</Text>
+                      <View style={[styles.orderSettledBadge, styles.badgeSettled]}>
+                        <Text style={[styles.orderSettledText, styles.textSettled]}>Đã giao</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.orderCustomerName}>{t.customerName}</Text>
+                    <Text style={styles.orderAddress}>{t.deliveryAddress}</Text>
+                    <View style={styles.orderFooterRow}>
+                      <Text style={styles.orderTimeText}>{t.deliveredAt || 'Hôm nay'}</Text>
+                      <Text style={[styles.orderCodAmount, { color: t.codAmount > 0 ? '#991b1b' : '#166534' }]}>
+                        COD: {t.codAmount > 0 ? formatPrice(t.codAmount) : '0đ'}
+                      </Text>
+                    </View>
+                  </View>
+                ))
+              )
+            ) : failedTasks.length === 0 ? (
+              <Text style={{ textAlign: 'center', fontSize: 12, color: '#64748b', paddingVertical: 14 }}>
+                Không có đơn hàng hoàn nào.
+              </Text>
+            ) : (
+              failedTasks.map((t) => (
+                <View key={t.id} style={[styles.orderItemCard, { borderColor: '#fecaca', backgroundColor: '#fef2f2' }]}>
+                  <View style={styles.orderItemTopRow}>
+                    <Text style={styles.orderItemCode}>#{t.orderCode}</Text>
+                    <View style={[styles.orderSettledBadge, { backgroundColor: '#fee2e2' }]}>
+                      <Text style={[styles.orderSettledText, { color: '#b91c1c' }]}>Hàng hoàn</Text>
+                    </View>
+                  </View>
+                  <Text style={styles.orderCustomerName}>{t.customerName}</Text>
+                  <Text style={styles.orderAddress}>{t.deliveryAddress}</Text>
+                  <Text style={{ fontSize: 11.5, color: '#991b1b', fontWeight: '600', marginTop: 4 }}>
+                    Lý do: {t.failureReason || t.notes || 'Khách không nhận / Hẹn lại'}
+                  </Text>
+                </View>
+              ))
+            )}
+          </View>
         </View>
       </ScrollView>
 

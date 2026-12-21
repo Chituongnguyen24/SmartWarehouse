@@ -19,6 +19,11 @@ export interface CreateStaffDto {
   status?: string;
   department?: string;
   code?: string;
+  vehicleType?: string;
+  licensePlate?: string;
+  vehicleCategory?: string;
+  maxCapacityKg?: number;
+  maxVolumeLiters?: number;
 }
 
 export interface UpdateStaffDto {
@@ -35,6 +40,11 @@ export interface UpdateStaffDto {
   code?: string;
   tasksCompleted?: number;
   rating?: number;
+  vehicleType?: string;
+  licensePlate?: string;
+  vehicleCategory?: string;
+  maxCapacityKg?: number;
+  maxVolumeLiters?: number;
 }
 
 @Injectable()
@@ -100,13 +110,13 @@ export class UserService implements OnModuleInit {
       // WH-006 (Kho Gò Vấp)
       {
         email: 'govap@sfwms.vn',
-        name: 'Nguyễn Hoàng Nam (Thủ Kho)',
+        name: 'Nguyễn Hoàng Nam',
         role: UserRole.WAREHOUSE_MANAGER,
         warehouseCode: 'WH-006',
         code: 'NV-GV01',
         phone: '0908123456',
         department: 'Quản trị kho',
-        assignedZone: 'Toàn bộ Kho Gò Vấp',
+        assignedZone: 'Toàn bộ kho',
         shift: 'HANH_CHINH',
         status: 'ACTIVE',
         tasksCompleted: 1420,
@@ -114,7 +124,7 @@ export class UserService implements OnModuleInit {
       },
       {
         email: 'staff@sfwms.vn',
-        name: 'Trần Văn Bình (Trực Kho)',
+        name: 'Trần Văn Bình',
         role: UserRole.WAREHOUSE_STAFF,
         warehouseCode: 'WH-006',
         code: 'NV-GV02',
@@ -128,13 +138,13 @@ export class UserService implements OnModuleInit {
       },
       {
         email: 'staff.kho@sfwms.vn',
-        name: 'Lê Văn Kho (Trực Kho)',
+        name: 'Lê Văn Kho',
         role: UserRole.WAREHOUSE_STAFF,
         warehouseCode: 'WH-006',
         code: 'NV-GV03',
         phone: '0933987654',
         department: 'Vận hành kho',
-        assignedZone: 'Bàn Đóng Gói & Niêm Phong',
+        assignedZone: 'Khu Mát A (0-4°C)',
         shift: 'CA_SANG',
         status: 'ACTIVE',
         tasksCompleted: 920,
@@ -142,13 +152,13 @@ export class UserService implements OnModuleInit {
       },
       {
         email: 'staff.thuy@sfwms.vn',
-        name: 'Phạm Thị Thúy (Trực Kho)',
+        name: 'Phạm Thị Thúy',
         role: UserRole.WAREHOUSE_STAFF,
         warehouseCode: 'WH-006',
         code: 'NV-GV04',
         phone: '0987654321',
         department: 'Vận hành kho',
-        assignedZone: 'Cửa Tiếp Nhận & Trạm QC-01',
+        assignedZone: 'Khu Đông B (-18°C)',
         shift: 'CA_CHIEU',
         status: 'ACTIVE',
         tasksCompleted: 640,
@@ -156,19 +166,19 @@ export class UserService implements OnModuleInit {
       },
       {
         email: 'driver.tri@sfwms.vn',
-        name: 'Võ Minh Trí (Tài xế)',
+        name: 'Võ Minh Trí',
         role: UserRole.DRIVER,
         warehouseCode: 'WH-006',
         code: 'NV-GV05',
         phone: '0977112233',
         department: 'Vận chuyển (Fleet)',
-        assignedZone: 'Xe Máy Thùng Lạnh',
+        assignedZone: 'Xe Máy Thùng Lạnh (0-4°C)',
         shift: 'CA_SANG',
         status: 'ACTIVE',
         tasksCompleted: 12,
         rating: 4.95,
         licensePlate: '59-V1 888.99',
-        vehicleType: 'Xe Máy Thùng Lạnh',
+        vehicleType: 'Xe Máy Thùng Lạnh (0-4°C)',
         currentTemp: 3.2,
         targetTempMin: 0.0,
         targetTempMax: 4.0,
@@ -249,17 +259,17 @@ export class UserService implements OnModuleInit {
         shift: 'CA_SANG',
         status: 'ACTIVE',
       },
-      // ── ĐỘI XE 9 TÀI XẾ TOÀN HỆ THỐNG ──
+      // ── ĐỘI XE KHO GÒ VẤP (WH-006) CHUẨN HÓA ──
       // 1. Xe Tải Lạnh 2.5T (Đặng Hoàng Phúc)
       {
         email: 'truck@sfwms.vn',
         name: 'Đặng Hoàng Phúc',
         role: UserRole.DRIVER,
         warehouseCode: 'WH-006',
-        code: 'NV-TK01',
+        code: 'NV-GV09',
         phone: '0944778899',
-        department: 'Đội Xe Tải Lạnh 2.5T',
-        assignedZone: 'Tuyến Tiêu Hủy Đa Phước & Chuyển Kho',
+        department: 'Vận chuyển (Fleet)',
+        assignedZone: 'Xe Tải Lạnh 2.5 Tấn',
         shift: 'CA_SANG',
         status: 'ACTIVE',
         licensePlate: '51D-892.45',
@@ -277,14 +287,14 @@ export class UserService implements OnModuleInit {
         name: 'Phan Hữu Nam',
         role: UserRole.DRIVER,
         warehouseCode: 'WH-006',
-        code: 'NV-VAN01',
+        code: 'NV-GV08',
         phone: '0918776655',
-        department: 'Đội Xe Bán Tải 1.5T',
-        assignedZone: 'Gò Vấp - Tân Bình - Q12',
+        department: 'Vận chuyển (Fleet)',
+        assignedZone: 'Xe Bán Tải Thùng Kín 1.5 Tấn',
         shift: 'CA_SANG',
         status: 'ACTIVE',
-        licensePlate: '51D-456.78',
-        vehicleType: 'Xe Bán Tải 1.5 Tấn',
+        licensePlate: '51C-734.12',
+        vehicleType: 'Xe Bán Tải Thùng Kín 1.5 Tấn',
         currentTemp: 2.5,
         targetTempMin: 0.0,
         targetTempMax: 4.0,
@@ -301,11 +311,11 @@ export class UserService implements OnModuleInit {
         code: 'NV-GV06',
         phone: '0909888111',
         department: 'Vận chuyển (Fleet)',
-        assignedZone: 'Xe Máy Giao Siêu Tốc',
+        assignedZone: 'Xe Máy Thường',
         shift: 'CA_SANG',
         status: 'ACTIVE',
         licensePlate: '59-G2 688.39',
-        vehicleType: 'Xe Máy Giao Siêu Tốc',
+        vehicleType: 'Xe Máy Thường',
         currentTemp: 2.8,
         targetTempMin: 0.0,
         targetTempMax: 4.0,
@@ -321,37 +331,17 @@ export class UserService implements OnModuleInit {
         code: 'NV-GV07',
         phone: '0933445566',
         department: 'Vận chuyển (Fleet)',
-        assignedZone: 'Xe Máy Thùng Mát',
-        shift: 'CA_SANG',
+        assignedZone: 'Xe Máy Lạnh',
+        shift: 'CA_CHIEU',
         status: 'ACTIVE',
         licensePlate: '59-P1 456.78',
-        vehicleType: 'Xe Máy Thùng Mát',
+        vehicleType: 'Xe Máy Lạnh',
         currentTemp: 3.5,
         targetTempMin: 0.0,
         targetTempMax: 4.0,
         rating: 4.85,
         tasksCompleted: 8,
         totalEarningsToday: 280000,
-      },
-      {
-        email: 'tung.le@sfwms.vn',
-        name: 'Lê Thanh Tùng',
-        role: UserRole.DRIVER,
-        warehouseCode: 'WH-006',
-        code: 'NV-GV09',
-        phone: '0966332211',
-        department: 'Vận chuyển (Fleet)',
-        assignedZone: 'Xe Máy Thùng Lạnh',
-        shift: 'CA_SANG',
-        status: 'ACTIVE',
-        licensePlate: '59-X1 999.11',
-        vehicleType: 'Xe Máy Thùng Lạnh',
-        currentTemp: 3.1,
-        targetTempMin: 0.0,
-        targetTempMax: 4.0,
-        rating: 4.90,
-        tasksCompleted: 9,
-        totalEarningsToday: 320000,
       },
       // 4. Xe Máy Liên Kho (Bình Thạnh & Tân Bình)
       {
@@ -676,6 +666,24 @@ export class UserService implements OnModuleInit {
     return qb.getMany();
   }
 
+  private inferVehicleSpecs(vehicleType?: string): {
+    vehicleCategory: 'MOTORBIKE' | 'VAN' | 'TRUCK';
+    maxCapacityKg: number;
+    maxVolumeLiters: number;
+  } {
+    const vt = String(vehicleType || '').toLowerCase();
+    if (vt.includes('xe tải') || vt.includes('truck') || vt.includes('2.5t')) {
+      return { vehicleCategory: 'TRUCK', maxCapacityKg: 2500, maxVolumeLiters: 6000 };
+    }
+    if (vt.includes('bán tải') || vt.includes('van') || vt.includes('1.5t')) {
+      return { vehicleCategory: 'VAN', maxCapacityKg: 1500, maxVolumeLiters: 3000 };
+    }
+    if (vt.includes('mát')) {
+      return { vehicleCategory: 'MOTORBIKE', maxCapacityKg: 25, maxVolumeLiters: 50 };
+    }
+    return { vehicleCategory: 'MOTORBIKE', maxCapacityKg: 30, maxVolumeLiters: 55 };
+  }
+
   async findAllDrivers(filters?: { warehouseCode?: string; status?: string }): Promise<User[]> {
     const qb = this.userRepository.createQueryBuilder('user')
       .where('user.role = :role', { role: UserRole.DRIVER });
@@ -686,8 +694,17 @@ export class UserService implements OnModuleInit {
     if (filters?.status && filters.status !== 'ALL') {
       qb.andWhere('user.status = :status', { status: filters.status });
     }
-    qb.orderBy('user.name', 'ASC');
-    return qb.getMany();
+    qb.orderBy('user.warehouseCode', 'ASC').addOrderBy('user.name', 'ASC');
+    const list = await qb.getMany();
+    return list.map((u) => {
+      const specs = this.inferVehicleSpecs(u.vehicleType);
+      return {
+        ...u,
+        vehicleCategory: u.vehicleCategory || specs.vehicleCategory,
+        maxCapacityKg: u.maxCapacityKg || specs.maxCapacityKg,
+        maxVolumeLiters: u.maxVolumeLiters || specs.maxVolumeLiters,
+      };
+    });
   }
 
   async findDriverProfile(identifier: string): Promise<User | null> {
@@ -757,7 +774,17 @@ export class UserService implements OnModuleInit {
     }
 
     qb.orderBy('user.createdAt', 'DESC');
-    return qb.getMany();
+    const staff = await qb.getMany();
+    return staff.map((u) => {
+      if (u.role !== UserRole.DRIVER) return u;
+      const specs = this.inferVehicleSpecs(u.vehicleType);
+      return {
+        ...u,
+        vehicleCategory: u.vehicleCategory || specs.vehicleCategory,
+        maxCapacityKg: u.maxCapacityKg || specs.maxCapacityKg,
+        maxVolumeLiters: u.maxVolumeLiters || specs.maxVolumeLiters,
+      };
+    });
   }
 
   async createStaff(dto: CreateStaffDto): Promise<User> {
@@ -781,6 +808,10 @@ export class UserService implements OnModuleInit {
     const passwordHash = await bcrypt.hash(dto.password || 'password123', 10);
     const autoCode = dto.code?.trim() || `NV-${(dto.warehouseCode || 'WH').replace('WH-', '')}-${Math.floor(100 + Math.random() * 900)}`;
 
+    const isDriver = (dto.role || UserRole.WAREHOUSE_STAFF) === UserRole.DRIVER;
+    const defaultVehicle = isDriver ? (dto.vehicleType || 'Xe Máy Thường') : dto.vehicleType;
+    const specs = isDriver ? this.inferVehicleSpecs(defaultVehicle) : null;
+
     const user = this.userRepository.create({
       name: dto.name.trim(),
       email: cleanEmail,
@@ -788,11 +819,16 @@ export class UserService implements OnModuleInit {
       phone: dto.phone?.trim() || '',
       role: dto.role || UserRole.WAREHOUSE_STAFF,
       warehouseCode: dto.warehouseCode || 'WH-006',
-      assignedZone: dto.assignedZone || 'Toàn bộ kho',
+      assignedZone: dto.assignedZone || (isDriver ? defaultVehicle : 'Toàn bộ kho'),
       shift: dto.shift || 'HANH_CHINH',
       status: dto.status || 'ACTIVE',
       department: dto.department || (dto.role === UserRole.DRIVER ? 'Vận chuyển (Fleet)' : dto.role === UserRole.WAREHOUSE_MANAGER ? 'Quản trị kho' : 'Vận hành kho'),
       code: autoCode,
+      vehicleType: defaultVehicle,
+      licensePlate: dto.licensePlate?.trim() || (isDriver ? '59-X1 000.00' : undefined),
+      vehicleCategory: dto.vehicleCategory || specs?.vehicleCategory,
+      maxCapacityKg: dto.maxCapacityKg ?? specs?.maxCapacityKg,
+      maxVolumeLiters: dto.maxVolumeLiters ?? specs?.maxVolumeLiters,
       tasksCompleted: 0,
       rating: 5.0,
     });
@@ -869,6 +905,17 @@ export class UserService implements OnModuleInit {
     if (dto.department !== undefined) user.department = dto.department;
     if (dto.tasksCompleted !== undefined) user.tasksCompleted = dto.tasksCompleted;
     if (dto.rating !== undefined) user.rating = dto.rating;
+    if (dto.vehicleType !== undefined) user.vehicleType = dto.vehicleType.trim();
+    if (dto.licensePlate !== undefined) user.licensePlate = dto.licensePlate.trim();
+    if (dto.vehicleCategory !== undefined) user.vehicleCategory = dto.vehicleCategory;
+    if (dto.maxCapacityKg !== undefined) user.maxCapacityKg = Number(dto.maxCapacityKg);
+    if (dto.maxVolumeLiters !== undefined) user.maxVolumeLiters = Number(dto.maxVolumeLiters);
+    if (user.role === UserRole.DRIVER && !user.vehicleCategory) {
+      const specs = this.inferVehicleSpecs(user.vehicleType);
+      user.vehicleCategory = specs.vehicleCategory;
+      user.maxCapacityKg = user.maxCapacityKg || specs.maxCapacityKg;
+      user.maxVolumeLiters = user.maxVolumeLiters || specs.maxVolumeLiters;
+    }
 
     if (dto.password && dto.password.trim().length > 0) {
       user.passwordHash = await bcrypt.hash(dto.password.trim(), 10);

@@ -85,6 +85,12 @@ export class Order {
   @Column({ name: 'assignedDriverPlate', nullable: true })
   assignedDriverPlate: string; // Biển số xe máy (59-V1 888.99)
 
+  @Column({ name: 'deliverySequence', type: 'int', nullable: true })
+  deliverySequence: number | null; // Thứ tự giao hàng theo lộ trình VRP
+
+  @Column({ name: 'routeId', nullable: true })
+  routeId: string | null;
+
   // REVERSE LOGISTICS & EXCEPTION FIELDS
   @Column({ nullable: true })
   failureReason: string; // Lý do giao thất bại (Khách không nghe máy, Hàng hỏng...)

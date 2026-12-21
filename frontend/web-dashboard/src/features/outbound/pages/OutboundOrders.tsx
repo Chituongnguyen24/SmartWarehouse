@@ -5,17 +5,19 @@ import { io } from 'socket.io-client';
 import { useAuth } from '@/features/auth';
 import { useWarehouse } from '@/shared';
 import { getApiHost } from '@/shared/utils/apiConfig';
+import { resolvePodUrl, DEFAULT_VERIFIED_POD_PHOTO } from '@/shared/utils/podUtils';
 
 import { 
   PackageMinus, Search, ArrowRight, CheckCircle2, FileText, 
   Layers, Box, Truck, Plus, X, Printer,
   ChevronLeft, ChevronRight, RefreshCw, Edit2, Save, RotateCcw,
-  Lock, Wifi, WifiOff, Building2, MapPin, Calendar, Tag, Check, User, Eye, AlertCircle,
+  Lock, Wifi, WifiOff, Building2, MapPin, Calendar, Tag, Check, User, Eye, AlertCircle, AlertTriangle,
   Radio, Lightbulb, SkipForward, Square, Play
 } from 'lucide-react';
 import { OutboundReceiptModal } from '../components/OutboundReceiptModal';
 import { CreateOutboundModal } from '../components/CreateOutboundModal';
 import { PrintOrderSlipModal, detectSlipClassification } from '../components/PrintOrderSlipModal';
+import { OrderQrCode } from '@/shared/components/OrderQrCode';
 
 const API_BASE = getApiHost(3007); // outbound-service
 
@@ -150,6 +152,10 @@ export interface OutboundOrder {
   assignedDriverPhone?: string;
   assignedDriverPlate?: string;
   customerPhone?: string;
+  totalAmount?: number;
+  paymentStatus?: 'UNPAID' | 'PAID';
+  paymentMethod?: string;
+  paidAt?: string | null;
   substitutionRequests?: Array<{
     itemId: string;
     sourceSku: string;
@@ -249,6 +255,17 @@ const formatOutboundSlotLabel = (slot?: string | null, orderStatus?: string): st
     const shelfName = rackLetter === 'A' ? 'Kệ A1' : rackLetter === 'B' ? 'Kệ A2' : rackLetter === 'C' ? 'Kệ A3' : `Kệ ${rackLetter}`;
     return `${shelfName} ${rackLetter}${binNum}`;
   }
+  const legacyMatch = slot.match(/^(dry|cold|cool|frozen)-shelf-(\d+)-slot-(\d+)$/i);
+  if (legacyMatch) {
+    const zone = legacyMatch[1].toLowerCase();
+    const shelfNum = Number(legacyMatch[2]) || 1;
+    const binNum = legacyMatch[3].padStart(2, '0');
+    const letters = ['A', 'B', 'C', 'D'];
+    const letter = letters[shelfNum - 1] || 'A';
+    if (zone === 'dry') return `Kệ C${shelfNum} ${letter}${binNum}`;
+    if (zone === 'frozen') return `Kệ B${shelfNum} ${letter}${binNum}`;
+    return `Kệ A${shelfNum} ${letter}${binNum}`;
+  }
   return slot;
 };
 
@@ -309,6 +326,79 @@ const OutboundOrders: React.FC = () => {
 
   // Modals & Scanners
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [reverseLogisticsOrder, setReverseLogisticsOrder] = useState<any | null>(null);
+  const [returnBusy, setReturnBusy] = useState<boolean>(false);
+  const [returnPhotoZoom, setReturnPhotoZoom] = useState<string | null>(null);
+
+  const handleOutboundRestockOrder = async (order: any) => {
+    if (returnBusy || !order) return;
+    setReturnBusy(true);
+    try {
+      const response = await fetch(`${API_BASE}/outbound-orders/${order.id}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          reason: order.failureReason || 'Nhận lại hàng giao thất bại',
+          cancelledBy: 'STAFF',
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data?.message || 'Chưa tạo được phiếu nhập hoàn.');
+      showToast(`Đã lập phiếu nhập hoàn RET-${order.orderCode} trong Nhập kho để kiểm đếm và kiểm định.`, 'success');
+      setReverseLogisticsOrder(null);
+      setSelectedOrder(null);
+      fetchOrders();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Chưa tạo được phiếu nhập hoàn.', 'error');
+    } finally {
+      setReturnBusy(false);
+    }
+  };
+
+  const handleOutboundRedispatchOrder = async (order: any) => {
+    if (returnBusy || !order) return;
+    setReturnBusy(true);
+    try {
+      const cleanId = String(order.orderCode || order.id).replace(/^ECOMM-/, '').replace(/^OB-/, '');
+      const payload = {
+        status: 'PACKED',
+        clearDriver: true,
+        redispatch: true,
+        driverId: null,
+        driverName: null,
+        driverPhone: null,
+        driverPlate: null,
+        note: 'Hàng hoàn - Chuyển về Đã đóng gói để xếp chuyến mới',
+        notes: 'Hàng hoàn - Chuyển về Đã đóng gói để xếp chuyến mới',
+        failureReason: null,
+        failurePhotoUrl: null,
+      };
+      const res = await fetch(`${API_BASE}/outbound-orders/${order.id}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData?.message || 'Không thể chuyển đơn sang chuyến sau.');
+      }
+      if (String(order.orderCode || '').startsWith('ECOMM-')) {
+        await fetch(`${SOCKET_URL}/orders/sync-status/${cleanId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }).catch(() => {});
+      }
+      showToast('Đã chuyển đơn về trạng thái Đã đóng gói (chờ xếp chuyến mới).', 'success');
+      setReverseLogisticsOrder(null);
+      setSelectedOrder(null);
+      fetchOrders();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể chuyển đơn sang chuyến sau.', 'error');
+    } finally {
+      setReturnBusy(false);
+    }
+  };
 
 
   // Edit Order State
@@ -566,6 +656,35 @@ const OutboundOrders: React.FC = () => {
   }, [fetchOrders]);
 
   const hasAutoOpenedRef = React.useRef<string | null>(null);
+  const [receivingDemo, setReceivingDemo] = useState(false);
+  const demoRequestRef = React.useRef<{ warehouse: string; id: string } | null>(null);
+
+  const receiveDemoOrder = async () => {
+    if (receivingDemo) return;
+    const wh = isManager ? (user?.warehouseCode || 'WH-006') : (selectedWhFilter === 'ALL' ? (selectedWarehouseCode || 'WH-006') : selectedWhFilter);
+    if (demoRequestRef.current?.warehouse !== wh) {
+      demoRequestRef.current = { warehouse: wh, id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-') };
+    }
+    setReceivingDemo(true);
+    try {
+      const response = await fetch(`${SOCKET_URL}/orders/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ warehouseCode: wh === 'ALL' ? undefined : wh, requestId: demoRequestRef.current.id }),
+        signal: AbortSignal.timeout(45000),
+      });
+      const data = await response.json();
+      if (!response.ok || !data?.id) throw new Error(data?.message || 'Không nhận được đơn mẫu.');
+      demoRequestRef.current = null;
+      const code = `ECOMM-${data.id.slice(0, 8).toUpperCase()}`;
+      showToast(`Đã nhận đơn mẫu ${code} · ${data.assignedWarehouseCode || wh}`, 'success');
+      await fetchOrders(false);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Không thể nhận đơn mẫu.', 'error');
+    } finally {
+      setReceivingDemo(false);
+    }
+  };
 
   // Auto-focus and open order modal if navigated with query parameter (Trigger ONCE only)
   useEffect(() => {
@@ -1049,6 +1168,14 @@ const OutboundOrders: React.FC = () => {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Chưa thể hủy phiếu.');
+      fetch(`${getApiHost(3004)}/orders/broadcast`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          event: 'order_cancelled',
+          payload: { id: order.id, orderCode: order.orderCode, status: 'CANCELLED' },
+        }),
+      }).catch(() => {});
       if (data.restockStatus === 'WAITING_PUTAWAY') showToast('Đã hủy. Xác nhận trả kệ ở đơn bán sau khi đưa hàng về đúng lô.', 'info');
       else if (data.restockStatus === 'PENDING_RELEASE') showToast('Đã dừng soạn. Hệ thống đang thử lại bước hoàn giữ hàng.', 'info');
       else showToast('Đã hủy phiếu và hoàn giữ hàng theo lô.');
@@ -1497,29 +1624,7 @@ const OutboundOrders: React.FC = () => {
                                   <CheckCircle2 size={13} /> Tiếp nhận
                                 </button>
                               )}
-                              {(o.status === 'READY_FOR_DELIVERY' || o.status === 'CONFIRMED' || o.status === 'SHIPPED') && (
-                                <button
-                                  style={{
-                                    height: '30px',
-                                    padding: '0 10px',
-                                    fontSize: '12px',
-                                    fontWeight: 600,
-                                    background: '#f0fdf4',
-                                    color: '#15803d',
-                                    border: '1px solid #bbf7d0',
-                                    borderRadius: '6px',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: '4px',
-                                    cursor: 'pointer',
-                                    whiteSpace: 'nowrap',
-                                  }}
-                                  onClick={(e) => { e.stopPropagation(); setConfirmDeliveryOrder(o); }}
-                                  title="Xác nhận giao hàng thành công"
-                                >
-                                  <CheckCircle2 size={13} /> Giao hàng
-                                </button>
-                              )}
+                              {(o.status === 'READY_FOR_DELIVERY' || o.status === 'CONFIRMED' || o.status === 'SHIPPED') && null}
                             </>
                           )}
                           <button 
@@ -1543,20 +1648,22 @@ const OutboundOrders: React.FC = () => {
                           >
                             <FileText size={13} color="#0f766e" /> Phiếu 02-VT
                           </button>
-                          <button 
-                            style={{ 
-                              height: '30px',
-                              padding: '0 10px', fontSize: '12px', fontWeight: 600, 
-                              background: '#f8fafc', color: '#1d4ed8', 
-                              border: '1px solid #cbd5e1', borderRadius: '6px', 
-                              display: 'inline-flex', alignItems: 'center', gap: '4px', cursor: 'pointer',
-                              whiteSpace: 'nowrap'
-                            }} 
-                            onClick={(e) => { e.stopPropagation(); setPrintSlipOrder(o); }}
-                            title="In Phiếu Giao Hàng / Vận Chuyển"
-                          >
-                            <Printer size={13} color="#2563eb" /> Phiếu Giao
-                          </button>
+                          {Boolean(o.assignedDriverId || o.assignedDriverName) && (
+                            <button 
+                              style={{ 
+                                height: '30px',
+                                padding: '0 10px', fontSize: '12px', fontWeight: 600, 
+                                background: '#f8fafc', color: '#1d4ed8', 
+                                border: '1px solid #cbd5e1', borderRadius: '6px', 
+                                display: 'inline-flex', alignItems: 'center', gap: '4px', cursor: 'pointer',
+                                whiteSpace: 'nowrap'
+                              }} 
+                              onClick={(e) => { e.stopPropagation(); setPrintSlipOrder(o); }}
+                              title="In Phiếu Giao Hàng / Vận Chuyển"
+                            >
+                              <Printer size={13} color="#2563eb" /> Phiếu Giao
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1727,27 +1834,31 @@ const OutboundOrders: React.FC = () => {
               </div>
             )}
 
+            {selectedOrder.orderCode && (
+              <OrderQrCode value={selectedOrder.orderCode} />
+            )}
+
             {/* Order Info Card (Editable vs View Mode) */}
             <div style={{ background: isEditingOrder ? '#fffbeb' : '#f8fafc', border: `1px solid ${isEditingOrder ? '#fde68a' : '#e2e8f0'}`, borderRadius: '8px', padding: '14px', marginBottom: '18px' }}>
               {!isEditingOrder ? (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', fontSize: '12.5px' }}>
-                  <div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px', fontSize: '12.5px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                     <span style={{ color: '#64748b', fontSize: '11px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4, textTransform: 'uppercase' }}><User size={11} /> Người Nhận / Khách Hàng</span>
-                    <b style={{ color: '#0f172a', fontSize: '13px' }}>{selectedOrder.requesterName || 'Chưa cập nhật'}</b>
+                    <b style={{ color: '#0f172a', fontSize: '13.5px' }}>{selectedOrder.requesterName || 'Chưa cập nhật'}</b>
                   </div>
-                  <div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                     <span style={{ color: '#64748b', fontSize: '11px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4, textTransform: 'uppercase' }}><MapPin size={11} /> Điểm Đến / Địa Chỉ Giao</span>
-                    <b style={{ color: '#0f172a', fontSize: '13px' }}>{selectedOrder.destination}</b>
+                    <b style={{ color: '#0f172a', fontSize: '13.5px', lineHeight: 1.4 }}>{selectedOrder.destination}</b>
                   </div>
-                  <div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                     <span style={{ color: '#64748b', fontSize: '11px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4, textTransform: 'uppercase' }}><Building2 size={11} /> Kho Xuất Hàng</span>
-                    <b style={{ color: '#0284c7', fontSize: '13px' }}>{selectedOrder.warehouseCode || 'WH-006'}</b>
+                    <b style={{ color: '#0284c7', fontSize: '13.5px' }}>{selectedOrder.warehouseCode || 'WH-006'}</b>
                   </div>
-                  <div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                     <span style={{ color: '#64748b', fontSize: '11px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4, textTransform: 'uppercase' }}><Calendar size={11} /> Ngày Tạo Phiếu</span>
-                    <b style={{ color: '#475569', fontSize: '13px' }}>{selectedOrder.createdAt ? new Date(selectedOrder.createdAt).toLocaleString('vi-VN') : 'Vừa tạo'}</b>
+                    <b style={{ color: '#475569', fontSize: '13.5px' }}>{selectedOrder.createdAt ? new Date(selectedOrder.createdAt).toLocaleString('vi-VN') : 'Vừa tạo'}</b>
                   </div>
-                  <div style={{ gridColumn: '1 / -1', borderTop: '1px dashed #cbd5e1', paddingTop: '8px', marginTop: '2px' }}>
+                  <div style={{ gridColumn: '1 / -1', borderTop: '1px dashed #cbd5e1', paddingTop: '10px', marginTop: '2px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                     <span style={{ color: '#64748b', fontSize: '11px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4, textTransform: 'uppercase' }}><FileText size={11} /> Ghi Chú Nghiệp Vụ</span>
                     <span style={{ color: '#334155', fontStyle: selectedOrder.notes ? 'normal' : 'italic' }}>{selectedOrder.notes || 'Không có ghi chú bổ sung'}</span>
                   </div>
@@ -1807,6 +1918,82 @@ const OutboundOrders: React.FC = () => {
               )}
             </div>
 
+            {/* ── TRẠNG THÁI THANH TOÁN & MÃ QR / THU HỘ COD ── */}
+            {Number(selectedOrder.totalAmount || 0) > 0 && (
+              <div style={{
+                backgroundColor: selectedOrder.paymentStatus === 'PAID' ? '#f0fdf4' : '#fffbeb',
+                border: `1px solid ${selectedOrder.paymentStatus === 'PAID' ? '#bbf7d0' : '#fde68a'}`,
+                borderRadius: '10px',
+                padding: '12px 16px',
+                marginTop: '12px',
+                marginBottom: '12px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+                flexWrap: 'wrap',
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                  {selectedOrder.paymentStatus !== 'PAID' && (
+                    <img
+                      src={`https://img.vietqr.io/image/MB-0909123456-compact2.png?amount=${Math.round(Number(selectedOrder.totalAmount || 0))}&addInfo=${encodeURIComponent(`${selectedOrder.orderCode}`)}&accountName=${encodeURIComponent('CONG TY CITYMART')}`}
+                      alt="QR thanh toán"
+                      style={{ width: '64px', height: '64px', borderRadius: '6px', border: '1px solid #e2e8f0', background: '#fff' }}
+                    />
+                  )}
+                  <div>
+                    <div style={{ fontSize: '13px', fontWeight: 700, color: selectedOrder.paymentStatus === 'PAID' ? '#166534' : '#92400e' }}>
+                      {selectedOrder.paymentStatus === 'PAID'
+                        ? 'Khách hàng đã thanh toán (COD: 0 ₫)'
+                        : `Chưa thanh toán · Tài xế thu hộ COD: ${Number(selectedOrder.totalAmount || 0).toLocaleString('vi-VN')} ₫`}
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#475569', marginTop: '2px' }}>
+                      Tổng giá trị phiếu: <b>{Number(selectedOrder.totalAmount || 0).toLocaleString('vi-VN')} ₫</b>
+                      {selectedOrder.paymentStatus === 'PAID' && selectedOrder.paidAt
+                        ? ` · Xác nhận lúc ${new Date(selectedOrder.paidAt).toLocaleString('vi-VN')}`
+                        : ' · Có thể gửi mã QR cho khách hoặc để tài xế thu hộ khi giao'}
+                    </div>
+                  </div>
+                </div>
+
+                {canOperateWarehouse && !['DELIVERED', 'COMPLETED', 'CANCELLED'].includes(selectedOrder.status) && (
+                  <button
+                    type="button"
+                    disabled={!!busyOrder}
+                    onClick={async () => {
+                      const nextStatus = selectedOrder.paymentStatus === 'PAID' ? 'UNPAID' : 'PAID';
+                      const res = await fetch(`${getApiHost(3007)}/outbound-orders/${selectedOrder.id}/payment`, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                        body: JSON.stringify({
+                          paymentStatus: nextStatus,
+                          paymentMethod: nextStatus === 'PAID' ? 'BANK_TRANSFER' : 'COD',
+                        }),
+                      });
+                      if (res.ok) {
+                        await fetchOrders(false);
+                      } else {
+                        const err = await res.json().catch(() => ({}));
+                        alert(err.message || 'Không cập nhật được trạng thái thanh toán.');
+                      }
+                    }}
+                    style={{
+                      padding: '8px 14px',
+                      borderRadius: '8px',
+                      border: selectedOrder.paymentStatus === 'PAID' ? '1px solid #cbd5e1' : 'none',
+                      backgroundColor: selectedOrder.paymentStatus === 'PAID' ? '#ffffff' : '#0f766e',
+                      color: selectedOrder.paymentStatus === 'PAID' ? '#475569' : '#ffffff',
+                      fontSize: '12.5px',
+                      fontWeight: 700,
+                      cursor: busyOrder ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    {selectedOrder.paymentStatus === 'PAID' ? 'Đặt lại chưa thanh toán' : 'Xác nhận khách đã thanh toán'}
+                  </button>
+                )}
+              </div>
+            )}
+
             {selectedOrder.status === 'WAITING_TRANSFER' && (
               <div style={{
                 backgroundColor: '#fff7ed',
@@ -1836,20 +2023,13 @@ const OutboundOrders: React.FC = () => {
               {source && <a href={`/inbound?search=${encodeURIComponent(source)}&highlight=${encodeURIComponent(source)}`}
                 style={{marginLeft:'auto',color:'inherit',fontWeight:600}}>Phiếu nhập {source} ↗</a>}
               {canOperateWarehouse && stageOf(selectedOrder.status) === 'RETURN_TO_WAREHOUSE' && (
-                <button className="btn btn-primary" disabled={!!busyOrder} onClick={async () => {
-                  setBusyOrder(selectedOrder.id);
-                  try {
-                    const response = await fetch(`${API_BASE}/outbound-orders/${selectedOrder.id}/create-return-inbound`, {
-                      method:'POST', headers:{Authorization:`Bearer ${token}`},
-                    });
-                    const receipt = await response.json();
-                    if (!response.ok || !receipt?.orderCode) throw Error(receipt?.message || 'Chưa tạo được phiếu nhận hoàn.');
-                    const code = encodeURIComponent(receipt.orderCode);
-                    window.location.assign(`/inbound?search=${code}&highlight=${code}`);
-                  } catch (error) {
-                    showToast(error instanceof Error ? error.message : 'Chưa mở được phiếu hoàn.', 'error');
-                  } finally { setBusyOrder(''); }
-                }}>Nhận hàng hoàn tại kho ↗</button>
+                <button
+                  className="btn btn-primary"
+                  disabled={!!busyOrder || returnBusy}
+                  onClick={() => setReverseLogisticsOrder(selectedOrder)}
+                >
+                  Xử lý hàng hoàn
+                </button>
               )}
               {selectedOrder.confirmedBy && <span>Đã xuất bởi {selectedOrder.confirmedBy.replace(/^Mô phỏng\s+/i, '')}</span>}
             </div>
@@ -2508,13 +2688,30 @@ const OutboundOrders: React.FC = () => {
                   </div>
                 ) : (
                   <>
-                    {selectedOrder.reservationId && !selectedOrder.holdCommand && !isEditingOrder &&
-                      !selectedOrder.orderCode.startsWith('TRF-EXP-') && ['PENDING','PICKING','PACKING','WAITING_TRANSFER'].includes(selectedOrder.status) &&
-                      <button className="btn" style={{color:'#b42318',border:'1px solid #fecaca'}} disabled={!!busyOrder}
-                        onClick={() => cancelAndRelease(selectedOrder)}>Hủy phiếu và hoàn giữ hàng</button>}
-                    {selectedOrder.status === 'PENDING' && (
-                      <button className="btn btn-primary" onClick={() => handleApproveOrder(selectedOrder.id)}>Tiếp nhận phiếu</button>
-                    )}
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                      {!selectedOrder.holdCommand && !isEditingOrder &&
+                        !selectedOrder.orderCode.startsWith('TRF-EXP-') && ['PENDING','PICKING','PACKING','PACKED','READY_FOR_DELIVERY','WAITING_TRANSFER'].includes(selectedOrder.status) && (
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ color: '#b42318', border: '1px solid #fecaca', background: '#fff5f5', padding: '9px 18px', borderRadius: '8px', fontWeight: 700 }}
+                            disabled={!!busyOrder}
+                            onClick={() => cancelAndRelease(selectedOrder)}
+                          >
+                            Hủy phiếu và hoàn giữ hàng
+                          </button>
+                      )}
+                      {selectedOrder.status === 'PENDING' && (
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          style={{ padding: '9px 20px', borderRadius: '8px', fontWeight: 700 }}
+                          onClick={() => handleApproveOrder(selectedOrder.id)}
+                        >
+                          Tiếp nhận phiếu
+                        </button>
+                      )}
+                    </div>
                     {needsAllocation && (
                       <div role="alert" style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',border:'1px solid #fed7aa',color:'#9a3412',background:'#fff7ed',padding:12,borderRadius:10}}>
                         <strong>Thiếu mã lô</strong>
@@ -2575,18 +2772,12 @@ const OutboundOrders: React.FC = () => {
                     >
                       <FileText size={16} /> In Phiếu Xuất (Mẫu 02-VT)
                     </button>
-                    <button
-                      onClick={() => setPrintSlipOrder(selectedOrder)}
-                      style={{ flex: 1, padding: '10px 14px', background: '#1e293b', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontSize: '0.85rem' }}
-                    >
-                      <Printer size={16} color="#38bdf8" /> In Phiếu Giao / Vận Chuyển
-                    </button>
-                    {canOperateWarehouse && (
+                    {Boolean(selectedOrder.assignedDriverId || selectedOrder.assignedDriverName) && (
                       <button
-                        onClick={() => setConfirmDeliveryOrder(selectedOrder)}
-                        style={{ flex: 1, padding: '10px 14px', background: '#2563eb', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontSize: '0.85rem' }}
+                        onClick={() => setPrintSlipOrder(selectedOrder)}
+                        style={{ flex: 1, padding: '10px 14px', background: '#1e293b', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontSize: '0.85rem' }}
                       >
-                        <CheckCircle2 size={16} /> Xác nhận Giao Thành Công
+                        <Printer size={16} color="#38bdf8" /> In Phiếu Giao / Vận Chuyển
                       </button>
                     )}
                   </div>
@@ -2640,9 +2831,16 @@ const OutboundOrders: React.FC = () => {
             id: printSlipOrder.id,
             orderCode: printSlipOrder.orderCode,
             customerName: printSlipOrder.requesterName || 'Khách hàng C.T Mart',
+            customerPhone: (printSlipOrder as any).customerPhone,
             customerAddress: printSlipOrder.destination,
             destination: printSlipOrder.destination,
             requesterName: printSlipOrder.requesterName,
+            totalAmount: (printSlipOrder as any).totalAmount,
+            paymentMethod: (printSlipOrder as any).paymentMethod,
+            paymentStatus: (printSlipOrder as any).paymentStatus,
+            assignedDriverName: printSlipOrder.assignedDriverName,
+            assignedDriverPhone: printSlipOrder.assignedDriverPhone,
+            assignedDriverPlate: printSlipOrder.assignedDriverPlate,
             status: printSlipOrder.status,
             createdAt: printSlipOrder.createdAt,
             notes: printSlipOrder.notes,
@@ -2652,6 +2850,8 @@ const OutboundOrders: React.FC = () => {
               productName: i.productName,
               requestedQuantity: i.requestedQuantity,
               quantity: i.pickedQuantity > 0 ? i.pickedQuantity : i.requestedQuantity,
+              unitPrice: (i as any).unitPrice ?? (i as any).price,
+              price: (i as any).price ?? (i as any).unitPrice,
               lotNumber: i.lotCode,
               lotCode: i.lotCode,
               expiryDate: i.expiryDate,
@@ -2827,6 +3027,173 @@ const OutboundOrders: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ── MODAL XỬ LÝ HÀNG HOÀN ── */}
+      {reverseLogisticsOrder && (
+        <div
+          onClick={() => !returnBusy && setReverseLogisticsOrder(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 2500,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: 'rgba(15, 23, 42, 0.5)',
+            backdropFilter: 'blur(3px)',
+            padding: '16px',
+          }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{
+              backgroundColor: '#ffffff',
+              borderRadius: '16px',
+              width: '100%',
+              maxWidth: '460px',
+              padding: '24px',
+              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: '#991b1b', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <AlertTriangle size={18} color="#dc2626" />
+                XỬ LÝ HÀNG HOÀN #{reverseLogisticsOrder.orderCode}
+              </h3>
+              <button
+                type="button"
+                disabled={returnBusy}
+                onClick={() => setReverseLogisticsOrder(null)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div style={{ backgroundColor: '#fef2f2', padding: '12px', borderRadius: '8px', border: '1px solid #fecaca', marginBottom: '16px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 600, color: '#991b1b', marginBottom: '4px' }}>Lý do giao không thành công:</div>
+              <div style={{ fontSize: '13px', color: '#7f1d1d' }}>
+                {reverseLogisticsOrder.failureReason || 'Tài xế báo cáo giao thất bại / Khách hẹn lại'}
+              </div>
+            </div>
+
+            {(reverseLogisticsOrder.failurePhotoUrl || reverseLogisticsOrder.podPhotoUrl) && (
+              <div style={{ marginBottom: '16px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>Ảnh bằng chứng sự cố:</div>
+                <div
+                  onClick={() => setReturnPhotoZoom(resolvePodUrl(reverseLogisticsOrder.failurePhotoUrl || reverseLogisticsOrder.podPhotoUrl))}
+                  style={{
+                    width: '100%',
+                    height: '160px',
+                    borderRadius: '8px',
+                    overflow: 'hidden',
+                    backgroundColor: '#f1f5f9',
+                    border: '1px solid #e2e8f0',
+                    cursor: 'pointer',
+                    position: 'relative',
+                  }}
+                  title="Bấm để xem ảnh kích thước lớn"
+                >
+                  <img
+                    src={resolvePodUrl(reverseLogisticsOrder.failurePhotoUrl || reverseLogisticsOrder.podPhotoUrl)}
+                    alt="Ảnh sự cố"
+                    onError={(e) => {
+                      const target = e.currentTarget;
+                      if (!target.src.includes('unsplash.com')) {
+                        target.src = DEFAULT_VERIFIED_POD_PHOTO;
+                      }
+                    }}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                  <div style={{
+                    position: 'absolute',
+                    bottom: 0,
+                    insetInline: 0,
+                    backgroundColor: 'rgba(15, 23, 42, 0.75)',
+                    padding: '4px 8px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '6px',
+                    color: '#ffffff',
+                    fontSize: '11px',
+                    fontWeight: 600,
+                  }}>
+                    <Eye size={13} /> Bấm để xem ảnh kích thước lớn
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <p style={{ fontSize: 13, lineHeight: 1.6, marginBottom: 16, color: '#334155' }}>
+              Khi hàng về kho, lập phiếu nhập hoàn để kiểm đếm và kiểm định từng lô.
+              Chỉ phần đạt được ghi tồn sau khi cất kệ. Nếu giao lại, chọn xếp chuyến mới.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <button
+                type="button"
+                disabled={returnBusy}
+                onClick={() => handleOutboundRestockOrder(reverseLogisticsOrder)}
+                style={{
+                  width: '100%',
+                  padding: '10px 14px',
+                  backgroundColor: '#0f766e',
+                  color: '#ffffff',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  border: 'none',
+                  cursor: returnBusy ? 'not-allowed' : 'pointer',
+                  opacity: returnBusy ? 0.7 : 1,
+                }}
+              >
+                {returnBusy ? 'Đang tạo phiếu…' : 'Nhận hàng về kho và lập phiếu nhập hoàn'}
+              </button>
+              <button
+                type="button"
+                disabled={returnBusy}
+                onClick={() => handleOutboundRedispatchOrder(reverseLogisticsOrder)}
+                style={{
+                  width: '100%',
+                  padding: '10px 14px',
+                  backgroundColor: '#d97706',
+                  color: '#ffffff',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  border: 'none',
+                  cursor: returnBusy ? 'not-allowed' : 'pointer',
+                  opacity: returnBusy ? 0.7 : 1,
+                }}
+              >
+                Lên Lịch Giao Lại Chuyến Sau
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {returnPhotoZoom && (
+        <div
+          onClick={() => setReturnPhotoZoom(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 3000,
+            backgroundColor: 'rgba(15, 23, 42, 0.85)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '24px',
+          }}
+        >
+          <img
+            src={returnPhotoZoom}
+            alt="Ảnh sự cố phóng to"
+            style={{ maxWidth: '90vw', maxHeight: '85vh', borderRadius: '12px', objectFit: 'contain' }}
+          />
         </div>
       )}
     </div>

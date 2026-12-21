@@ -23,10 +23,50 @@ export interface WarehouseStaffMember {
   assignedZone?: string;
   shift?: 'CA_SANG' | 'CA_CHIEU' | 'CA_DEM' | 'HANH_CHINH' | string;
   status: 'ACTIVE' | 'ON_LEAVE' | 'INACTIVE' | 'OFF_DUTY' | string;
+  vehicleType?: string;
+  licensePlate?: string;
+  vehicleCategory?: 'MOTORBIKE' | 'VAN' | 'TRUCK' | string;
+  maxCapacityKg?: number;
+  maxVolumeLiters?: number;
   rating?: number;
   tasksCompleted?: number;
   createdAt?: string;
 }
+
+const WAREHOUSE_ZONE_OPTIONS = [
+  'Toàn bộ kho',
+  'Khu Mát A',
+  'Khu Đông B',
+  'Khu Khô C & Soạn hàng',
+  'Cửa Tiếp Nhận & Trạm QC',
+  'Khu Đóng Gói & Xuất Hàng',
+] as const;
+
+const normalizeVehicleLabel = (raw?: string) => {
+  const clean = String(raw || 'Xe Máy Thường').replace(/\s*\([^)]*\)/g, '').trim();
+  if (/xe tải|truck|bán tải|van/i.test(clean)) return clean;
+  if (/lạnh|mát|đông/i.test(clean)) return 'Xe Máy Lạnh';
+  return 'Xe Máy Thường';
+};
+
+const VEHICLE_PRESETS = [
+  { label: 'Xe Máy Lạnh', vehicleType: 'Xe Máy Lạnh', vehicleCategory: 'MOTORBIKE', maxCapacityKg: 30, maxVolumeLiters: 55 },
+  { label: 'Xe Máy Thường', vehicleType: 'Xe Máy Thường', vehicleCategory: 'MOTORBIKE', maxCapacityKg: 30, maxVolumeLiters: 55 },
+  { label: 'Xe Bán Tải Thùng Kín 1.5 Tấn', vehicleType: 'Xe Bán Tải Thùng Kín 1.5 Tấn', vehicleCategory: 'VAN', maxCapacityKg: 1500, maxVolumeLiters: 3000 },
+  { label: 'Xe Tải Lạnh 1.5 Tấn', vehicleType: 'Xe Tải Lạnh 1.5 Tấn', vehicleCategory: 'TRUCK', maxCapacityKg: 1500, maxVolumeLiters: 3500 },
+  { label: 'Xe Tải Lạnh 2.5 Tấn', vehicleType: 'Xe Tải Lạnh 2.5 Tấn', vehicleCategory: 'TRUCK', maxCapacityKg: 2500, maxVolumeLiters: 6000 },
+] as const;
+
+const getDriverSpecs = (staff: WarehouseStaffMember) => {
+  if (staff.maxCapacityKg && staff.maxVolumeLiters) {
+    return { kg: staff.maxCapacityKg, liters: staff.maxVolumeLiters };
+  }
+  const vt = String(staff.vehicleType || '').toLowerCase();
+  if (vt.includes('3.5') || vt.includes('2.5') || vt.includes('xe tải')) return { kg: 2500, liters: 6000 };
+  if (vt.includes('1.5') || vt.includes('1.0') || vt.includes('bán tải') || vt.includes('van')) return { kg: 1500, liters: 3000 };
+  if (vt.includes('mát')) return { kg: 25, liters: 50 };
+  return { kg: 30, liters: 55 };
+};
 
 export const StaffManagement: React.FC = () => {
   const { user: currentUser, token, logout } = useAuth();
@@ -40,7 +80,6 @@ export const StaffManagement: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('ALL');
-  const [selectedShiftFilter, setSelectedShiftFilter] = useState<string>('ALL');
   const [selectedStatusFilter, setSelectedStatusFilter] = useState<string>('ALL');
   const [activeWhFilter, setActiveWhFilter] = useState<string>(() => {
     return isManager ? myWarehouseCode : (selectedWarehouseCode || 'WH-006');
@@ -51,6 +90,7 @@ export const StaffManagement: React.FC = () => {
   const [editingStaff, setEditingStaff] = useState<WarehouseStaffMember | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [showPassword, setShowPassword] = useState<boolean>(false);
+  const [isCustomVehicle, setIsCustomVehicle] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Form State
@@ -64,8 +104,13 @@ export const StaffManagement: React.FC = () => {
     warehouseCode: 'WH-006',
     department: 'Vận hành kho',
     assignedZone: 'Khu Khô C & Soạn hàng',
-    shift: 'CA_SANG',
+    shift: 'HANH_CHINH',
     status: 'ACTIVE',
+    vehicleType: 'Xe Máy Thường',
+    licensePlate: '',
+    vehicleCategory: 'MOTORBIKE',
+    maxCapacityKg: 30,
+    maxVolumeLiters: 55,
   });
 
   const showToast = (text: string, type: 'success' | 'error' = 'success') => {
@@ -141,13 +186,9 @@ export const StaffManagement: React.FC = () => {
     }
   }, [isManager, myWarehouseCode, selectedWarehouseCode]);
 
-  // Filtered staff list by shift and UI search
   const filteredStaff = useMemo(() => {
-    return staffList.filter(s => {
-      if (selectedShiftFilter !== 'ALL' && s.shift !== selectedShiftFilter) return false;
-      return true;
-    });
-  }, [staffList, selectedShiftFilter]);
+    return staffList;
+  }, [staffList]);
 
   // Staff KPI Summary
   const stats = useMemo(() => {
@@ -166,18 +207,25 @@ export const StaffManagement: React.FC = () => {
   const handleOpenAdd = () => {
     setEditingStaff(null);
     setShowPassword(false);
+    setIsCustomVehicle(false);
+    const activeWh = activeWhFilter !== 'ALL' ? activeWhFilter : (myWarehouseCode || 'WH-006');
     setFormData({
-      code: `NV-${activeWhFilter.replace('WH-', '') || 'GV'}${Math.floor(10 + Math.random() * 90)}`,
+      code: `NV-${activeWh.replace('WH-', '') || 'GV'}${Math.floor(10 + Math.random() * 90)}`,
       name: '',
       email: '',
       phone: '',
       password: 'password123',
       role: 'WAREHOUSE_STAFF',
-      warehouseCode: activeWhFilter !== 'ALL' ? activeWhFilter : (myWarehouseCode || 'WH-006'),
+      warehouseCode: activeWh,
       department: 'Vận hành kho',
       assignedZone: 'Khu Khô C & Soạn hàng',
-      shift: 'CA_SANG',
+      shift: 'HANH_CHINH',
       status: 'ACTIVE',
+      vehicleType: 'Xe Máy Thường',
+      licensePlate: '',
+      vehicleCategory: 'MOTORBIKE',
+      maxCapacityKg: 30,
+      maxVolumeLiters: 55,
     });
     setIsModalOpen(true);
   };
@@ -186,6 +234,17 @@ export const StaffManagement: React.FC = () => {
   const handleOpenEdit = (staff: WarehouseStaffMember) => {
     setEditingStaff(staff);
     setShowPassword(false);
+    const inferCat = (vt?: string) => {
+      const s = String(vt || '').toLowerCase();
+      if (s.includes('xe tải') || s.includes('truck')) return { cat: 'TRUCK', kg: 2500, l: 6000 };
+      if (s.includes('bán tải') || s.includes('van')) return { cat: 'VAN', kg: 1500, l: 3000 };
+      if (s.includes('mát')) return { cat: 'MOTORBIKE', kg: 25, l: 50 };
+      return { cat: 'MOTORBIKE', kg: 30, l: 55 };
+    };
+    const inferred = inferCat(staff.vehicleType);
+    const matchesPreset = VEHICLE_PRESETS.some(p => (staff.vehicleType || '').includes(p.vehicleType.split(' (')[0]));
+    setIsCustomVehicle(Boolean(staff.role === 'DRIVER' && staff.vehicleType && !matchesPreset));
+    const activeWh = activeWhFilter !== 'ALL' ? activeWhFilter : (staff.warehouseCode || myWarehouseCode || 'WH-006');
     setFormData({
       code: staff.code || '',
       name: staff.name || '',
@@ -193,11 +252,16 @@ export const StaffManagement: React.FC = () => {
       phone: staff.phone || '',
       password: '', // Blank means keep old password
       role: staff.role || 'WAREHOUSE_STAFF',
-      warehouseCode: staff.warehouseCode || 'WH-006',
+      warehouseCode: activeWh,
       department: staff.department || 'Vận hành kho',
       assignedZone: staff.assignedZone || 'Toàn bộ kho',
-      shift: staff.shift || 'CA_SANG',
+      shift: 'HANH_CHINH',
       status: staff.status || 'ACTIVE',
+      vehicleType: normalizeVehicleLabel(staff.vehicleType),
+      licensePlate: staff.licensePlate || '',
+      vehicleCategory: staff.vehicleCategory || inferred.cat,
+      maxCapacityKg: staff.maxCapacityKg || inferred.kg,
+      maxVolumeLiters: staff.maxVolumeLiters || inferred.l,
     });
     setIsModalOpen(true);
   };
@@ -205,6 +269,15 @@ export const StaffManagement: React.FC = () => {
   // Submit Add / Edit Form
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanPhone = formData.phone.replace(/\s+/g, '').trim();
+    if (!/^(0[35789]\d{8}|\+84[35789]\d{8})$/.test(cleanPhone)) {
+      showToast('Số điện thoại không hợp lệ! Vui lòng nhập đúng SĐT Việt Nam 10 số (VD: 0912345678).', 'error');
+      return;
+    }
+    if (formData.role === 'DRIVER' && !formData.vehicleType.trim()) {
+      showToast('Vui lòng chọn hoặc nhập tên loại xe cho tài xế!', 'error');
+      return;
+    }
     setIsSubmitting(true);
 
     try {
@@ -221,6 +294,15 @@ export const StaffManagement: React.FC = () => {
           shift: formData.shift,
           status: formData.status,
           code: formData.code,
+          ...(formData.role === 'DRIVER'
+            ? {
+                vehicleType: formData.vehicleType,
+                licensePlate: formData.licensePlate,
+                vehicleCategory: formData.vehicleCategory,
+                maxCapacityKg: Number(formData.maxCapacityKg) || 30,
+                maxVolumeLiters: Number(formData.maxVolumeLiters) || 55,
+              }
+            : {}),
         };
         if (formData.password.trim()) {
           payload.password = formData.password.trim();
@@ -258,6 +340,15 @@ export const StaffManagement: React.FC = () => {
           shift: formData.shift,
           status: formData.status,
           code: formData.code,
+          ...(formData.role === 'DRIVER'
+            ? {
+                vehicleType: formData.vehicleType,
+                licensePlate: formData.licensePlate,
+                vehicleCategory: formData.vehicleCategory,
+                maxCapacityKg: Number(formData.maxCapacityKg) || 30,
+                maxVolumeLiters: Number(formData.maxVolumeLiters) || 55,
+              }
+            : {}),
         };
 
         const activeToken = getActiveToken();
@@ -402,7 +493,7 @@ export const StaffManagement: React.FC = () => {
               Quản Lý Nhân Viên Trực Kho & Cấp Tài Khoản
             </h2>
             <p style={{ margin: '2px 0 0 0', fontSize: '0.85rem', color: '#64748b', fontWeight: 500 }}>
-              Dữ liệu nhân sự thực tế từ cơ sở dữ liệu kho vận — Quản lý phân quyền và ca trực theo chi nhánh
+              Dữ liệu nhân sự thực tế từ cơ sở dữ liệu kho vận — Quản lý phân quyền và phương tiện làm việc toàn thời gian (Full-time) theo chi nhánh
             </p>
           </div>
         </div>
@@ -496,7 +587,7 @@ export const StaffManagement: React.FC = () => {
             <UserCheck size={22} />
           </div>
           <div>
-            <div style={{ fontSize: '11px', fontWeight: 800, color: '#0f766e' }}>ĐANG TRONG CA TRỰC</div>
+            <div style={{ fontSize: '11px', fontWeight: 800, color: '#0f766e' }}>ĐANG HOẠT ĐỘNG</div>
             <div style={{ fontSize: '20px', fontWeight: 900, color: '#0f766e' }}>{stats.active} nhân sự</div>
           </div>
         </div>
@@ -562,19 +653,6 @@ export const StaffManagement: React.FC = () => {
             <option value="ADMIN">Quản trị viên</option>
           </select>
 
-          {/* Shift Filter */}
-          <select
-            value={selectedShiftFilter}
-            onChange={e => setSelectedShiftFilter(e.target.value)}
-            style={{ height: '36px', padding: '0 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 500, fontSize: '12.5px', color: '#0f172a', background: '#f8fafc', outline: 'none', cursor: 'pointer' }}
-          >
-            <option value="ALL">Tất cả ca trực</option>
-            <option value="CA_SANG">Ca Sáng (06:00 - 14:00)</option>
-            <option value="CA_CHIEU">Ca Chiều (14:00 - 22:00)</option>
-            <option value="CA_DEM">Ca Đêm (22:00 - 06:00)</option>
-            <option value="HANH_CHINH">Hành chính (08:00 - 17:00)</option>
-          </select>
-
           {/* Status Filter */}
           <select
             value={selectedStatusFilter}
@@ -599,7 +677,6 @@ export const StaffManagement: React.FC = () => {
                 <th style={{ padding: '11px 10px', whiteSpace: 'nowrap' }}>Chức Vụ</th>
                 <th style={{ padding: '11px 10px', whiteSpace: 'nowrap' }}>Kho</th>
                 <th style={{ padding: '11px 10px', whiteSpace: 'nowrap' }}>Phân Khu / Phương Tiện</th>
-                <th style={{ padding: '11px 10px', whiteSpace: 'nowrap' }}>Ca Trực</th>
                 <th style={{ padding: '11px 10px', whiteSpace: 'nowrap' }}>Trạng Thái</th>
                 <th style={{ padding: '11px 12px', textAlign: 'right', whiteSpace: 'nowrap' }}>Thao Tác</th>
               </tr>
@@ -669,17 +746,20 @@ export const StaffManagement: React.FC = () => {
                         <div style={{ fontSize: '11.5px', color: '#64748b', maxWidth: '180px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={whName}>{whName}</div>
                       </td>
 
-                      {/* Assigned Zone */}
+                      {/* Assigned Zone / Vehicle */}
                       <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', background: '#f8fafc', padding: '4px 9px', borderRadius: '6px', border: '1px solid #e2e8f0', fontWeight: 500, color: '#334155', fontSize: '11.5px', whiteSpace: 'nowrap' }}>
-                          <MapPin size={12} color="#0f766e" style={{ flexShrink: 0 }} />
-                          <span>{staff.assignedZone || 'Toàn bộ kho'}</span>
+                          {staff.role === 'DRIVER' ? <Truck size={12} color="#0284c7" style={{ flexShrink: 0 }} /> : <MapPin size={12} color="#0f766e" style={{ flexShrink: 0 }} />}
+                          <span>{staff.role === 'DRIVER' ? normalizeVehicleLabel(staff.vehicleType || staff.assignedZone) : (staff.assignedZone || 'Toàn bộ kho')}</span>
                         </span>
-                      </td>
-
-                      {/* Shift */}
-                      <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
-                        {getShiftBadge(staff.shift)}
+                        {staff.role === 'DRIVER' && staff.licensePlate && (() => {
+                          const specs = getDriverSpecs(staff);
+                          return (
+                            <div style={{ fontSize: '11px', color: '#0284c7', fontWeight: 600, marginTop: '3px', fontFamily: 'monospace' }}>
+                              {staff.licensePlate} · {specs.kg}kg / {specs.liters}L
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       {/* Status */}
@@ -895,13 +975,17 @@ export const StaffManagement: React.FC = () => {
 
                     <div>
                       <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
-                        Số Điện Thoại
+                        Số Điện Thoại <span style={{ color: '#dc2626' }}>*</span>
                       </label>
                       <input
-                        type="text"
+                        required
+                        type="tel"
+                        maxLength={12}
                         value={formData.phone}
-                        onChange={e => setFormData({ ...formData, phone: e.target.value })}
+                        onChange={e => setFormData({ ...formData, phone: e.target.value.replace(/[^\d+]/g, '') })}
                         placeholder="0912345678"
+                        pattern="^(0[35789]\d{8}|\+84[35789]\d{8})$"
+                        title="Nhập đúng số điện thoại Việt Nam 10 số (VD: 0912345678)"
                         style={{ width: '100%', height: '38px', padding: '0 12px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 500, fontVariantNumeric: 'tabular-nums', boxSizing: 'border-box', outline: 'none' }}
                       />
                     </div>
@@ -962,19 +1046,31 @@ export const StaffManagement: React.FC = () => {
 
                     <div>
                       <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
-                        Kho Làm Việc <span style={{ color: '#dc2626' }}>*</span>
+                        Kho Làm Việc (Cố định theo kho đang thao tác)
                       </label>
-                      <select
-                        value={formData.warehouseCode}
-                        onChange={e => setFormData({ ...formData, warehouseCode: e.target.value })}
-                        style={{ width: '100%', height: '38px', padding: '0 10px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 500, boxSizing: 'border-box', outline: 'none', cursor: 'pointer' }}
+                      <div
+                        style={{
+                          width: '100%',
+                          height: '38px',
+                          padding: '0 12px',
+                          borderRadius: '6px',
+                          border: '1px solid #cbd5e1',
+                          backgroundColor: '#f1f5f9',
+                          color: '#334155',
+                          fontSize: '13px',
+                          fontWeight: 600,
+                          boxSizing: 'border-box',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          cursor: 'not-allowed',
+                        }}
                       >
-                        {warehouses.map(w => (
-                          <option key={w.code} value={w.code}>
-                            {w.name} ({w.code})
-                          </option>
-                        ))}
-                      </select>
+                        <span>
+                          {warehouses.find(w => w.code === formData.warehouseCode)?.name || `Kho ${formData.warehouseCode}`} ({formData.warehouseCode})
+                        </span>
+                        <Lock size={14} color="#64748b" />
+                      </div>
                     </div>
                   </div>
 
@@ -983,46 +1079,166 @@ export const StaffManagement: React.FC = () => {
                       <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
                         Phân Khu / Phương Tiện
                       </label>
-                      <input
-                        type="text"
+                      <select
                         value={formData.assignedZone}
                         onChange={e => setFormData({ ...formData, assignedZone: e.target.value })}
-                        placeholder="Ví dụ: Khu Khô C & Soạn hàng"
-                        style={{ width: '100%', height: '38px', padding: '0 12px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 500, boxSizing: 'border-box', outline: 'none' }}
-                      />
+                        style={{ width: '100%', height: '38px', padding: '0 10px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 500, boxSizing: 'border-box', outline: 'none', cursor: 'pointer' }}
+                      >
+                        {(formData.role === 'DRIVER'
+                          ? Array.from(new Set([
+                              ...VEHICLE_PRESETS.map(p => p.vehicleType),
+                              ...(formData.vehicleType ? [formData.vehicleType] : []),
+                              ...(formData.assignedZone ? [formData.assignedZone] : []),
+                            ]))
+                          : Array.from(new Set([
+                              ...WAREHOUSE_ZONE_OPTIONS,
+                              ...(formData.assignedZone ? [formData.assignedZone] : []),
+                            ]))
+                        ).map(opt => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
                     </div>
 
                     <div>
                       <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
-                        Ca Trực
+                        Trạng Thái Hoạt Động
                       </label>
                       <select
-                        value={formData.shift}
-                        onChange={e => setFormData({ ...formData, shift: e.target.value })}
+                        value={formData.status}
+                        onChange={e => setFormData({ ...formData, status: e.target.value })}
                         style={{ width: '100%', height: '38px', padding: '0 10px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 500, boxSizing: 'border-box', outline: 'none', cursor: 'pointer' }}
                       >
-                        <option value="CA_SANG">Ca Sáng (06:00 - 14:00)</option>
-                        <option value="CA_CHIEU">Ca Chiều (14:00 - 22:00)</option>
-                        <option value="CA_DEM">Ca Đêm (22:00 - 06:00)</option>
-                        <option value="HANH_CHINH">Hành chính (08:00 - 17:00)</option>
+                        <option value="ACTIVE">Đang hoạt động (Full-time)</option>
+                        <option value="ON_LEAVE">Đang nghỉ phép</option>
+                        <option value="INACTIVE">Tạm khóa tài khoản</option>
                       </select>
                     </div>
                   </div>
 
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
-                      Trạng Thái Hoạt Động
-                    </label>
-                    <select
-                      value={formData.status}
-                      onChange={e => setFormData({ ...formData, status: e.target.value })}
-                      style={{ width: '100%', height: '38px', padding: '0 10px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 500, boxSizing: 'border-box', outline: 'none', cursor: 'pointer' }}
-                    >
-                      <option value="ACTIVE">Đang hoạt động / Đang trong ca trực</option>
-                      <option value="ON_LEAVE">Đang nghỉ phép</option>
-                      <option value="INACTIVE">Tạm khóa tài khoản</option>
-                    </select>
-                  </div>
+                  {formData.role === 'DRIVER' && (
+                    <div style={{ marginTop: '6px', padding: '12px 14px', borderRadius: '8px', backgroundColor: '#f0f9ff', border: '1px solid #bae6fd', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      <div style={{ fontSize: '11px', fontWeight: 700, color: '#0369a1', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <Truck size={14} /> 3. Phương tiện & Trọng trách giao nhận (Đồng bộ VRP)
+                      </div>
+
+                      <div>
+                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+                          Loại Xe Gắn Cố Định <span style={{ color: '#dc2626' }}>*</span>
+                        </label>
+                        <select
+                          value={
+                            isCustomVehicle
+                              ? 'CUSTOM'
+                              : VEHICLE_PRESETS.find(p => formData.vehicleType?.includes(p.vehicleType.split(' (')[0]))?.vehicleType || 'CUSTOM'
+                          }
+                          onChange={e => {
+                            if (e.target.value === 'CUSTOM') {
+                              setIsCustomVehicle(true);
+                              setFormData({
+                                ...formData,
+                                vehicleType: VEHICLE_PRESETS.some(p => formData.vehicleType === p.vehicleType) ? '' : formData.vehicleType,
+                              });
+                              return;
+                            }
+                            setIsCustomVehicle(false);
+                            const preset = VEHICLE_PRESETS.find(p => p.vehicleType === e.target.value);
+                            if (preset) {
+                              setFormData({
+                                ...formData,
+                                vehicleType: preset.vehicleType,
+                                vehicleCategory: preset.vehicleCategory,
+                                maxCapacityKg: preset.maxCapacityKg,
+                                maxVolumeLiters: preset.maxVolumeLiters,
+                                assignedZone: preset.vehicleType,
+                              });
+                            }
+                          }}
+                          style={{ width: '100%', height: '38px', padding: '0 10px', borderRadius: '6px', border: '1px solid #7dd3fc', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 600, boxSizing: 'border-box', outline: 'none', cursor: 'pointer' }}
+                        >
+                          {VEHICLE_PRESETS.map(p => (
+                            <option key={p.vehicleType} value={p.vehicleType}>
+                              {p.label} ({p.maxCapacityKg} kg · {p.maxVolumeLiters} lít)
+                            </option>
+                          ))}
+                          <option value="CUSTOM">+ Khác (Nhập loại xe mới đầu tư)...</option>
+                        </select>
+                      </div>
+
+                      {(isCustomVehicle || !VEHICLE_PRESETS.some(p => formData.vehicleType?.includes(p.vehicleType.split(' (')[0]))) && (
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 160px', gap: '10px' }}>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+                              Tên Loại Xe Mới <span style={{ color: '#dc2626' }}>*</span>
+                            </label>
+                            <input
+                              required
+                              type="text"
+                              value={formData.vehicleType}
+                              onChange={e => setFormData({ ...formData, vehicleType: e.target.value, assignedZone: e.target.value || formData.assignedZone })}
+                              placeholder="VD: Xe Máy Điện Thùng Lạnh / Xe Tải 3.5T..."
+                              style={{ width: '100%', height: '36px', padding: '0 10px', borderRadius: '6px', border: '1px solid #7dd3fc', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 600, boxSizing: 'border-box', outline: 'none' }}
+                            />
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+                              Nhóm Phương Tiện
+                            </label>
+                            <select
+                              value={formData.vehicleCategory}
+                              onChange={e => setFormData({ ...formData, vehicleCategory: e.target.value })}
+                              style={{ width: '100%', height: '36px', padding: '0 10px', borderRadius: '6px', border: '1px solid #7dd3fc', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 600, boxSizing: 'border-box', outline: 'none' }}
+                            >
+                              <option value="MOTORBIKE">Xe Máy (MOTORBIKE)</option>
+                              <option value="VAN">Bán Tải (VAN)</option>
+                              <option value="TRUCK">Xe Tải (TRUCK)</option>
+                            </select>
+                          </div>
+                        </div>
+                      )}
+
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px 110px', gap: '10px' }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+                            Biển Số Xe
+                          </label>
+                          <input
+                            type="text"
+                            value={formData.licensePlate}
+                            onChange={e => setFormData({ ...formData, licensePlate: e.target.value })}
+                            placeholder="59-V1 888.99"
+                            style={{ width: '100%', height: '36px', padding: '0 10px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 600, fontFamily: 'monospace', boxSizing: 'border-box', outline: 'none' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+                            Tải tối đa (kg)
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={formData.maxCapacityKg}
+                            onChange={e => setFormData({ ...formData, maxCapacityKg: Number(e.target.value) })}
+                            style={{ width: '100%', height: '36px', padding: '0 10px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 600, boxSizing: 'border-box', outline: 'none' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+                            Dung tích (lít)
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={formData.maxVolumeLiters}
+                            onChange={e => setFormData({ ...formData, maxVolumeLiters: Number(e.target.value) })}
+                            style={{ width: '100%', height: '36px', padding: '0 10px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '13px', fontWeight: 600, boxSizing: 'border-box', outline: 'none' }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
