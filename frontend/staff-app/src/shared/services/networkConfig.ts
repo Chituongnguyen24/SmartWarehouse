@@ -22,6 +22,10 @@ export const getBackendHost = (): string => {
   if (typeof window !== 'undefined' && window.localStorage) {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved && saved.trim() !== '') {
+      if (saved.trim() === 'smartwarehouse-kltn.duckdns.org') {
+        localStorage.setItem(STORAGE_KEY, DEPLOYED_HOST);
+        return DEPLOYED_HOST;
+      }
       return saved.trim();
     }
   }
