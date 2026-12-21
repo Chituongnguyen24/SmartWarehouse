@@ -89,7 +89,7 @@ export const GOVAP_DRIVERS = [
 
   // ── 2. Đội Xe Máy Thùng Lạnh & Giao Nhanh (Đơn E-commerce khách hàng lẻ < 20kg) ──
   {
-    id: 'NV-GV05',
+    id: 'TX-GV05',
     name: 'Võ Minh Trí',
     phone: '0977112233',
     plate: '59-V1 888.99',
@@ -494,50 +494,23 @@ const OrderManagement: React.FC = () => {
         }
       }
 
-      // 1. Optimistic local update
-      setOrders(prev => prev.map(o => o.id === orderId ? {
-        ...o,
-        assignedDriverId: driver.id,
-        assignedDriverName: driver.name,
-        assignedDriverPhone: driver.phone,
-        assignedDriverPlate: driver.plate,
-        status: o.status === 'PENDING' ? 'READY_FOR_DELIVERY' : o.status,
-      } : o));
-
-      // 2. Save to localStorage for instant cross-tab sync with Driver App
-      try {
-        const stored = localStorage.getItem('sfwms_driver_assignments') || '{}';
-        const parsed = JSON.parse(stored);
-        parsed[orderId] = driver;
-        parsed[orderId.slice(0, 8)] = driver;
-        parsed[`ECOMM-${orderId.slice(0, 8).toUpperCase()}`] = driver;
-        localStorage.setItem('sfwms_driver_assignments', JSON.stringify(parsed));
-      } catch (e) {}
-
-      // 3. Send PUT request to backend order-service :3004
-      await fetch(`${ORDER_API}/${orderId}/assign-driver`, {
+      const data = {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          driverId: driver.id,
-          driverName: driver.name,
-          driverPhone: driver.phone,
-          driverPlate: driver.plate,
-          status: 'READY_FOR_DELIVERY',
-        }),
-      }).catch(() => {});
-
-      await fetch(`${ORDER_API}/sync-status/${orderId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          driverId: driver.id,
-          driverName: driver.name,
-          driverPhone: driver.phone,
-          driverPlate: driver.plate,
-          status: 'READY_FOR_DELIVERY',
-        }),
-      }).catch(() => {});
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ driverId: driver.id, driverName: driver.name,
+          driverPhone: driver.phone, driverPlate: driver.plate, status: 'READY_FOR_DELIVERY' }),
+      };
+      const code = 'ECOMM-' + orderId.replace(/^ECOMM-/, '').slice(0, 8).toUpperCase();
+      const slip = await fetch(`${OUTBOUND_API}/outbound-orders/${code}/assign-driver`, data);
+      if (!slip.ok) {
+        showToast((await slip.json()).message || 'Cần xác nhận xuất kho trước khi gán xe.', 'error');
+        return;
+      }
+      const synced = await fetch(`${ORDER_API}/${orderId}/assign-driver`, data);
+      if (!synced.ok) {
+        showToast('Kho đã gán xe nhưng đơn bán chưa đồng bộ.', 'error');
+        return;
+      }
 
       // Broadcast WebSocket sự kiện phân công tài xế tức thì tới App Driver
       await fetch(`${ORDER_API}/broadcast`, {
@@ -563,7 +536,7 @@ const OrderManagement: React.FC = () => {
     } catch (err) {
       showToast('Có lỗi khi phân công tài xế', 'error');
     }
-  }, [fetchOrders, showToast]);
+  }, [fetchOrders, showToast, orders, token]);
 
   const copyToClipboard = useCallback((text: string, id: string) => {
     navigator.clipboard.writeText(text);
@@ -1189,6 +1162,7 @@ const OrderManagement: React.FC = () => {
                     </div>
                   ) : selectedOrder.status !== 'CANCELLED' && (
                     <button
+                      disabled={!['ADMIN', 'WAREHOUSE_MANAGER'].includes(user?.role || '') || !['CONFIRMED', 'READY_FOR_DELIVERY'].includes(selectedOrder.status)}
                       onClick={() => setDispatchOrderModal(selectedOrder)}
                       style={{
                         padding: '9px 16px',
@@ -1236,7 +1210,8 @@ const OrderManagement: React.FC = () => {
                       </button>
                       {(selectedOrder.status === 'PACKED' || selectedOrder.status === 'CONFIRMED' || selectedOrder.status === 'READY_FOR_DELIVERY') && (
                         <button 
-                          onClick={() => setDispatchOrderModal(selectedOrder)}
+                          disabled={!['ADMIN', 'WAREHOUSE_MANAGER'].includes(user?.role || '') || !['CONFIRMED', 'READY_FOR_DELIVERY'].includes(selectedOrder.status)}
+                      onClick={() => setDispatchOrderModal(selectedOrder)}
                           style={{ padding: '9px 16px', background: '#0284c7', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem' }}
                         >
                           <Truck size={16} /> Điều phối Tài xế
@@ -1370,7 +1345,8 @@ const OrderManagement: React.FC = () => {
                       <>
                         <p style={{ fontWeight: 600, color: '#b45309', margin: 0, fontSize: '0.85rem' }}>Chưa phân công tài xế</p>
                         <button 
-                          onClick={() => setDispatchOrderModal(selectedOrder)}
+                          disabled={!['ADMIN', 'WAREHOUSE_MANAGER'].includes(user?.role || '') || !['CONFIRMED', 'READY_FOR_DELIVERY'].includes(selectedOrder.status)}
+                      onClick={() => setDispatchOrderModal(selectedOrder)}
                           style={{ marginTop: '6px', padding: '4px 10px', background: '#f59e0b', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
                         >
                           + Phân công ngay
@@ -1642,7 +1618,7 @@ const OrderManagement: React.FC = () => {
             <div style={{ padding: '18px 24px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#0f766e', color: '#fff', borderRadius: '16px 16px 0 0' }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Truck size={20} /> Điều Phối & Phân Công Shipper Giao Hàng
+                  <Truck size={20} /> Phân công tài xế nội bộ C.T Mart
                 </h3>
                 <p style={{ margin: '3px 0 0 0', fontSize: '0.8rem', opacity: 0.9 }}>
                   Đơn #{dispatchOrderModal.id.slice(0, 8).toUpperCase()} • Kho Gò Vấp (WH-006)
@@ -1670,7 +1646,7 @@ const OrderManagement: React.FC = () => {
               </div>
 
               <h4 style={{ margin: '0 0 12px 0', fontSize: '0.9rem', color: '#0f172a', fontWeight: 700 }}>
-                Chọn tài xế phụ trách:
+                Chọn nhân viên giao hàng:
               </h4>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -1706,7 +1682,7 @@ const OrderManagement: React.FC = () => {
                         </div>
                         <div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <span style={{ fontWeight: 600, color: '#0f172a', fontSize: '0.95rem' }}>{driver.name}</span>
+                            <span style={{ fontWeight: 600, color: '#0f172a', fontSize: '0.95rem' }}>{driver.name} · {driver.id}</span>
                             <span style={{ fontSize: '0.75rem', background: '#e0f2fe', color: '#0369a1', padding: '1px 6px', borderRadius: '4px', fontWeight: 600 }}>{driver.plate}</span>
                             <span style={{ fontSize: '0.72rem', color: '#b45309', fontWeight: 600 }}>{driver.rating} / 5</span>
                           </div>

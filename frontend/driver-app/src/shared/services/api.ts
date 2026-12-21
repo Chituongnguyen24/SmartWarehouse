@@ -12,9 +12,7 @@ const getResolvedHost = (): string => {
 
   if (typeof window !== 'undefined' && window.location && window.location.hostname) {
     // Running in Browser / Expo Web
-    if (window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1' && window.location.hostname !== '') {
-      return window.location.hostname;
-    }
+    return window.location.hostname;
   }
   
   return DEPLOYED_HOST;
@@ -83,6 +81,15 @@ export interface TelemetryPayload {
 }
 
 export const driverApi = {
+  async arriveForPickup(id: string) {
+    const response = await fetch(`${API_CONFIG.OUTBOUND_SERVICE}/outbound-orders/${encodeURIComponent(id)}/arrive`, {
+      method: 'PUT', headers: getAuthHeaders(), body: '{}',
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => null);
+      throw new Error(error?.message || 'Không thể báo đến kho. Vui lòng thử lại.');
+    }
+  },
   /**
    * Lấy danh sách đơn hàng được gán cho tài xế hoặc đơn hàng khu vực kho được cấp quyền
    */
@@ -243,14 +250,7 @@ export const driverApi = {
         }).catch(() => null);
       }
 
-      // 2. If transitioning to SHIPPED or DELIVERED, trigger dedicated endpoint
-      if (targetStatus === 'SHIPPED') {
-        fetch(`${API_CONFIG.OUTBOUND_SERVICE}/outbound-orders/${encodeURIComponent(rawId)}/ship`, {
-          method: 'PUT',
-          headers: getAuthHeaders(),
-          body: JSON.stringify(extraPayload),
-        }).catch(() => {});
-      } else if (targetStatus === 'DELIVERED') {
+      if (targetStatus === 'DELIVERED') {
         const deliverBody = JSON.stringify({ status: 'DELIVERED', ...extraPayload });
         fetch(`${API_CONFIG.OUTBOUND_SERVICE}/outbound-orders/${encodeURIComponent(rawId)}/deliver`, {
           method: 'PUT',

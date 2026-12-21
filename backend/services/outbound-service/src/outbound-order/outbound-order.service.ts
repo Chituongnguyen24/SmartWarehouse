@@ -324,11 +324,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     const rawNote = (dto.notes || '').toLowerCase();
     const isDisposal = rawDest.includes('tiêu hủy') || rawDest.includes('đa phước') || rawNote.includes('tiêu hủy') || rawNote.includes('hết hạn');
 
-    const initialDriverId = dto.assignedDriverId || (isDisposal ? 'NV-TK01' : undefined);
-    const initialDriverName = dto.assignedDriverName || (isDisposal ? 'Đặng Hoàng Phúc (Tài xế Xe Tải)' : undefined);
-    const initialDriverPhone = dto.assignedDriverPhone || (isDisposal ? '0944 778 899' : undefined);
-    const initialDriverPlate = dto.assignedDriverPlate || (isDisposal ? '51D-892.45' : undefined);
-
+    // Driver assignment requires a confirmed slip and an active employee account.
     const order = this.orderRepository.create({
       orderCode,
       status: 'PENDING',
@@ -342,10 +338,6 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       totalItems: dto.items.length,
       totalQuantity: dto.items.reduce((sum, i) => sum + i.requestedQuantity, 0),
       notes: dto.notes,
-      assignedDriverId: initialDriverId,
-      assignedDriverName: initialDriverName,
-      assignedDriverPhone: initialDriverPhone,
-      assignedDriverPlate: initialDriverPlate,
       customerPhone: dto.customerPhone || (isDisposal ? '1900 6868' : '0944778899'),
     });
 
@@ -729,11 +721,17 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     const dPhone = body.assignedDriverPhone || body.driverPhone;
     const dPlate = body.assignedDriverPlate || body.driverPlate;
 
-    if (dId !== undefined) order.assignedDriverId = dId;
-    if (dName !== undefined) order.assignedDriverName = dName;
-    if (dPhone !== undefined) order.assignedDriverPhone = dPhone;
-    if (dPlate !== undefined) order.assignedDriverPlate = dPlate;
-    if (body.status !== undefined) order.status = body.status;
+    if (!order.confirmedAt || !['CONFIRMED', 'READY_FOR_DELIVERY'].includes(curStatus))
+      throw new ConflictException('Cần xác nhận xuất kho trước khi điều phối.');
+    if (![dId, dName, dPhone, dPlate].every(v => typeof v === 'string' && v.trim()))
+      throw new BadRequestException('Thiếu mã, tên, điện thoại tài xế hoặc biển số xe.');
+    if (order.assignedDriverId !== dId || order.assignedDriverPlate !== dPlate)
+      order.driverArrivedAt = null;
+    order.assignedDriverId = dId!;
+    order.assignedDriverName = dName!;
+    order.assignedDriverPhone = dPhone!;
+    order.assignedDriverPlate = dPlate!;
+    order.status = 'READY_FOR_DELIVERY';
 
     const saved = await this.saveActive(order);
 
@@ -846,6 +844,11 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
   }
 
   // Bước 4: Nhân viên xác nhận đã lấy hàng -> Chuyển sang Đang Đóng Gói (PACKING)
+  private requireAssignedLots(order: OutboundOrder) {
+    if (!this.isQuarantine(order) && order.items.some(i => !i.lotId && !i.lotCode))
+      throw new ConflictException('Phiếu chưa được phân bổ lô. Cần quản lý phân bổ FEFO và soạn lại trước khi xuất kho.');
+  }
+
   async confirmPicking(orderId: string): Promise<OutboundOrder> {
     const order = await this.findOne(orderId);
     if (order.status === 'PACKING' || order.status === 'PACKED' || order.status === 'CONFIRMED' || order.status === 'SHIPPED' || order.status === 'DELIVERED') {
@@ -855,8 +858,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     if (order.status === 'CANCELLED') throw new ConflictException('Đơn đã hủy.');
     if (order.status !== 'PICKING' || order.items.some(i => i.pickedQuantity > 0 && i.pickedQuantity !== i.requestedQuantity))
       throw new ConflictException('Kiểm tra lại trạng thái và số lượng đã lấy.');
-    if (!this.isQuarantine(order) && order.items.some(i => !i.lotId && !i.lotCode))
-      throw new ConflictException('Chưa có lô. Phân bổ FEFO trước khi soạn.');
+    this.requireAssignedLots(order);
     await this.verifyHold(order);
     // Explicit bulk confirmation by the operator.
     for (const item of order.items) {
@@ -912,6 +914,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       if (!current.items.length || current.items.some(i => !(i.requestedQuantity > 0) ||
           Number(i.pickedQuantity) !== Number(i.requestedQuantity)))
         throw new ConflictException('Chưa lấy đủ hàng. Kiểm tra số lượng từng lô.');
+      this.requireAssignedLots(current);
       current.confirmedBy = confirmedBy;
       await this.processOrderInventoryDeduction(current);
       current.status = 'CONFIRMED';
@@ -1035,10 +1038,29 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async ship(orderId: string): Promise<OutboundOrder> {
+  async arriveForPickup(id: string, driverId: string): Promise<OutboundOrder> {
+    const order = await this.findOne(id);
+    if (!driverId || order.assignedDriverId !== driverId)
+      throw new ConflictException('Phiếu không được phân công cho tài xế này.');
+    if (!order.confirmedAt || !['CONFIRMED', 'READY_FOR_DELIVERY'].includes(order.status))
+      throw new ConflictException('Phiếu chưa xuất kho hoặc đã bàn giao.');
+    if (order.driverArrivedAt) return order;
+    order.driverArrivedAt = new Date();
+    const saved = await this.saveActive(order);
+    this.broadcastOrderEvent('order_status_updated', { orderId: order.id, status: saved.status, order: saved });
+    return saved;
+  }
+
+  async ship(orderId: string, driverId: string, arrival: string, operator: string): Promise<OutboundOrder> {
     const order = await this.findOne(orderId);
     if (!order.confirmedAt || !['CONFIRMED','READY_FOR_DELIVERY'].includes(order.status))
       throw new ConflictException('Cần phiếu đã xác nhận xuất để bàn giao.');
+    if (!driverId || order.assignedDriverId !== driverId)
+      throw new ConflictException('Cần kiểm tra lại tài xế được phân công.');
+    if (!order.driverArrivedAt || order.driverArrivedAt.toISOString() !== arrival)
+      throw new ConflictException('Tài xế chưa báo đến kho hoặc phân công đã thay đổi. Vui lòng tải lại phiếu.');
+    order.handedOverAt = new Date();
+    order.handedOverBy = operator;
     order.status = 'SHIPPED';
     const saved = await this.saveActive(order);
     await this.syncStatusToOrderService(order, 'DELIVERING');
@@ -1059,9 +1081,20 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     if (status === 'PACKED' && (order.status !== 'PACKING' || !order.items.length ||
         order.items.some(i => Number(i.pickedQuantity) !== Number(i.requestedQuantity))))
       throw new ConflictException('Cần lấy đủ hàng trước khi đóng gói.');
+    if (['PACKING', 'PICKED', 'PACKED'].includes(status)) this.requireAssignedLots(order);
     if (status === 'PICKED') status = 'PACKING';
     if (status === 'CONFIRMED' && !order.confirmedAt)
       throw new ConflictException('Dùng thao tác xác nhận xuất kho.');
+    if (['SHIPPED', 'DELIVERING', 'IN_TRANSIT', 'DELIVERED', 'COMPLETED', 'FAILED_DELIVERY', 'RETURN_TO_WAREHOUSE'].includes(status)
+        && !['SHIPPED', 'DELIVERING', 'IN_TRANSIT', 'DELIVERED', 'COMPLETED', 'FAILED_DELIVERY', 'RETURN_TO_WAREHOUSE'].includes(order.status))
+      throw new ConflictException('Cần nhân viên kho xác nhận bàn giao cho tài xế trước.');
+    if (['READY_FOR_DELIVERY', 'CONFIRMED'].includes(status) && status !== order.status) {
+      if (!order.confirmedAt || !['CONFIRMED', 'FAILED_DELIVERY', 'RETURN_TO_WAREHOUSE'].includes(order.status))
+        throw new ConflictException('Phiếu chưa xuất kho hoặc đã bàn giao.');
+      order.driverArrivedAt = null;
+      order.handedOverAt = null;
+      order.handedOverBy = null;
+    }
     if (status) order.status = status;
 
     if (extraBody) {
@@ -1074,14 +1107,6 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       if (extraBody.failurePhotoUrl || extraBody.failure_photo_url) {
         order.failurePhotoUrl = extraBody.failurePhotoUrl || extraBody.failure_photo_url;
       }
-      const dId = extraBody.assignedDriverId || extraBody.driverId;
-      if (dId) order.assignedDriverId = dId;
-      const dName = extraBody.assignedDriverName || extraBody.driverName;
-      if (dName) order.assignedDriverName = dName;
-      const dPhone = extraBody.assignedDriverPhone || extraBody.driverPhone;
-      if (dPhone) order.assignedDriverPhone = dPhone;
-      const dPlate = extraBody.assignedDriverPlate || extraBody.driverPlate;
-      if (dPlate) order.assignedDriverPlate = dPlate;
     }
 
     const saved = await this.saveActive(order);
@@ -1314,6 +1339,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     if (rows.length) {
       if (order.status !== 'PICKING' || order.holdCommand)
         throw new ConflictException('Hãy duyệt phiếu trước khi lấy hàng.');
+      if (rows.some(row => Number(row.pickedQuantity) > 0)) this.requireAssignedLots(order);
       await this.verifyHold(order);
       for (const row of rows) {
         const item = order.items.find(i => i.id === row.id || String(row.id).includes(i.id));
@@ -1328,6 +1354,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       if (updateDto.status !== 'PACKING' || order.status !== 'PICKING' ||
           !order.items.every(i => i.pickedQuantity === i.requestedQuantity))
         throw new ConflictException('Chưa đủ điều kiện chuyển công đoạn.');
+      this.requireAssignedLots(order);
       order.status = 'PACKING';
     }
     if (!linked) {

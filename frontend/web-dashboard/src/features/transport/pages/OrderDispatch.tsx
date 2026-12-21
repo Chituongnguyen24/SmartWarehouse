@@ -207,6 +207,7 @@ interface UnifiedOrder {
   warehouseId?: string;
   warehouseCode?: string;
   assignedWarehouseName?: string;
+  outboundId?: string;
   assignedDriverId?: string;
   assignedDriverName?: string;
   assignedDriverPhone?: string;
@@ -237,7 +238,7 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string; 
   PACKING:             { label: 'Đang đóng gói', color: '#0f766e', bg: '#ccfbf1', border: '#99f6e4', icon: <PackageCheck size={12} /> },
   PICKED:              { label: 'Đang đóng gói', color: '#0f766e', bg: '#ccfbf1', border: '#99f6e4', icon: <PackageCheck size={12} /> },
   PACKED:              { label: 'Đã đóng gói', color: '#0f766e', bg: '#ccfbf1', border: '#99f6e4', icon: <PackageCheck size={12} /> },
-  CONFIRMED:           { label: 'Đã xuất kho', color: '#c2410c', bg: '#ffedd5', border: '#fed7aa', icon: <PackageCheck size={12} /> },
+  CONFIRMED:           { label: 'Đã xuất kho · Chờ điều phối', color: '#c2410c', bg: '#ffedd5', border: '#fed7aa', icon: <PackageCheck size={12} /> },
   READY_FOR_DELIVERY:  { label: 'Chờ phân tuyến', color: '#c2410c', bg: '#fff7ed', border: '#fed7aa', icon: <Clock size={12} /> },
   SHIPPED:             { label: 'Đang giao hàng', color: '#0284c7', bg: '#e0f2fe', border: '#bae6fd', icon: <Truck size={12} /> },
   DELIVERING:          { label: 'Đang giao hàng', color: '#0284c7', bg: '#e0f2fe', border: '#bae6fd', icon: <Truck size={12} /> },
@@ -251,7 +252,7 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string; 
 const getOrderStatusConfig = (status: string, assignedDriverName?: string) => {
   if ((status === 'READY_FOR_DELIVERY' || status === 'CONFIRMED') && assignedDriverName) {
     return {
-      label: 'Đã gán xe',
+      label: 'Đã gán xe · Chờ bàn giao',
       color: '#075985',
       bg: '#f0f9ff',
       border: '#bae6fd',
@@ -296,6 +297,7 @@ export default function OrderDispatch() {
 
   const isManager = user?.role === 'WAREHOUSE_MANAGER' || user?.role === 'WAREHOUSE_STAFF';
   const isSaler = user?.role === 'SALES_STAFF';
+  const canDispatch = user?.role === 'ADMIN' || user?.role === 'WAREHOUSE_MANAGER';
   const canOperateWarehouse = user?.role === 'ADMIN' || user?.role === 'WAREHOUSE_MANAGER' || user?.role === 'WAREHOUSE_STAFF';
   const myWarehouseCode = user?.warehouseCode || (user?.email?.includes('govap') ? 'WH-006' : 'WH-006');
 
@@ -361,7 +363,7 @@ export default function OrderDispatch() {
 
   // Modal xác nhận thao tác xuất bến / giao hàng (Tránh bấm nhầm 1-chạm)
   const [confirmDispatchModal, setConfirmDispatchModal] = useState<{
-    type: 'CONFIRM_DELIVERY' | 'HANDOVER_SINGLE' | 'HANDOVER_BATCH' | 'AUTO_DISPATCH';
+    type: 'CONFIRM_DELIVERY' | 'AUTO_DISPATCH';
     order?: UnifiedOrder;
     orders?: UnifiedOrder[];
   } | null>(null);
@@ -512,11 +514,8 @@ export default function OrderDispatch() {
         const obData = await obRes.json();
         if (Array.isArray(obData)) {
           obOrders = obData.map((o: any) => {
-            const savedDriver = savedDriverMap[o.id] || savedDriverMap[o.orderCode];
-            const driverName = o.assignedDriverName || savedDriver?.name;
-            const driverPhone = o.assignedDriverPhone || savedDriver?.phone;
-            const driverPlate = o.assignedDriverPlate || savedDriver?.plate;
-            const driverId = o.assignedDriverId || savedDriver?.id;
+            const { assignedDriverId: driverId, assignedDriverName: driverName,
+              assignedDriverPhone: driverPhone, assignedDriverPlate: driverPlate } = o;
 
             const rawCode = (o.orderCode || o.id || '').toUpperCase();
             const rawNote = (o.notes || o.note || '').toLowerCase();
@@ -543,17 +542,7 @@ export default function OrderDispatch() {
             const finalAmount = isDisposal ? 0 : Number(o.totalAmount || 0);
             const finalPaymentMethod = isDisposal ? 'Xuất Hủy Xử Lý Chất Thải (COD 0đ)' : (o.paymentMethod || 'Chuyển khoản kho');
 
-            const cleanId = (o.id || '').toLowerCase();
-            const cleanCode = (o.orderCode || `OB-${o.id.slice(0, 8).toUpperCase()}`).toLowerCase();
-            const isIntransit = inTransitIds.has(cleanId) || inTransitIds.has(cleanCode) || Array.from(inTransitIds).some(id => (id.length >= 6 && cleanId.includes(id)) || (id.length >= 6 && cleanCode.includes(id)));
-            const isDelivered = completedIds.has(cleanId) || completedIds.has(cleanCode) || o.status === 'COMPLETED' || o.status === 'DELIVERED';
-
-            let finalStatus = o.status;
-            if (isDelivered) {
-              finalStatus = 'DELIVERED';
-            } else if (isIntransit || o.status === 'SHIPPED' || o.status === 'DELIVERING' || o.status === 'IN_TRANSIT') {
-              finalStatus = 'SHIPPED';
-            }
+            const finalStatus = o.status;
 
             const whCode = o.warehouseCode || 'WH-006';
             const whObj = warehouses.find(w => w.code === whCode);
@@ -647,10 +636,7 @@ export default function OrderDispatch() {
           }
         }
 
-        const isDeliveredThis = 
-          o.status === 'DELIVERED' || o.status === 'COMPLETED' ||
-          completedIds.has(rawId) ||
-          completedIds.has(rawCode.toLowerCase());
+        const isDeliveredThis = o.status === 'DELIVERED' || o.status === 'COMPLETED';
 
         if (ecomShortKey && finalMap.has(ecomShortKey)) {
           const existing = finalMap.get(ecomShortKey)!;
@@ -663,11 +649,12 @@ export default function OrderDispatch() {
 
           finalMap.set(ecomShortKey, {
             ...existing,
-            status: finalMergedStatus,
-            assignedDriverId: o.assignedDriverId || existing.assignedDriverId,
-            assignedDriverName: o.assignedDriverName || existing.assignedDriverName,
-            assignedDriverPhone: o.assignedDriverPhone || existing.assignedDriverPhone,
-            assignedDriverPlate: o.assignedDriverPlate || existing.assignedDriverPlate,
+            status: ['PACKED', 'CONFIRMED', 'READY_FOR_DELIVERY'].includes(o.status) ? o.status : finalMergedStatus,
+            outboundId: o.id,
+            assignedDriverId: o.assignedDriverId,
+            assignedDriverName: o.assignedDriverName,
+            assignedDriverPhone: o.assignedDriverPhone,
+            assignedDriverPlate: o.assignedDriverPlate,
             podPhotoUrl: o.podPhotoUrl || existing.podPhotoUrl,
             failureReason: o.failureReason || existing.failureReason,
             failurePhotoUrl: o.failurePhotoUrl || existing.failurePhotoUrl,
@@ -684,11 +671,12 @@ export default function OrderDispatch() {
 
             finalMap.set(canonicalKey, {
               ...existing,
-              status: isDelivered ? 'COMPLETED' : (isMoreAdvanced ? o.status : existing.status),
-              assignedDriverId: o.assignedDriverId || existing.assignedDriverId,
-              assignedDriverName: o.assignedDriverName || existing.assignedDriverName,
-              assignedDriverPhone: o.assignedDriverPhone || existing.assignedDriverPhone,
-              assignedDriverPlate: o.assignedDriverPlate || existing.assignedDriverPlate,
+              status: ['PACKED', 'CONFIRMED', 'READY_FOR_DELIVERY'].includes(o.status) ? o.status : isDelivered ? 'COMPLETED' : (isMoreAdvanced ? o.status : existing.status),
+              outboundId: o.id,
+              assignedDriverId: o.assignedDriverId,
+              assignedDriverName: o.assignedDriverName,
+              assignedDriverPhone: o.assignedDriverPhone,
+              assignedDriverPlate: o.assignedDriverPlate,
               podPhotoUrl: o.podPhotoUrl || existing.podPhotoUrl,
               failureReason: o.failureReason || existing.failureReason,
               failurePhotoUrl: o.failurePhotoUrl || existing.failurePhotoUrl,
@@ -1078,127 +1066,14 @@ export default function OrderDispatch() {
         }),
       }).catch(() => {});
 
-      showToast(`Đã đóng gói thành công đơn #${order.orderCode}. Vui lòng bấm "Bàn Giao Shipper" để sẵn sàng phân tuyến.`, 'success');
+      showToast(`Đã đóng gói thành công đơn #${order.orderCode}. Nhân viên kho cần xác nhận xuất kho trước khi quản lý phân công tài xế.`, 'success');
       await fetchAllData(true);
     } catch (e) {
       showToast('Có lỗi khi cập nhật đóng gói đơn hàng', 'error');
     }
   };
 
-  // Quản lý kho ấn "Bàn Giao Cho Shipper" -> Chuyển sang READY_FOR_DELIVERY để cho phép phân tuyến VRP gán xe
-  const [handoverLoadingId, setHandoverLoadingId] = useState<string | null>(null);
 
-  const handleHandoverToShipper = async (order: UnifiedOrder) => {
-    setHandoverLoadingId(order.id);
-    try {
-      const cleanId = order.id.replace(/^ECOMM-/, '').replace(/^OB-/, '');
-      const rawCode = order.orderCode;
-
-      // Lưu danh sách các đơn đã được bấm bàn giao vào localStorage
-      const savedList: string[] = JSON.parse(localStorage.getItem('sfwms_handover_approved_orders') || '[]');
-      const handoverSet = new Set(savedList);
-      handoverSet.add(order.id);
-      handoverSet.add(cleanId);
-      handoverSet.add(rawCode);
-      localStorage.setItem('sfwms_handover_approved_orders', JSON.stringify(Array.from(handoverSet)));
-
-      // Cập nhật trạng thái ngay lập tức trên UI
-      setOrders(prev => prev.map(o => {
-        if (o.id === order.id || o.orderCode === order.orderCode) {
-          return { ...o, status: 'READY_FOR_DELIVERY' };
-        }
-        return o;
-      }));
-
-      const isOutbound = order.orderCode?.startsWith('OB-') || !order.isEcommerce;
-      const targetEndpoint = isOutbound
-        ? `${OUTBOUND_API}/outbound-orders/${order.id}/advance-status`
-        : `${ORDER_API}/sync-status/${order.id}`;
-
-      await fetch(targetEndpoint, {
-        method: isOutbound ? 'POST' : 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          status: 'READY_FOR_DELIVERY',
-          confirmedBy: user?.id || 'MANAGER-01',
-          handoverAt: new Date().toISOString(),
-        }),
-      }).catch(() => {});
-
-      await fetch(`${ORDER_API}/sync-status/${order.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'READY_FOR_DELIVERY' }),
-      }).catch(() => {});
-
-      // Broadcast WebSocket sự kiện bàn giao shipper
-      await fetch(`${ORDER_API}/broadcast`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          event: 'order_status_updated',
-          payload: {
-            id: order.id,
-            orderCode: order.orderCode,
-            status: 'READY_FOR_DELIVERY',
-            warehouseCode: order.warehouseCode || 'WH-006',
-          },
-        }),
-      }).catch(() => {});
-
-      showToast(`Đã bàn giao đơn #${order.orderCode} cho shipper! Sẵn sàng bấm "Tự Động Phân Tuyến" để gán tài xế.`, 'success');
-      await fetchAllData(true);
-    } catch (e) {
-      showToast('Có lỗi khi xác nhận bàn giao cho shipper', 'error');
-    } finally {
-      setHandoverLoadingId(null);
-    }
-  };
-
-  // Bàn giao hàng loạt toàn bộ đơn PACKED cho shipper
-  const handleBatchHandoverToShipper = async () => {
-    const packedOrders = whScopedOrders.filter(o => o.status === 'PACKED');
-    if (packedOrders.length === 0) {
-      showToast('Không có đơn hàng nào đang ở trạng thái Đã đóng gói (PACKED) để bàn giao.', 'info');
-      return;
-    }
-
-    try {
-      const savedList: string[] = JSON.parse(localStorage.getItem('sfwms_handover_approved_orders') || '[]');
-      const handoverSet = new Set(savedList);
-
-      for (const ord of packedOrders) {
-        const cleanId = ord.id.replace(/^ECOMM-/, '').replace(/^OB-/, '');
-        handoverSet.add(ord.id);
-        handoverSet.add(cleanId);
-        handoverSet.add(ord.orderCode);
-
-        const isOutbound = ord.orderCode?.startsWith('OB-') || !ord.isEcommerce;
-        const targetEndpoint = isOutbound
-          ? `${OUTBOUND_API}/outbound-orders/${ord.id}/advance-status`
-          : `${ORDER_API}/sync-status/${ord.id}`;
-
-        await fetch(targetEndpoint, {
-          method: isOutbound ? 'POST' : 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'READY_FOR_DELIVERY', confirmedBy: user?.id || 'MANAGER-01' }),
-        }).catch(() => {});
-
-        await fetch(`${ORDER_API}/sync-status/${ord.id}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'READY_FOR_DELIVERY' }),
-        }).catch(() => {});
-      }
-
-      localStorage.setItem('sfwms_handover_approved_orders', JSON.stringify(Array.from(handoverSet)));
-
-      showToast(`Đã bàn giao thành công ${packedOrders.length} đơn hàng cho shipper! Sẵn sàng phân tuyến.`, 'success');
-      await fetchAllData(true);
-    } catch (e) {
-      showToast('Có lỗi khi bàn giao hàng loạt', 'error');
-    }
-  };
 
   // Xác nhận giao hàng thành công trực tiếp từ Web Dashboard (Admin / Điều phối viên)
   const handleConfirmDelivered = async (order: UnifiedOrder) => {
@@ -1317,16 +1192,7 @@ export default function OrderDispatch() {
       if (confirmDispatchModal.type === 'CONFIRM_DELIVERY' && confirmDispatchModal.order) {
         await handleConfirmDelivered(confirmDispatchModal.order);
         setConfirmDispatchModal(null);
-      } else if (confirmDispatchModal.type === 'HANDOVER_SINGLE' && confirmDispatchModal.order) {
-        const targetOrd = confirmDispatchModal.order;
-        await handleHandoverToShipper(targetOrd);
-        if (selectedOrder && (selectedOrder.id === targetOrd.id || selectedOrder.orderCode === targetOrd.orderCode)) {
-          setSelectedOrder(prev => prev ? { ...prev, status: 'READY_FOR_DELIVERY' } : null);
-        }
-        setConfirmDispatchModal(null);
-      } else if (confirmDispatchModal.type === 'HANDOVER_BATCH') {
-        await handleBatchHandoverToShipper();
-        setConfirmDispatchModal(null);
+
       } else if (confirmDispatchModal.type === 'AUTO_DISPATCH') {
         setConfirmDispatchModal(null);
         await handleAIAutoDispatch();
@@ -1371,32 +1237,29 @@ export default function OrderDispatch() {
   };
 
   // 2. Tự Động Gom Chuyến & Điều Phối VRP Đa Phương Tiện
+  const assignForPickup = async (order: UnifiedOrder, driver: typeof GOVAP_DRIVERS[0]) => {
+    const data = {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ driverId: driver.id, driverName: driver.name, driverPhone: driver.phone,
+        driverPlate: driver.plate, status: 'READY_FOR_DELIVERY' }),
+    };
+    const id = order.outboundId || (order.isEcommerce ? order.orderCode : order.id);
+    const result = await fetch(`${OUTBOUND_API}/outbound-orders/${encodeURIComponent(id)}/assign-driver`, data);
+    if (!result.ok) throw new Error((await result.json()).message || 'Chưa phân công được tài xế.');
+    if (order.isEcommerce) {
+      const synced = await fetch(`${ORDER_API}/assign-driver/${order.id}`, data).catch(() => null);
+      if (!synced?.ok) showToast('Kho đã gán xe nhưng đơn bán chưa đồng bộ.', 'info');
+    }
+    saveDriverAssignmentToStorage(order.id, driver);
+    saveDriverAssignmentToStorage(order.orderCode, driver);
+  };
+
   const handleAIAutoDispatch = async () => {
-    // CHỈ gán cho đơn nào ĐÃ ĐƯỢC QUẢN LÝ ẤN BÀN GIAO CHO SHIPPER (status === 'READY_FOR_DELIVERY' hoặc có trong handoverApprovedSet)
-    // VÀ CHƯA ĐƯỢC GÁN TÀI XẾ
-    const savedList: string[] = JSON.parse(localStorage.getItem('sfwms_handover_approved_orders') || '[]');
-    const handoverSet = new Set(savedList);
-
-    const candidateOrders = whScopedOrders.filter(o => {
-      const cleanId = (o.id || '').replace(/^ECOMM-/, '').replace(/^OB-/, '');
-      const isHandoverApproved = o.status === 'READY_FOR_DELIVERY' || handoverSet.has(o.id) || handoverSet.has(cleanId) || handoverSet.has(o.orderCode);
-      const isNotYetAssigned = !o.assignedDriverId;
-      // Tuyệt đối không phân tuyến các đơn đang soạn (PROCESSING, PICKING) hoặc mới chỉ PACKED mà chưa ấn bàn giao
-      const isNotPickingOrRawPacked = o.status !== 'PENDING' && o.status !== 'PROCESSING' && o.status !== 'PICKING' && (o.status !== 'PACKED' || isHandoverApproved);
-      const isNotDelivered = o.status !== 'COMPLETED' && o.status !== 'DELIVERED';
-      return isHandoverApproved && isNotYetAssigned && isNotPickingOrRawPacked && isNotDelivered;
-    });
-
-    if (candidateOrders.length === 0) {
-      const unapprovedPacked = whScopedOrders.filter(o => o.status === 'PACKED' && !handoverSet.has(o.id) && !handoverSet.has(o.orderCode));
-      if (unapprovedPacked.length > 0) {
-        showToast(
-          `Hiện có ${unapprovedPacked.length} đơn hàng đã đóng gói nhưng chưa được Quản lý ấn "Bàn Giao Shipper". Vui lòng bấm "Bàn Giao Shipper" trước khi phân tuyến.`,
-          'info'
-        );
-      } else {
-        showToast('Không có đơn hàng nào đã bàn giao cho shipper sẵn sàng để gán xe.', 'info');
-      }
+    const candidateOrders = whScopedOrders.filter(o =>
+      ['CONFIRMED', 'READY_FOR_DELIVERY'].includes(o.status) && !o.assignedDriverId);
+    if (!candidateOrders.length) {
+      showToast('Chưa có phiếu đã xuất kho chờ gán xe.', 'info');
       return;
     }
 
@@ -1493,7 +1356,7 @@ export default function OrderDispatch() {
           truckIdx++;
           truckCount += clusterOrders.length;
         } else if (bikeDrivers.length > 0) {
-          // Ưu tiên gán Xe Máy Thùng Lạnh tiêu chuẩn (Võ Minh Trí NV-GV05)
+          // Ưu tiên gán Xe Máy Thùng Lạnh tiêu chuẩn (Võ Minh Trí TX-GV05)
           assignedDrv = bikeDrivers[bikeIdx % bikeDrivers.length];
           bikeIdx++;
           bikeCount += clusterOrders.length;
@@ -1506,53 +1369,8 @@ export default function OrderDispatch() {
 
         // Gán TÀI XẾ NÀY cho TOÀN BỘ đơn trong cụm (đảm bảo cùng khách / cùng địa chỉ đi chung 1 xe)
         for (const ord of clusterOrders) {
-          saveDriverAssignmentToStorage(ord.id, assignedDrv);
-          saveDriverAssignmentToStorage(ord.orderCode, assignedDrv);
-
           const newStatus = 'READY_FOR_DELIVERY';
-
-          const isOutbound = ord.orderCode?.startsWith('OB-') || !ord.isEcommerce;
-          const targetEndpoint = isOutbound 
-            ? `${OUTBOUND_API}/outbound-orders/${ord.id}/assign-driver` 
-            : `${ORDER_API}/assign-driver/${ord.id}`;
-
-          await fetch(targetEndpoint, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              driverId: assignedDrv.id,
-              driverName: assignedDrv.name,
-              driverPhone: assignedDrv.phone,
-              driverPlate: assignedDrv.plate,
-              status: newStatus,
-            }),
-          }).catch(() => {});
-
-          if (!isOutbound && ord.orderCode) {
-            await fetch(`${OUTBOUND_API}/outbound-orders/${ord.orderCode}/assign-driver`, {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                driverId: assignedDrv.id,
-                driverName: assignedDrv.name,
-                driverPhone: assignedDrv.phone,
-                driverPlate: assignedDrv.plate,
-                status: newStatus,
-              }),
-            }).catch(() => {});
-          }
-
-          await fetch(`${ORDER_API}/sync-status/${ord.id}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              driverId: assignedDrv.id,
-              driverName: assignedDrv.name,
-              driverPhone: assignedDrv.phone,
-              driverPlate: assignedDrv.plate,
-              status: newStatus,
-            }),
-          }).catch(() => {});
+          await assignForPickup(ord, assignedDrv);
 
           // Phát sóng sự kiện WebSocket trực tiếp tới Order Gateway (:3004) để App Tài xế nhận đơn ngay lập tức
           await fetch(`${ORDER_API}/broadcast`, {
@@ -1581,7 +1399,8 @@ export default function OrderDispatch() {
       );
       await fetchAllData(true);
     } catch (e) {
-      showToast('Có lỗi trong quá trình tự động phân bổ tài xế', 'error');
+      await fetchAllData(true);
+      showToast(e instanceof Error ? e.message : 'Không thể phân bổ tài xế.', 'error');
     } finally {
       setAutoDispatchLoading(false);
     }
@@ -1599,7 +1418,7 @@ export default function OrderDispatch() {
     if (isDisposal) {
       return GOVAP_DRIVERS.find(d => d.id === 'NV-TK01') || GOVAP_DRIVERS[0];
     }
-    return GOVAP_DRIVERS.find(d => d.id === 'NV-GV05') || GOVAP_DRIVERS[0];
+    return GOVAP_DRIVERS.find(d => d.id === 'TX-GV05') || GOVAP_DRIVERS[0];
   };
 
   // 3. Manual Single Driver Assign
@@ -1612,40 +1431,12 @@ export default function OrderDispatch() {
       return;
     }
 
-    saveDriverAssignmentToStorage(manualDriverModalOrder.id, selectedDriverForAssign);
-    if (manualDriverModalOrder.orderCode) {
-      saveDriverAssignmentToStorage(manualDriverModalOrder.orderCode, selectedDriverForAssign);
-    }
-
-    const isOutbound = manualDriverModalOrder.orderCode?.startsWith('OB-') || !manualDriverModalOrder.isEcommerce;
-    const targetEndpoint = isOutbound
-      ? `${OUTBOUND_API}/outbound-orders/${manualDriverModalOrder.id}/assign-driver`
-      : `${ORDER_API}/assign-driver/${manualDriverModalOrder.id}`;
-
-    await fetch(targetEndpoint, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        driverId: selectedDriverForAssign.id,
-        driverName: selectedDriverForAssign.name,
-        driverPhone: selectedDriverForAssign.phone,
-        driverPlate: selectedDriverForAssign.plate,
-        status: 'READY_FOR_DELIVERY',
-      }),
-    }).catch(() => {});
-
-    if (!isOutbound && manualDriverModalOrder.orderCode) {
-      await fetch(`${OUTBOUND_API}/outbound-orders/${manualDriverModalOrder.orderCode}/assign-driver`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          driverId: selectedDriverForAssign.id,
-          driverName: selectedDriverForAssign.name,
-          driverPhone: selectedDriverForAssign.phone,
-          driverPlate: selectedDriverForAssign.plate,
-          status: 'READY_FOR_DELIVERY',
-        }),
-      }).catch(() => {});
+    try {
+      await assignForPickup(manualDriverModalOrder, selectedDriverForAssign);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể gán xe.', 'error');
+      await fetchAllData(true);
+      return;
     }
 
     // Broadcast websocket event to Order Gateway (:3004) so Driver App updates immediately
@@ -2453,39 +2244,12 @@ export default function OrderDispatch() {
                 <span>{autoPickingLoading ? 'Đang xử lý...' : 'Soạn nhanh FEFO'}</span>
               </button>
 
-              {whScopedOrders.filter(o => o.status === 'PACKED').length > 0 && (
-                <button
-                  onClick={() => {
-                    const packedOrders = whScopedOrders.filter(o => o.status === 'PACKED');
-                    if (packedOrders.length === 0) return;
-                    setConfirmDispatchModal({
-                      type: 'HANDOVER_BATCH',
-                      orders: packedOrders,
-                    });
-                  }}
-                  style={{
-                    backgroundColor: '#0f766e',
-                    color: '#ffffff',
-                    padding: '7px 12px',
-                    borderRadius: '6px',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '5px',
-                    border: 'none',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <PackageCheck size={14} />
-                  <span>Bàn giao ({whScopedOrders.filter(o => o.status === 'PACKED').length})</span>
-                </button>
-              )}
+
 
               <button
                 onClick={() => {
                   const candidateOrders = whScopedOrders.filter(o => {
-                    const isWaitingOrReady = o.status === 'WAITING_DISPATCH' || o.status === 'READY_FOR_DELIVERY' || o.status === 'PACKED';
+                    const isWaitingOrReady = o.status === 'CONFIRMED' || o.status === 'READY_FOR_DELIVERY';
                     return isWaitingOrReady && !o.assignedDriverId;
                   });
                   if (candidateOrders.length === 0) {
@@ -2497,7 +2261,7 @@ export default function OrderDispatch() {
                     orders: candidateOrders,
                   });
                 }}
-                disabled={autoDispatchLoading}
+                disabled={!canDispatch || autoDispatchLoading}
                 style={{
                   backgroundColor: '#059669',
                   color: '#ffffff',
@@ -2680,7 +2444,7 @@ export default function OrderDispatch() {
         {[
           { key: 'STEP_1_PICKING', label: '1. Soạn hàng', count: step1Count, color: '#1d4ed8', bg: '#eff6ff', border: '#3b82f6', badgeBg: '#dbeafe', icon: <Boxes size={14} /> },
           { key: 'STEP_2_DISPATCH', label: '2. Đóng gói', count: step2Count, color: '#b45309', bg: '#fffbeb', border: '#f59e0b', badgeBg: '#fef3c7', icon: <PackageCheck size={14} /> },
-          { key: 'STEP_3_DELIVERING', label: '3. Đang giao', count: step3Count, color: '#0369a1', bg: '#f0f9ff', border: '#0ea5e9', badgeBg: '#e0f2fe', icon: <Truck size={14} /> },
+          { key: 'STEP_3_DELIVERING', label: '3. Điều phối và giao hàng', count: step3Count, color: '#0369a1', bg: '#f0f9ff', border: '#0ea5e9', badgeBg: '#e0f2fe', icon: <Truck size={14} /> },
           { key: 'STEP_COMPLETED', label: '4. Hoàn tất', count: completedCount, color: '#047857', bg: '#f0fdf4', border: '#10b981', badgeBg: '#dcfce7', icon: <CheckCircle2 size={14} /> },
           { key: 'STEP_EXCEPTION', label: '5. Sự cố / Hoàn', count: stepExceptionCount, color: '#b91c1c', bg: '#fef2f2', border: '#ef4444', badgeBg: '#fee2e2', icon: <RotateCcw size={14} /> },
         ].map(tab => {
@@ -2887,7 +2651,7 @@ export default function OrderDispatch() {
                       {renderColResizer('customer')}
                     </th>
                     <th style={{ padding: '12px 16px', position: 'relative', width: `${colWidths.driver}px`, userSelect: 'none' }}>
-                      <span>Tài Xế & Chuyến</span>
+                      <span>Tài xế nội bộ & chuyến</span>
                       {renderColResizer('driver')}
                     </th>
                     <th style={{ padding: '12px 16px', position: 'relative', width: `${colWidths.cod}px`, textAlign: 'right', userSelect: 'none' }}>
@@ -3196,32 +2960,8 @@ export default function OrderDispatch() {
                                   </button>
                                 )}
 
-                                {order.status === 'PACKED' && (
-                                  <button
-                                    onClick={() => setConfirmDispatchModal({ type: 'HANDOVER_SINGLE', order })}
-                                    disabled={handoverLoadingId === order.id}
-                                    style={{
-                                      backgroundColor: '#0f766e',
-                                      color: '#ffffff',
-                                      padding: '5px 10px',
-                                      borderRadius: '6px',
-                                      fontSize: '11px',
-                                      fontWeight: 600,
-                                      border: 'none',
-                                      cursor: 'pointer',
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '4px',
-                                      opacity: handoverLoadingId === order.id ? 0.7 : 1,
-                                    }}
-                                    title="Quản lý ấn xác nhận bàn giao cho shipper để sẵn sàng phân tuyến"
-                                  >
-                                    <PackageCheck size={12} color="#ffffff" />
-                                    <span>{handoverLoadingId === order.id ? 'Đang bàn giao...' : 'Bàn Giao Shipper'}</span>
-                                  </button>
-                                )}
 
-                                {(order.status === 'READY_FOR_DELIVERY' || order.status === 'CONFIRMED') && (
+                                {canDispatch && (order.status === 'READY_FOR_DELIVERY' || order.status === 'CONFIRMED') && (
                                   <button
                                     onClick={() => {
                                       setManualDriverModalOrder(order);
@@ -3428,6 +3168,8 @@ export default function OrderDispatch() {
                 ));
                 const isOrderGuiding = activePickGuide?.orderId === order.id && activePickGuide?.status !== 'COMPLETED';
                 const orderLocations = getOrderUniqueLocations(order.items);
+                const dispatchable = canDispatch && ['CONFIRMED', 'READY_FOR_DELIVERY'].includes(order.status);
+                const pickable = ['PENDING', 'PROCESSING', 'PICKING'].includes(order.status);
                 return (
                   <div
                     key={order.id}
@@ -3624,9 +3366,13 @@ export default function OrderDispatch() {
                       </div>
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <button
+                        {(dispatchable || pickable) && <button
                           type="button"
-                          onClick={() => handleSelectAndLocateOrder(order)}
+                          onClick={() => {
+                            if (pickable) return handleSelectAndLocateOrder(order);
+                            setManualDriverModalOrder(order);
+                            setSelectedDriverForAssign(getInitialDriverForOrder(order));
+                          }}
                           style={{
                             backgroundColor: '#0f766e',
                             color: '#ffffff',
@@ -3641,9 +3387,9 @@ export default function OrderDispatch() {
                             gap: '5px',
                           }}
                         >
-                          <Lightbulb size={13} />
-                          <span>Lấy hàng</span>
-                        </button>
+                          {dispatchable ? <Truck size={13} /> : <Lightbulb size={13} />}
+                          <span>{dispatchable ? (order.assignedDriverId ? 'Đổi Tài Xế' : 'Gán Xe') : 'Lấy hàng'}</span>
+                        </button>}
 
                         <button
                           type="button"
@@ -4310,13 +4056,13 @@ export default function OrderDispatch() {
               <div style={{ padding: '14px', borderRadius: '12px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', marginBottom: '16px', fontSize: '12px' }}>
                 <div style={{ fontWeight: 800, color: '#334155', display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '6px' }}>
                   <Truck size={14} color="#059669" />
-                  <span>Tài xế phụ trách:</span>
+                  <span>Tài xế C.T Mart phụ trách:</span>
                 </div>
                 {selectedOrder.assignedDriverName ? (
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingLeft: '20px' }}>
                     <div>
                       <div style={{ fontWeight: 800, color: '#0f172a' }}>{selectedOrder.assignedDriverName}</div>
-                      <div style={{ fontSize: '11px', color: '#64748b', fontFamily: 'monospace' }}>{selectedOrder.assignedDriverPhone} • {selectedOrder.assignedDriverPlate}</div>
+                      <div style={{ fontSize: '11px', color: '#64748b', fontFamily: 'monospace' }}>{selectedOrder.assignedDriverId} · {selectedOrder.assignedDriverPhone} • {selectedOrder.assignedDriverPlate}</div>
                     </div>
                     <span style={{ fontSize: '10px', backgroundColor: '#dcfce7', color: '#166534', padding: '3px 8px', borderRadius: '999px', fontFamily: 'monospace', fontWeight: 800 }}>
                       Chuyến #{selectedOrder.tripNumber || 1}
@@ -4538,34 +4284,8 @@ export default function OrderDispatch() {
                     </button>
                   )}
 
-                  {selectedOrder.status === 'PACKED' && (
-                    <button
-                      onClick={() => setConfirmDispatchModal({ type: 'HANDOVER_SINGLE', order: selectedOrder })}
-                      disabled={handoverLoadingId === selectedOrder.id}
-                      style={{
-                        flex: 1,
-                        padding: '10px 14px',
-                        backgroundColor: '#0f766e',
-                        color: '#ffffff',
-                        borderRadius: '8px',
-                        fontSize: '12px',
-                        fontWeight: 600,
-                        border: 'none',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: '6px',
-                        opacity: handoverLoadingId === selectedOrder.id ? 0.7 : 1,
-                      }}
-                      title="Quản lý ấn xác nhận bàn giao cho shipper"
-                    >
-                      <PackageCheck size={14} />
-                      <span>{handoverLoadingId === selectedOrder.id ? 'Đang bàn giao...' : 'Bàn Giao Shipper'}</span>
-                    </button>
-                  )}
 
-                  {(selectedOrder.status === 'READY_FOR_DELIVERY' || selectedOrder.status === 'CONFIRMED') && (
+                  {canDispatch && (selectedOrder.status === 'READY_FOR_DELIVERY' || selectedOrder.status === 'CONFIRMED') && (
                     <button
                       onClick={() => {
                         setManualDriverModalOrder(selectedOrder);
@@ -4691,7 +4411,7 @@ export default function OrderDispatch() {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '14px', borderBottom: '1px solid #f1f5f9', marginBottom: '16px' }}>
               <h3 style={{ fontSize: '14px', fontWeight: 900, color: '#0f172a', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '8px', margin: 0 }}>
                 <Truck size={18} color="#2563eb" />
-                Gán Tài Xế Cho Đơn #{manualDriverModalOrder.orderCode}
+                Phân công tài xế nội bộ cho đơn #{manualDriverModalOrder.orderCode}
               </h3>
               <button onClick={() => setManualDriverModalOrder(null)} style={{ color: '#94a3b8', border: 'none', background: 'none' }}>
                 <X size={18} />
@@ -4732,7 +4452,7 @@ export default function OrderDispatch() {
                       </div>
                       <div>
                         <div style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a' }}>{driver.name}</div>
-                        <div style={{ fontSize: '11px', color: '#64748b', fontFamily: 'monospace' }}>{driver.phone} • {driver.plate}</div>
+                        <div style={{ fontSize: '11px', color: '#64748b', fontFamily: 'monospace' }}>{driver.id} · {driver.phone} · {driver.plate}</div>
                       </div>
                     </div>
                     {isSelected && <Check size={18} color="#2563eb" />}
@@ -5095,22 +4815,7 @@ export default function OrderDispatch() {
                     <span>Xác Nhận Đã Giao Thành Công</span>
                   </>
                 )}
-                {confirmDispatchModal.type === 'HANDOVER_SINGLE' && (
-                  <>
-                    <div style={{ width: '28px', height: '28px', borderRadius: '6px', backgroundColor: '#f0f9ff', border: '1px solid #bae6fd', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <PackageCheck size={16} color="#0369a1" />
-                    </div>
-                    <span>Xác Nhận Bàn Giao Cho Shipper</span>
-                  </>
-                )}
-                {confirmDispatchModal.type === 'HANDOVER_BATCH' && (
-                  <>
-                    <div style={{ width: '28px', height: '28px', borderRadius: '6px', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <PackageCheck size={16} color="#0f766e" />
-                    </div>
-                    <span>Xác Nhận Bàn Giao Hàng Loạt</span>
-                  </>
-                )}
+
                 {confirmDispatchModal.type === 'AUTO_DISPATCH' && (
                   <>
                     <div style={{ width: '28px', height: '28px', borderRadius: '6px', backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -5202,91 +4907,6 @@ export default function OrderDispatch() {
               </div>
             )}
 
-            {confirmDispatchModal.type === 'HANDOVER_SINGLE' && confirmDispatchModal.order && (
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-                  <span style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', fontFamily: 'monospace' }}>
-                    #{confirmDispatchModal.order.orderCode}
-                  </span>
-                  <span style={{ fontSize: '11px', fontWeight: 500, padding: '2px 8px', borderRadius: '4px', backgroundColor: '#f0f9ff', color: '#0369a1', border: '1px solid #bae6fd' }}>
-                    Đã đóng gói (PACKED)
-                  </span>
-                </div>
-
-                <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px 14px', marginBottom: '14px', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
-                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
-                    <User size={14} color="#64748b" style={{ marginTop: '2px', flexShrink: 0 }} />
-                    <div style={{ color: '#334155' }}>
-                      <strong style={{ color: '#0f172a' }}>{confirmDispatchModal.order.customerName || 'Khách lẻ'}</strong>
-                      {confirmDispatchModal.order.customerPhone && (
-                        <span style={{ color: '#64748b', marginLeft: '6px' }}>• {confirmDispatchModal.order.customerPhone}</span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
-                    <MapPin size={14} color="#64748b" style={{ marginTop: '2px', flexShrink: 0 }} />
-                    <div style={{ color: '#475569', lineHeight: 1.4 }}>
-                      {confirmDispatchModal.order.customerAddress || 'Giao tại quầy'}
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '1px dashed #e2e8f0', paddingTop: '8px' }}>
-                    <span style={{ color: '#475569' }}>Số mặt hàng:</span>
-                    <strong style={{ color: '#0f172a' }}>{confirmDispatchModal.order.items?.length || 1} sản phẩm</strong>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span style={{ color: '#475569' }}>Tổng giá trị:</span>
-                    <strong style={{ color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
-                      {(confirmDispatchModal.order.totalAmount || 0).toLocaleString('vi-VN')} đ
-                    </strong>
-                  </div>
-                </div>
-
-                <div style={{ backgroundColor: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: '6px', padding: '10px 12px', marginBottom: '20px', display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '12px', color: '#0369a1', lineHeight: 1.45 }}>
-                  <AlertCircle size={15} color="#0369a1" style={{ marginTop: '2px', flexShrink: 0 }} />
-                  <span>
-                    Xác nhận kiện hàng đã kiểm tra đầy đủ và bàn giao cho shipper tại cửa xuất bến. Đơn hàng sẽ chuyển sang trạng thái <strong>CHỜ XUẤT BẾN & GÁN XE</strong>.
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {confirmDispatchModal.type === 'HANDOVER_BATCH' && (
-              <div>
-                <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px 14px', marginBottom: '14px', fontSize: '12px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
-                    <span style={{ color: '#475569', fontWeight: 500 }}>Số lượng đơn bàn giao:</span>
-                    <strong style={{ color: '#0f766e', fontSize: '13px', fontVariantNumeric: 'tabular-nums' }}>
-                      {confirmDispatchModal.orders?.length || 0} đơn hàng
-                    </strong>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
-                    <span style={{ color: '#475569', fontWeight: 500 }}>Kho xuất hàng:</span>
-                    <span style={{ color: '#0f172a', fontWeight: 600 }}>
-                      {activeWh !== 'ALL' ? activeWh : 'Kho Gò Vấp (WH-006)'}
-                    </span>
-                  </div>
-
-                  <div style={{ color: '#64748b', fontSize: '11px', marginBottom: '4px' }}>Danh sách mã đơn:</div>
-                  <div style={{ maxHeight: '90px', overflowY: 'auto', display: 'flex', flexWrap: 'wrap', gap: '4px', padding: '6px', backgroundColor: '#ffffff', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
-                    {confirmDispatchModal.orders?.map(o => (
-                      <span key={o.id} style={{ fontSize: '11px', fontWeight: 600, backgroundColor: '#f1f5f9', color: '#0f172a', padding: '2px 6px', borderRadius: '4px', fontFamily: 'monospace' }}>
-                        #{o.orderCode}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                <div style={{ backgroundColor: '#fffbeb', border: '1px solid #fde68a', borderRadius: '6px', padding: '10px 12px', marginBottom: '20px', display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '12px', color: '#92400e', lineHeight: 1.45 }}>
-                  <AlertCircle size={15} color="#92400e" style={{ marginTop: '2px', flexShrink: 0 }} />
-                  <span>
-                    Toàn bộ {confirmDispatchModal.orders?.length || 0} đơn hàng đã đóng gói (PACKED) sẽ được chuyển đồng loạt sang trạng thái <strong>CHỜ XUẤT BẾN & GÁN XE</strong> để sẵn sàng phân tuyến.
-                  </span>
-                </div>
-              </div>
-            )}
 
             {confirmDispatchModal.type === 'AUTO_DISPATCH' && (
               <div>
@@ -5298,7 +4918,7 @@ export default function OrderDispatch() {
                     </strong>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
-                    <span style={{ color: '#475569', fontWeight: 500 }}>Đội ngũ tài xế khả dụng:</span>
+                    <span style={{ color: '#475569', fontWeight: 500 }}>Đội tài xế C.T Mart:</span>
                     <strong style={{ color: '#0f172a' }}>{GOVAP_DRIVERS.length} tài xế (Xe máy & Xe tải)</strong>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -5310,7 +4930,7 @@ export default function OrderDispatch() {
                 <div style={{ backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '6px', padding: '10px 12px', marginBottom: '20px', display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '12px', color: '#166534', lineHeight: 1.45 }}>
                   <AlertCircle size={15} color="#166534" style={{ marginTop: '2px', flexShrink: 0 }} />
                   <span>
-                    Hệ thống sẽ chạy thuật toán AI phân bổ tuyến đường tối ưu và tự động gán tài xế phù hợp cho các đơn hàng đã bàn giao. Bạn có muốn bắt đầu không?
+                    Hệ thống sẽ chạy thuật toán AI phân bổ tuyến đường tối ưu và tự động gán tài xế phù hợp cho các đơn hàng đã xác nhận xuất kho. Bạn có muốn bắt đầu không?
                   </span>
                 </div>
               </div>
@@ -5344,8 +4964,7 @@ export default function OrderDispatch() {
                   padding: '9px 18px',
                   backgroundColor:
                     confirmDispatchModal.type === 'CONFIRM_DELIVERY' ? '#0f766e' :
-                    confirmDispatchModal.type === 'HANDOVER_SINGLE' ? '#0284c7' :
-                    confirmDispatchModal.type === 'HANDOVER_BATCH' ? '#0f766e' : '#059669',
+                    '#059669',
                   color: '#ffffff',
                   border: 'none',
                   borderRadius: '8px',
@@ -5369,18 +4988,7 @@ export default function OrderDispatch() {
                         <span>Xác Nhận Đã Giao</span>
                       </>
                     )}
-                    {confirmDispatchModal.type === 'HANDOVER_SINGLE' && (
-                      <>
-                        <Truck size={14} color="#ffffff" />
-                        <span>Xác Nhận Bàn Giao</span>
-                      </>
-                    )}
-                    {confirmDispatchModal.type === 'HANDOVER_BATCH' && (
-                      <>
-                        <PackageCheck size={14} color="#ffffff" />
-                        <span>Bàn Giao Tất Cả ({confirmDispatchModal.orders?.length || 0})</span>
-                      </>
-                    )}
+
                     {confirmDispatchModal.type === 'AUTO_DISPATCH' && (
                       <>
                         <Route size={14} color="#ffffff" />

@@ -368,7 +368,7 @@ export const CodReconciliation: React.FC = () => {
         setReportData(data);
       } else {
         // Fallback to driver-cod/summary if reconciliation endpoint fails
-        const fallbackRes = await fetch(`${ORDER_API}/driver-cod/summary?driverId=NV-GV05&date=${startDate || getTodayStr()}`).catch(() => null);
+        const fallbackRes = await fetch(`${ORDER_API}/driver-cod/summary?driverId=TX-GV05&date=${startDate || getTodayStr()}`).catch(() => null);
         if (fallbackRes && fallbackRes.ok) {
           const fb = await fallbackRes.json();
           setReportData({
@@ -383,7 +383,7 @@ export const CodReconciliation: React.FC = () => {
             },
             drivers: [
               {
-                id: 'NV-GV05',
+                id: 'TX-GV05',
                 name: 'Võ Minh Trí',
                 phone: '0977 112 233',
                 plate: '59-V1 888.99',
@@ -873,7 +873,8 @@ export const CodReconciliation: React.FC = () => {
               }}
             >
               <option value="ALL">Tất cả tài xế trong đội xe</option>
-              <option value="NV-GV05">Võ Minh Trí (Xe Máy Thùng Lạnh - WH-006)</option>
+              <option value="NV-GV05">Võ Thanh Tùng (NV-GV05 · WH-006)</option>
+              <option value="TX-GV05">Võ Minh Trí (Xe Máy Thùng Lạnh - WH-006)</option>
               <option value="NV-TK01">Đặng Hoàng Phúc (Xe Tải Lạnh 2.5T - WH-006)</option>
               <option value="NV-VAN01">Phan Hữu Nam (Xe Bán Tải 1.5T - WH-006)</option>
               <option value="NV-GV06">Nguyễn Văn Hùng (Xe Máy Siêu Tốc - WH-006)</option>
@@ -1638,7 +1639,7 @@ export const CodReconciliation: React.FC = () => {
         <PrintAccountingVoucherModal
           voucherType={activeVoucher.type}
           data={{
-            id: activeVoucher.data.id || 'NV-GV05',
+            id: activeVoucher.data.id || 'TX-GV05',
             name: activeVoucher.data.name || 'Tài xế giao hàng',
             phone: activeVoucher.data.phone || '0901234567',
             vehicleType: activeVoucher.data.vehicleType || 'Xe Máy Thùng Lạnh',

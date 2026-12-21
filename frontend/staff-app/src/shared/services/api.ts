@@ -16,11 +16,39 @@ let currentAuthToken: string | null = null;
 
 export const setAuthToken = (token: string | null) => {
   currentAuthToken = token;
+  try {
+    if (typeof window !== 'undefined') {
+      if (token) window.localStorage.setItem('sfwms_staff_token', token);
+      else window.localStorage.removeItem('sfwms_staff_token');
+    }
+  } catch {
+    // Keep the in-memory session usable when browser storage is unavailable.
+  }
 };
 
-export const getAuthToken = () => currentAuthToken;
+export const getAuthToken = (): string | null => {
+  try {
+    if (typeof window !== 'undefined') {
+      // API modules can reload while React retains the signed-in user. Read the
+      // persisted session for every request instead of relying on module state.
+      const token = window.localStorage.getItem('sfwms_staff_token');
+      const expiresAt = Number(window.localStorage.getItem('sfwms_staff_expires_at'));
+      if (expiresAt > 0 && Date.now() >= expiresAt) return null;
+      return token && token !== 'undefined' && token !== 'null' ? token : null;
+    }
+  } catch {
+    // Fall back only when storage cannot be read, never after session removal.
+  }
+  return currentAuthToken;
+};
 
 export interface ApiOutboundOrder {
+  assignedDriverId?: string;
+  assignedDriverName?: string;
+  assignedDriverPhone?: string;
+  assignedDriverPlate?: string;
+  driverArrivedAt?: string | null;
+  requestedBy?: string;
   reservationId?:string;
   id: string;
   orderCode: string;
@@ -47,6 +75,15 @@ export interface ApiOutboundOrder {
     barcode?: string;
     price?: number;
   }>;
+}
+
+export function needsLotAllocation(order: ApiOutboundOrder) {
+  if (!['PICKING', 'PICKED', 'PACKING', 'PACKED'].includes(order.status)) return false;
+  if (!order.items?.length) return true;
+  const quarantine = /^(RTV-|DISP-)/.test(order.orderCode) &&
+    ['QC_DEPARTMENT', 'VENDOR_RETURN'].includes(order.requestedBy || '') &&
+    order.items.every(i => ['shelf-Q1', 'QUARANTINE_SHELF'].includes(i.slotId || ''));
+  return !quarantine && order.items.some(i => !i.lotId && !i.lotCode);
 }
 
 export interface ApiLot {
@@ -84,7 +121,7 @@ export interface ApiProduct {
 export const fetchOutboundOrders = async (warehouseCodeOrToken?: string | null, token?: string | null): Promise<ApiOutboundOrder[]> => {
   let url = `${API_URLS.OUTBOUND}/outbound-orders?limit=100`;
   try {
-    let authToken = token || currentAuthToken;
+    let authToken = token || getAuthToken();
 
     if (warehouseCodeOrToken) {
       if (warehouseCodeOrToken.startsWith('WH-') || warehouseCodeOrToken.length < 15) {
@@ -122,7 +159,7 @@ export const fetchInventoryLots = async (
       if (options.search) url += `&search=${encodeURIComponent(options.search)}`;
     }
     const res = await fetch(url, {
-      headers: (token || currentAuthToken) ? { Authorization: `Bearer ${token || currentAuthToken}` } : {},
+      headers: (token || getAuthToken()) ? { Authorization: `Bearer ${token || getAuthToken()}` } : {},
     });
     if (!res.ok) throw new Error(`HTTP error ${res.status}`);
     const data = await res.json();
@@ -137,7 +174,7 @@ export const fetchInventoryLots = async (
 export const fetchProducts = async (token?: string | null): Promise<ApiProduct[]> => {
   try {
     const res = await fetch(`${API_URLS.PRODUCT}/products?limit=10000`, {
-      headers: (token || currentAuthToken) ? { Authorization: `Bearer ${token || currentAuthToken}` } : {},
+      headers: (token || getAuthToken()) ? { Authorization: `Bearer ${token || getAuthToken()}` } : {},
     });
     if (!res.ok) throw new Error(`HTTP error ${res.status}`);
     const data = await res.json();
@@ -152,20 +189,8 @@ export const fetchProducts = async (token?: string | null): Promise<ApiProduct[]
 };
 
 // Confirm Outbound Order (Deducts stock in DB & deletes 0-qty lots)
-export const confirmOutboundOrder = async (orderId: string, token?: string | null) => {
-  const res = await fetch(`${API_URLS.OUTBOUND}/outbound-orders/${orderId}/confirm`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token || currentAuthToken ? { Authorization: `Bearer ${token || currentAuthToken}` } : {}),
-    },
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || 'Không thể xác nhận xuất kho');
-  }
-  return res.json();
-};
+export const confirmOutboundOrder = (orderId: string, token?: string | null) =>
+  submitOutboundAction(orderId, 'confirm', undefined, token);
 
 // Update Outbound Order Status
 export const updateOutboundStatus = async (orderId: string, status: string, token?: string | null) => {
@@ -173,7 +198,7 @@ export const updateOutboundStatus = async (orderId: string, status: string, toke
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
-      ...(token || currentAuthToken ? { Authorization: `Bearer ${token || currentAuthToken}` } : {}),
+      ...(token || getAuthToken() ? { Authorization: `Bearer ${token || getAuthToken()}` } : {}),
     },
     body: JSON.stringify({ status }),
   });
@@ -195,7 +220,7 @@ export const updatePickedItemsApi = async (
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
-        ...(token || currentAuthToken ? { Authorization: `Bearer ${token || currentAuthToken}` } : {}),
+        ...(token || getAuthToken() ? { Authorization: `Bearer ${token || getAuthToken()}` } : {}),
       },
       body: JSON.stringify({ items, status: 'PICKING' }),
     });
@@ -229,7 +254,7 @@ export const fetchPickingTasksApi = async (warehouseCode?: string): Promise<Pick
     });
 
     // Filter strictly PICKING orders (Chỉ hiển thị đơn đã được Quản lý kho duyệt Tiếp Nhận & Giao Kho)
-    const pendingOrders = orders.filter(o => o.status === 'PICKING');
+    const pendingOrders = orders.filter(o => o.status === 'PICKING' && !needsLotAllocation(o));
 
     const pickingItems: PickingItem[] = [];
 
@@ -259,8 +284,8 @@ export const fetchPickingTasksApi = async (warehouseCode?: string): Promise<Pick
             quantity: exactQty,
             pickedQuantity: it.pickedQuantity || 0,
             unit: it.unit || dbProd?.unit || 'Khay',
-            lotCode: it.lotCode || dbLot?.lotCode || `LOT-${idx + 1}`,
-            expiryDate: it.expiryDate || dbLot?.expiryDate || '15/09/2026',
+            lotCode: it.lotCode || '',
+            expiryDate: it.expiryDate || (it.lotCode && dbLot?.expiryDate) || 'Chưa xác định',
             shelfLocation: it.slotId || it.location || dbLot?.location || `Kệ A${idx + 1}-01`,
             zone: z,
             barcode: it.barcode || dbProd?.barcode || `893456789${idx + 1000}`,
@@ -283,7 +308,7 @@ export const confirmPickingApi = (id: string, token?: string | null) =>
   submitOutboundAction(id, 'confirm-picking', undefined, token);
 
 async function submitOutboundAction(orderId: string, action: string, body?: object, token?: string | null) {
-  const auth = token || currentAuthToken;
+  const auth = token || getAuthToken();
   const res = await fetch(`${API_URLS.OUTBOUND}/outbound-orders/${encodeURIComponent(orderId)}/${action}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...(auth ? { Authorization: `Bearer ${auth}` } : {}) },
@@ -296,11 +321,13 @@ async function submitOutboundAction(orderId: string, action: string, body?: obje
 
 export const cancelOutboundOrderApi = (id: string, token?: string | null, returnedToShelf = false) =>
   submitOutboundAction(id, 'cancel', { returnedToShelf }, token);
-export const shipOutboundOrder = (id: string) => submitOutboundAction(id, 'ship');
+export const shipOutboundOrder = (order: ApiOutboundOrder) => submitOutboundAction(order.id, 'ship', {
+  driverId: order.assignedDriverId, driverArrivedAt: order.driverArrivedAt,
+});
 
 export const fetchPackingOrdersApi = async (warehouseCode?: string, token?: string | null) => {
   const orders = await fetchOutboundOrders(warehouseCode, token);
-  return orders.filter(o => o.status === 'PACKING' || o.status === 'PACKED');
+  return orders.filter(o => ['PACKING', 'PACKED'].includes(o.status) && !needsLotAllocation(o));
 };
 
 export const markOrderPackedApi = async (orderId: string, token?: string | null) => {
@@ -315,7 +342,7 @@ export const fetchInboundOrdersApi = async (warehouseCode?: string, token?: stri
   let url = `${API_URLS.INBOUND}/inbound-orders?limit=100`;
   if (warehouseCode && warehouseCode !== 'ALL') url += '&warehouseCode=' + encodeURIComponent(warehouseCode);
   const res = await fetch(url, {
-    headers: (token || currentAuthToken) ? { Authorization: `Bearer ${token || currentAuthToken}` } : {},
+    headers: (token || getAuthToken()) ? { Authorization: `Bearer ${token || getAuthToken()}` } : {},
   });
   if (!res.ok) throw Error('Không tải được phiếu nhập. Kiểm tra kết nối và thử lại.');
   const data = await res.json();
@@ -335,7 +362,7 @@ export const updateInboundStatusApi = async (
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
-      ...(token || currentAuthToken ? { Authorization: `Bearer ${token || currentAuthToken}` } : {}),
+      ...(token || getAuthToken() ? { Authorization: `Bearer ${token || getAuthToken()}` } : {}),
     },
     body: JSON.stringify({ ...extraData, status, qualityCheckPassed }),
   });
@@ -355,7 +382,7 @@ export const adjustStockAuditApi = async (lotId: string, qty: number, reason: st
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(token || currentAuthToken ? { Authorization: `Bearer ${token || currentAuthToken}` } : {}),
+        ...(token || getAuthToken() ? { Authorization: `Bearer ${token || getAuthToken()}` } : {}),
       },
       body: JSON.stringify({
         actualQuantity: qty,
@@ -384,7 +411,7 @@ export const fetchDailyMetricsApi = async () => {
 export const fetchShiftMetricsApi = fetchDailyMetricsApi;
 
 const getIotHeaders = () => {
-  const token = currentAuthToken || (typeof window !== 'undefined' ? localStorage.getItem('sfwms_staff_token') : null);
+  const token = getAuthToken();
   return {
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -687,7 +714,7 @@ export const changePasswordApi = async (oldPassword: string, newPassword: string
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${token || currentAuthToken}`,
+      Authorization: `Bearer ${token || getAuthToken()}`,
     },
     body: JSON.stringify({ oldPassword, newPassword }),
   });

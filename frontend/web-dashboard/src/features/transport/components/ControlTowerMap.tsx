@@ -96,7 +96,7 @@ const INITIAL_SHIPPERS: ShipperLiveState[] = [
 
   // ── 2. Đội Xe Máy Thùng Lạnh Kho Gò Vấp (WH-006) ──
   {
-    id: 'NV-GV05',
+    id: 'TX-GV05',
     name: 'Võ Minh Trí',
     phone: '0977112233',
     plate: '59-V1 888.99',

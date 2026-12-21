@@ -1,3 +1,4 @@
+import { PickupAction } from '../components/PickupAction';
 import React, { useState } from 'react';
 import {
   View,
@@ -75,7 +76,7 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({ task: initia
     return false;
   };
 
-  const sameLocationTasks = tasks.filter(t => isSameLocation(task, t));
+  const sameLocationTasks = tasks.filter(t => task.status === 'IN_TRANSIT' && t.status === 'IN_TRANSIT' && isSameLocation(task, t));
 
   // Customer Contact Modal State (Phone & SMS)
   const [contactModal, setContactModal] = useState<{
@@ -368,7 +369,9 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({ task: initia
 
       {/* Bottom Sticky Action Bar */}
       <View style={[styles.bottomBar, { paddingBottom: Math.max(bottomPadding, 24) }]}>
-        {task.status === 'ASSIGNED' ? (
+        {task.status === 'ASSIGNED' && task.outboundId ? (
+          <PickupAction key={task.id} task={task} />
+        ) : task.status === 'ASSIGNED' ? (
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <TouchableOpacity
               style={[styles.actionBtnPrimary, { flex: 1 }]}
@@ -393,7 +396,7 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({ task: initia
             >
               <CheckCircle size={16} color="#ffffff" style={{ marginRight: 6 }} />
               <Text style={styles.actionBtnText}>
-                Xác nhận bàn giao
+                Xác nhận giao cho khách
               </Text>
             </TouchableOpacity>
           </View>
@@ -417,7 +420,7 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({ task: initia
             >
               <CheckCircle size={16} color="#ffffff" style={{ marginRight: 6 }} />
               <Text style={styles.actionBtnText}>
-                Xác nhận bàn giao
+                Xác nhận giao cho khách
               </Text>
             </TouchableOpacity>
           </View>

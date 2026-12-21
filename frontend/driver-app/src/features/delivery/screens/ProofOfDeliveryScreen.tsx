@@ -152,7 +152,7 @@ export const ProofOfDeliveryScreen: React.FC<ProofOfDeliveryScreenProps> = ({
         lat: task.latitude,
         lng: task.longitude,
         driverName: driverProfile?.name || 'Tài xế C.T Mart',
-        licensePlate: driverProfile?.licensePlate || '59-S2 555.66',
+        licensePlate: task.assignedDriverPlate || driverProfile?.licensePlate || '',
         tempC: driverProfile?.currentTemp || 3.2,
         type: mode === 'POD' ? 'POD_DELIVERY' : 'RETURN_EXCEPTION',
       });
@@ -714,7 +714,7 @@ export const ProofOfDeliveryScreen: React.FC<ProofOfDeliveryScreenProps> = ({
                 {isSubmitting
                   ? 'Đang lưu trữ dữ liệu...'
                   : selectedPeerIds.length > 0
-                  ? `Xác nhận bàn giao gộp ${selectedPeerIds.length + 1} đơn hàng`
+                  ? `Xác nhận giao khách ${selectedPeerIds.length + 1} đơn hàng`
                   : 'Xác nhận hoàn tất giao hàng'}
               </Text>
             </TouchableOpacity>

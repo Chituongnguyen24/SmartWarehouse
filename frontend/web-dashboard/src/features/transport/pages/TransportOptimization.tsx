@@ -46,7 +46,6 @@ const TransportOptimization = () => {
   const [orders, setOrders] = useState<any[]>([]);
   const [vrpResult, setVrpResult] = useState<VrpResponse | null>(null);
   const [batchRoutes, setBatchRoutes] = useState<any[]>([]);
-  const [quotes, setQuotes] = useState<Record<string, any>>({});
   const [loading, setLoading] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -164,50 +163,6 @@ const TransportOptimization = () => {
     } catch (err) {
       console.error(err);
       showToast('Lỗi gom đơn');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleGet3plQuote = async (routeInfo: any) => {
-    setLoading(true);
-    try {
-      const response = await fetch(`${TRANSPORT_API}/transport/3pl-quote`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ routeInfo })
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setQuotes((prev: Record<string, any>) => ({ ...prev, [routeInfo.id]: data }));
-        showToast('Đã lấy báo giá 3PL thành công!');
-      }
-    } catch (err) {
-      console.error(err);
-      showToast('Lỗi lấy báo giá 3PL');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDispatch3pl = async (routeInfo: any) => {
-    setLoading(true);
-    showToast('Đang kết nối API 3PL & đẩy đơn cho Shipper...');
-    try {
-      let count = 0;
-      for (const order of routeInfo.orders) {
-        const res = await fetch(`${OUTBOUND_API}/outbound-orders/${order.id}/ship`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
-        });
-        if (res.ok) count++;
-      }
-      showToast(`Đã giao thành công ${count} đơn cho Shipper 3PL! Trạng thái chuyển sang Đang giao hàng.`);
-      setBatchRoutes(prev => prev.filter(r => r.id !== routeInfo.id));
-      fetchOrders();
-    } catch (err) {
-      console.error(err);
-      showToast('Lỗi khi kết nối đẩy đơn cho 3PL');
     } finally {
       setLoading(false);
     }
@@ -624,7 +579,7 @@ const TransportOptimization = () => {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#ffffff', padding: '1.25rem 1.5rem', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
         <div>
           <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#1e293b', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Truck size={22} color="#0f766e" /> Điều Phối Giao Hàng (Tài Xế & Đối Tác Vận Chuyển)
+            <Truck size={22} color="#0f766e" /> Điều phối giao hàng nội bộ C.T Mart
           </h2>
           <p style={{ color: '#64748b', fontSize: '0.85rem', marginTop: '4px' }}>
             Hỗ trợ tự động gom chuyến theo khu vực và điều phối giao hàng siêu tốc.
@@ -683,7 +638,7 @@ const TransportOptimization = () => {
         {/* Column 3: Route Results (VRP or Batching) */}
         <div style={panelCardStyle()}>
           <h3 style={{ fontSize: '1rem', fontWeight: 700, color: '#1e293b', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Route size={18} /> Tuyến gom hàng & Đối tác vận chuyển
+            <Route size={18} /> Tuyến gom hàng của đội xe siêu thị
           </h3>
           {batchRoutes.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '4rem 1rem', color: '#94a3b8', fontSize: '0.85rem' }}>
@@ -704,37 +659,9 @@ const TransportOptimization = () => {
                     <span>Cự ly dự kiến: <strong>{route.totalDistanceKm} km</strong></span>
                   </div>
 
-                  {!quotes[route.id] ? (
-                    <button 
-                      onClick={() => handleGet3plQuote(route)}
-                      style={{ width: '100%', padding: '8px', borderRadius: '8px', backgroundColor: '#3b82f6', color: '#fff', border: 'none', fontWeight: 600, cursor: 'pointer', fontSize: '0.8rem' }}
-                    >
-                      Báo giá đối tác (GHN, Ahamove)
-                    </button>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                      <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#1e293b' }}>Báo giá đối tác:</div>
-                      {quotes[route.id].map((q: any, i: number) => (
-                        <div key={i} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '8px', backgroundColor: '#f8fafc', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <div>
-                            <div style={{ fontWeight: 800, fontSize: '0.8rem', color: q.provider === 'GHN' ? '#ea580c' : '#f97316' }}>{q.name}</div>
-                            <div style={{ fontSize: '0.65rem', color: '#64748b' }}>{q.serviceType}</div>
-                          </div>
-                          <div style={{ textAlign: 'right' }}>
-                            <div style={{ fontWeight: 800, fontSize: '0.85rem', color: '#10b981' }}>{q.price.toLocaleString()} đ</div>
-                            <div style={{ fontSize: '0.65rem', color: '#64748b' }}>{q.estimatedTime}</div>
-                          </div>
-                        </div>
-                      ))}
-                      <button
-                        onClick={() => handleDispatch3pl(route)}
-                        disabled={loading}
-                        style={{ marginTop: '4px', width: '100%', padding: '8px', borderRadius: '8px', backgroundColor: '#10b981', color: '#fff', border: 'none', fontWeight: 600, cursor: 'pointer', fontSize: '0.8rem' }}
-                      >
-                        Bàn giao cho tài xế ngay
-                      </button>
-                    </div>
-                  )}
+                  <a href="/order-dispatch" style={{ color: '#0f766e', fontWeight: 600 }}>
+                    Phân công tài xế nội bộ
+                  </a>
                 </div>
               ))}
             </div>

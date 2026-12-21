@@ -126,7 +126,7 @@ export const PrintOrderSlipModal: React.FC<Props> = ({ order, onClose }) => {
       receiverName: order.customerName || order.requesterName || 'Khách hàng C.T Mart',
       receiverPhone: order.customerPhone || '0901234567',
       receiverAddress: order.customerAddress || order.destination || 'Gò Vấp, TP.HCM',
-      carrierHeader: 'Đơn Vị Vận Chuyển Siêu Thị',
+      carrierHeader: 'Đội xe nội bộ C.T Mart',
       carrierName: order.assignedDriverName || 'Đội xe Hỏa tốc Siêu thị CityMart',
       carrierPlate: order.assignedDriverPlate,
       paymentLabel: order.paymentMethod === 'cod' ? 'Thu hộ tiền mặt (COD)' : 'Đã thanh toán (VNPay / Online)',
@@ -135,7 +135,7 @@ export const PrintOrderSlipModal: React.FC<Props> = ({ order, onClose }) => {
       noticeIcon: <ShieldCheck size={16} color="#059669" />,
       noticeText: 'Bảo đảm chuỗi lạnh tiêu chuẩn 0 - 4°C. Quý khách vui lòng kiểm tra kỹ số lượng & chất lượng thực phẩm trước khi nhận hàng.',
       sigCol1: { role: 'Người Soạn Hàng (Kho)', note: '(Ký & ghi rõ họ tên)', name: 'Nhân viên Kho Gò Vấp' },
-      sigCol2: { role: 'Nhân Viên Giao Hàng', note: '(Ký nhận đơn hàng)', name: order.assignedDriverName || 'Shipper C.T Mart' },
+      sigCol2: { role: 'Nhân Viên Giao Hàng', note: '(Ký nhận đơn hàng)', name: order.assignedDriverName || 'Tài xế nội bộ C.T Mart' },
       sigCol3: { role: 'Người Nhận Hàng', note: '(Ký & xác nhận đủ hàng)', name: order.customerName || 'Khách hàng' },
     },
     DISPOSAL: {
@@ -181,7 +181,7 @@ export const PrintOrderSlipModal: React.FC<Props> = ({ order, onClose }) => {
       noticeIcon: <RefreshCcw size={16} color="#b91c1c" />,
       noticeText: 'BIÊN BẢN HÀNG HOÀN: Hàng hóa xuất trả do lỗi bao bì/chất lượng hoặc giao thất bại. Đề nghị đối chiếu nguyên seal và cấn trừ công nợ.',
       sigCol1: { role: 'Thủ Kho Xuất Trả', note: '(Ký & ghi rõ họ tên)', name: 'Thủ kho C.T Mart Gò Vấp' },
-      sigCol2: { role: 'Tài Xế Hoàn Hàng', note: '(Ký nhận vận chuyển)', name: order.assignedDriverName || 'Shipper Hoàn Hàng' },
+      sigCol2: { role: 'Tài Xế Hoàn Hàng', note: '(Ký nhận vận chuyển)', name: order.assignedDriverName || 'Tài xế hoàn hàng C.T Mart' },
       sigCol3: { role: 'Đại Diện Nhà Cung Cấp', note: '(Ký & đóng dấu nhận hàng)', name: 'Đại diện NCC / Đối tác' },
     },
     TRANSFER: {

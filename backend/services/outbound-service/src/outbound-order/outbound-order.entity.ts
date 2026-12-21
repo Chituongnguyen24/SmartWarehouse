@@ -70,6 +70,15 @@ export class OutboundOrder {
   @Column({ name: 'confirmed_at', type: 'timestamp', nullable: true })
   confirmedAt: Date;
 
+  @Column({ name: 'driver_arrived_at', type: 'timestamp', nullable: true })
+  driverArrivedAt: Date | null;
+
+  @Column({ name: 'handed_over_at', type: 'timestamp', nullable: true })
+  handedOverAt: Date | null;
+
+  @Column({ name: 'handed_over_by', type: 'varchar', nullable: true })
+  handedOverBy: string | null;
+
   @Column({ name: 'assigned_driver_id', nullable: true })
   assignedDriverId: string;
 

@@ -1,7 +1,7 @@
 ﻿import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useAuth } from '@/features/auth';
 import { useStaffWebSocket } from '@/features/dashboard';
-import { fetchInboundOrdersApi, fetchOutboundOrders, type ApiOutboundOrder } from './services/api';
+import { fetchInboundOrdersApi, fetchOutboundOrders, needsLotAllocation, type ApiOutboundOrder } from './services/api';
 
 export const awaitingHandover = (o: ApiOutboundOrder) => ['PACKED', 'CONFIRMED', 'READY_FOR_DELIVERY'].includes(o.status);
 export const receivingVisible = (status: string) => !status.startsWith('PURCHASE_') && status !== 'CANCELLED';
@@ -34,9 +34,9 @@ function useQueues() {
   const data = snapshot?.warehouse === warehouse ? snapshot : undefined;
   const outbound = data?.outbound || [];
   return { warehouse, ready: !!data, error, refresh, outbound, inboundCount: data?.inboundCount || 0,
-    pickingCount: outbound.filter(o => o.status === 'PICKING').length,
-    packingCount: outbound.filter(o => o.status === 'PACKING').length,
-    shippingCount: outbound.filter(awaitingHandover).length };
+    pickingCount: outbound.filter(o => o.status === 'PICKING' && !needsLotAllocation(o)).length,
+    packingCount: outbound.filter(o => o.status === 'PACKING' && !needsLotAllocation(o)).length,
+    shippingCount: outbound.filter(o => awaitingHandover(o) && !needsLotAllocation(o) && (o.status === 'PACKED' || (o.assignedDriverId && o.driverArrivedAt))).length };
 }
 
 const Queues = createContext<ReturnType<typeof useQueues> | null>(null);

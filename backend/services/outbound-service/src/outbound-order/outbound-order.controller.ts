@@ -7,7 +7,7 @@ import { ApiTags, ApiOperation, ApiQuery } from '@nestjs/swagger';
 export class OutboundOrderController {
   constructor(private service: OutboundOrderService) {}
 
-  private async currentOperator(authorization: string) {
+  private async authenticatedUser(authorization: string) {
     if (!authorization?.startsWith('Bearer ')) {
       throw new UnauthorizedException('Vui lòng đăng nhập để xử lý phiếu xuất.');
     }
@@ -25,9 +25,14 @@ export class OutboundOrderController {
     if (user.status !== 'ACTIVE' || !name || user.role === 'CUSTOMER') {
       throw new ForbiddenException('Tài khoản không thể xử lý phiếu xuất.');
     }
+    return { ...user, name };
+  }
+
+  private async currentOperator(authorization: string) {
+    const user = await this.authenticatedUser(authorization);
     const canExport = ['ADMIN', 'WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'].includes(user.role);
     if (!canExport) throw new ForbiddenException('Chỉ nhân sự kho được xử lý phiếu xuất.');
-    return { name, inventoryAuth: authorization, warehouse:user.role === 'ADMIN' ? null : user.warehouseCode };
+    return { name: user.name, role: user.role, inventoryAuth: authorization, warehouse:user.role === 'ADMIN' ? null : user.warehouseCode };
   }
 
   private async operatorFor(id: string, auth: string) {
@@ -220,14 +225,42 @@ export class OutboundOrderController {
   @Put(':id/assign-driver')
   @Post(':id/assign-driver')
   @ApiOperation({ summary: 'Phân công tài xế cho đơn xuất kho / tiêu hủy' })
-  assignDriver(@Param('id') id: string, @Body() body: any) {
-    return this.service.assignDriver(id, body);
+  async assignDriver(@Param('id') id: string, @Body() body: any, @Headers('authorization') auth: string) {
+    const actor = await this.operatorFor(id, auth);
+    if (!['ADMIN', 'WAREHOUSE_MANAGER'].includes(actor.role)) throw new ForbiddenException('Chỉ quản lý được phân công tài xế.');
+    const base = process.env.USER_SERVICE_URL || 'http://localhost:3012';
+    const response = await fetch(base + '/users/drivers?status=ACTIVE', {
+      headers: { Authorization: auth },
+      signal: AbortSignal.timeout(5000),
+    }).catch(() => null);
+    const staff = response?.ok ? await response.json().catch(() => null) : null;
+    if (!Array.isArray(staff)) {
+      throw new ServiceUnavailableException('Chưa kiểm tra được danh sách tài xế nội bộ. Vui lòng thử lại.');
+    }
+    const code = body?.assignedDriverId || body?.driverId;
+    const driver = staff.find(person => person.code && person.code === code &&
+      person.role === 'DRIVER' && person.status === 'ACTIVE');
+    if (!driver) throw new ForbiddenException('Chỉ phân công cho nhân viên giao hàng C.T Mart đang hoạt động.');
+    return this.service.assignDriver(id, {
+      driverId: driver.code,
+      driverName: driver.name,
+      driverPhone: driver.phone,
+      driverPlate: driver.licensePlate || body.assignedDriverPlate || body.driverPlate,
+    });
+  }
+
+  @Put(':id/arrive')
+  async arrive(@Param('id') id: string, @Headers('authorization') auth: string) {
+    const driver = await this.authenticatedUser(auth);
+    if (driver.role !== 'DRIVER') throw new ForbiddenException('Chỉ tài xế được báo đến kho.');
+    return this.service.arriveForPickup(id, driver.code || driver.id);
   }
 
   @Put(':id/ship')
-  @ApiOperation({ summary: 'Đẩy đơn cho Shipper (SHIPPED)' })
-  ship(@Param('id') id: string) {
-    return this.service.ship(id);
+  @ApiOperation({ summary: 'Xác nhận bàn giao hàng cho tài xế tại kho' })
+  async ship(@Param('id') id: string, @Headers('authorization') auth: string, @Body() body: any) {
+    const actor = await this.operatorFor(id, auth);
+    return this.service.ship(id, body?.driverId, body?.driverArrivedAt, actor.name);
   }
 
   @Post(':id/create-return-inbound')

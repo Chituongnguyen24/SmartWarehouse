@@ -17,6 +17,10 @@ export interface DeliveryItem {
 }
 
 export interface DeliveryTask {
+  outboundId?: string;
+  driverArrivedAt?: string | null;
+  pickupWarehouse?: string;
+  assignedDriverPlate?: string;
   id: string;
   orderCode: string;
   customerName: string;

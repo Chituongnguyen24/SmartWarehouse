@@ -47,6 +47,7 @@ import { useHardwareScanner } from '@/features/picking';
 import { voiceAssistant } from '@/features/picking';
 import {
   fetchOutboundOrders,
+  needsLotAllocation,
   fetchInventoryLots,
   fetchProducts,
   confirmOutboundOrder,
@@ -82,6 +83,7 @@ export const PickingWave: React.FC = () => {
   const [allWaveItems, setAllWaveItems] = useState<PickingItem[]>([]);
   const [selectedOrderId, setSelectedOrderId] = useState<string>('ALL');
   const [availableOrders, setAvailableOrders] = useState<ApiOutboundOrder[]>([]);
+  const [blockedOrders, setBlockedOrders] = useState<string[]>([]);
   const [liveLots, setLiveLots] = useState<any[]>([]);
   const [liveProducts, setLiveProducts] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -386,8 +388,11 @@ export const PickingWave: React.FC = () => {
           quantity: exactQty,
           pickedQuantity: currentPicked,
           unit: it.unit || dbProd?.unit || 'Khay',
-          lotCode: it.lotCode || dbLot?.lotCode || `LOT-EM-${idx + 100}`,
-          expiryDate: it.expiryDate || dbLot?.expiryDate ? new Date(it.expiryDate || dbLot?.expiryDate).toLocaleDateString('vi-VN') : '15/09/2026',
+          // Only the order's assigned lot may be confirmed when picking.
+          lotCode: it.lotCode || '',
+          expiryDate: it.expiryDate || (it.lotCode && dbLot?.expiryDate)
+            ? new Date(it.expiryDate || dbLot?.expiryDate).toLocaleDateString('vi-VN')
+            : 'Chưa xác định',
           shelfLocation: loc,
           location: loc,
           zone: z,
@@ -486,8 +491,9 @@ export const PickingWave: React.FC = () => {
 
       // Quy tắc vận hành chuẩn WMS: Chỉ hiển thị các đơn đã được Quản lý xuất kho duyệt "Tiếp Nhận & Giao Kho" (PICKING hoặc PROCESSING)
       // Đơn mới tạo ở trạng thái PENDING phải chờ Quản lý kho duyệt tiếp nhận rồi mới được lấy hàng
+      setBlockedOrders(orders.filter(o => o.status === 'PICKING' && needsLotAllocation(o)).map(o => o.orderCode));
       const pendingOrders = orders
-        .filter(o => o.status === 'PICKING')
+        .filter(o => o.status === 'PICKING' && !needsLotAllocation(o))
         .sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
       setAvailableOrders(pendingOrders);
 
@@ -1131,6 +1137,10 @@ export const PickingWave: React.FC = () => {
     <main style={{padding:12,paddingBottom:90,color:'#173044'}}>
       <h2 style={{margin:'8px 0 3px'}}>Đơn cần soạn</h2>
       <p style={{margin:'0 0 14px',color:'#526575'}}>{effectiveWhCode} · {availableOrders.length} đơn</p>
+      {blockedOrders.length > 0 && <details style={{color:'#92400e',marginBottom:12}}>
+        <summary>{blockedOrders.length} phiếu thiếu lô, chưa thể soạn</summary>
+        <p>Báo quản lý kiểm tra tồn và phân bổ lại FEFO cho {blockedOrders.join(', ')}.</p>
+      </details>}
       {availableOrders.length === 0 && <p>{isLoading ? 'Đang tải đơn…' : 'Chưa có đơn được giao soạn.'}</p>}
       {availableOrders.map(order => {
         const rows = allWaveItems.filter(item => item.orderId === order.id);

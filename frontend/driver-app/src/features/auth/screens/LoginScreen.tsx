@@ -228,11 +228,11 @@ export const LoginScreen: React.FC = () => {
             resizeMode="contain"
           />
           <View style={styles.badge}>
-            <Text style={styles.badgeText}>ỨNG DỤNG GIAO HÀNG</Text>
+            <Text style={styles.badgeText}>ĐỘI XE NỘI BỘ C.T MART</Text>
           </View>
           <Text style={styles.title}>Đăng nhập tài xế</Text>
           <Text style={styles.subtitle}>
-            Hệ thống tiếp nhận và giao nhận đơn hàng C.T Mart
+            Dùng tài khoản nhân viên giao hàng của siêu thị
           </Text>
         </View>
 
@@ -256,7 +256,7 @@ export const LoginScreen: React.FC = () => {
               )}
               <TextInput
                 style={styles.input}
-                placeholder="0977 112 233, NV-GV05 hoặc email tài xế..."
+                placeholder="0977 112 233, TX-GV05 hoặc email tài xế..."
                 placeholderTextColor="#94a3b8"
                 value={account}
                 onChangeText={(text) => {

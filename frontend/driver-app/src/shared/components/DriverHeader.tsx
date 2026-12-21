@@ -32,7 +32,7 @@ export const DriverHeader: React.FC = () => {
             {/* Vehicle, License Plate & Warehouse */}
             <View style={styles.subRow}>
               <View style={styles.plateBadge}>
-                <Text style={styles.plateText}>{driverProfile.licensePlate}</Text>
+                <Text style={styles.plateText}>{driverProfile.licensePlate || 'Chưa gán xe'}</Text>
               </View>
               <Text style={styles.vehicleType} numberOfLines={1}>
                 {driverProfile.vehicleType} • {driverProfile.warehouseCode || 'WH-006'}

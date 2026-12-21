@@ -30,6 +30,7 @@ import {
 import { CameraScannerModal } from '@/shared';
 import {
   fetchOutboundOrders,
+  needsLotAllocation,
   confirmPickingApi,
   cancelOutboundOrderApi,
   updateOutboundStatus,
@@ -160,6 +161,7 @@ export const PackingStation: React.FC = () => {
   const { isConnected, activeLocks, lockOrder, unlockOrder, lastEvent } = useStaffWebSocket();
 
   const [orders, setOrders] = useState<PackOrder[]>([]);
+  const [blockedOrders, setBlockedOrders] = useState<string[]>([]);
   const [selectedOrder, setSelectedOrder] = useState<PackOrder | null>(null);
   const [showShippingLabel, setShowShippingLabel] = useState<boolean>(false);
   const [selectedBoxTypeId, setSelectedBoxTypeId] = useState<string>('BOX_M');
@@ -186,7 +188,9 @@ export const PackingStation: React.FC = () => {
   const loadLivePackingOrders = useCallback(async (keepSelected: boolean = true) => {
     try {
       const allOrders = await fetchOutboundOrders(warehouse);
-      const packingReadyOrders = allOrders.filter(o => ['PACKING','PACKED'].includes(o.status))
+      const packingOrders = allOrders.filter(o => ['PACKING','PACKED'].includes(o.status));
+      setBlockedOrders(packingOrders.filter(needsLotAllocation).map(o => o.orderCode));
+      const packingReadyOrders = packingOrders.filter(o => !needsLotAllocation(o))
         .sort((a,b) => a.createdAt.localeCompare(b.createdAt));
       const mapped: PackOrder[] = packingReadyOrders.map(ord => {
         const sourceItems = ord.items || [];
@@ -584,6 +588,10 @@ export const PackingStation: React.FC = () => {
       </div>
 
       {/* Horizontal Carousel of Orders */}
+      {blockedOrders.length > 0 && <details style={{color:'#92400e'}}>
+        <summary>{blockedOrders.length} phiếu thiếu lô, cần soạn lại</summary>
+        <p>Báo quản lý kiểm tra tồn và phân bổ lại FEFO cho {blockedOrders.join(', ')}.</p>
+      </details>}
       {filteredOrders.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
           <div style={{ fontSize: '11px', fontWeight: 800, color: '#64748b', display: 'flex', justifyContent: 'space-between' }}>

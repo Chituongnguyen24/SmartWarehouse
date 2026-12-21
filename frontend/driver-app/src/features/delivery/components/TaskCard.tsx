@@ -1,3 +1,4 @@
+import { PickupAction } from '../components/PickupAction';
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Linking, Alert } from 'react-native';
 import { MapPin, Phone, Navigation, ExternalLink, MessageSquare, CheckCircle, Package, AlertTriangle, RotateCcw } from 'lucide-react-native';
@@ -159,7 +160,9 @@ export const TaskCard: React.FC<TaskCardProps> = ({
 
       {/* Action CTA Button */}
       <View style={styles.ctaWrapper}>
-        {task.status === 'ASSIGNED' ? (
+        {task.status === 'ASSIGNED' && task.outboundId ? (
+          <PickupAction key={task.id} task={task} />
+        ) : task.status === 'ASSIGNED' ? (
           <View style={styles.inTransitBtnGroup}>
             <TouchableOpacity
               style={styles.inTransitMapBtn}
@@ -213,7 +216,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             >
               <CheckCircle size={14} color="#ffffff" style={{ marginRight: 5 }} />
               <Text style={styles.inTransitPodBtnText}>
-                Xác nhận bàn giao
+                Xác nhận giao cho khách
               </Text>
             </TouchableOpacity>
           </View>

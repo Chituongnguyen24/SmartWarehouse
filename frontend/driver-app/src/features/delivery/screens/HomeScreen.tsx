@@ -162,6 +162,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectTask, onOpenPOD 
     return tasks.filter(t => t.status !== 'DELIVERED' && t.status !== 'FAILED');
   };
 
+  const previousWaiting = React.useRef(assignedTasks.length);
+  React.useEffect(() => {
+    if (previousWaiting.current && !assignedTasks.length && inTransitTasks.length) {
+      setActiveTab(prev => prev === 'PENDING' ? 'ACTIVE' : prev);
+    }
+    previousWaiting.current = assignedTasks.length;
+  }, [assignedTasks.length, inTransitTasks.length]);
+
   const currentTasks = getFilteredTasks();
 
   // Handler: Mở Google Maps điều hướng toàn bộ chuỗi điểm dừng tối ưu VRP từ vị trí hiện tại
@@ -221,7 +229,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectTask, onOpenPOD 
   ).toFixed(1));
 
   // Group pending/in-transit orders that share the exact same location (e.g. 5 orders at Đa Phước)
-  const pendingOrActiveTasks = tasksToShip;
+  const pendingOrActiveTasks = tasksToShip.filter(t => t.status === 'IN_TRANSIT');
   const clusterMap: Record<string, DeliveryTask[]> = {};
   pendingOrActiveTasks.forEach(t => {
     const rawDest = ((t as any).customerAddress || t.deliveryAddress || t.customerName || '').toLowerCase().trim();
@@ -423,7 +431,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectTask, onOpenPOD 
         </View>
 
         {/* ── 4. COMPACT LOADING / DEPARTURE ACTION BAR ── */}
-        {waveMode === 'CURRENT_BATCH' && tasksToShip.length > 0 && tripStatus !== 'RETURNING_TO_HUB' && (
+        {waveMode === 'CURRENT_BATCH' && assignedTasks.length > 0 && tripStatus !== 'RETURNING_TO_HUB' && (
           <View style={styles.loadingBanner}>
             <View style={{ flex: 1, marginRight: 8 }}>
               <Text style={styles.loadingBannerTitle}>
@@ -433,7 +441,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectTask, onOpenPOD 
                 {assignedTasks.length > 0 ? `${assignedTasks.length} đơn chờ nhận • ` : ''}Tổng {displayShipItemsCount} sản phẩm ({displayShipWeightKg} kg)
               </Text>
             </View>
-            {!isLoadedOnVehicle ? (
+            {assignedTasks.some(t => t.outboundId) ? (
+              <TouchableOpacity style={styles.loadingBannerBtn} onPress={() => setActiveTab('PENDING')}>
+                <Text style={styles.loadingBannerBtnText}>Chờ bàn giao</Text>
+              </TouchableOpacity>
+            ) : !isLoadedOnVehicle ? (
               <TouchableOpacity
                 style={styles.loadingBannerBtn}
                 onPress={() => {
