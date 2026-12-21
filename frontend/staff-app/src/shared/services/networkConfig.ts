@@ -1,6 +1,6 @@
 const STORAGE_KEY = 'sfwms_backend_host';
 
-export const DEPLOYED_HOST = 'smartwarehouse-kltn.duckdns.org';
+export const DEPLOYED_HOST = 'ctmart.click';
 export const DEFAULT_LAN_IP = DEPLOYED_HOST;
 
 export type BackendEnvironment = 'LOCAL_USB' | 'LOCAL_LAN' | 'PRODUCTION_CLOUD';
@@ -55,16 +55,14 @@ export const getBackendHost = (): string => {
  */
 export const getServiceBaseUrl = (port: number): string => {
   const host = getBackendHost();
-  if (
-    host.includes('duckdns.org') ||
-    host.includes('amazonaws.com') ||
-    host.includes('.com') ||
-    host.includes('.vn')
-  ) {
-    const clean = host.replace(/^https?:\/\//, '').replace(/\/$/, '');
-    return `https://${clean}`;
-  }
   const cleanHost = host.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  const isIpOrLocal =
+    cleanHost === 'localhost' ||
+    cleanHost === '127.0.0.1' ||
+    /^(\d{1,3}\.){3}\d{1,3}$/.test(cleanHost);
+  if (!isIpOrLocal) {
+    return `https://${cleanHost}`;
+  }
   return `http://${cleanHost}:${port}`;
 };
 

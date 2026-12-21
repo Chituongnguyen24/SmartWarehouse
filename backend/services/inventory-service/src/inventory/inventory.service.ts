@@ -491,9 +491,18 @@ export class InventoryService implements OnModuleInit {
           throw new BadRequestException(`Kiểm tra SKU và đơn vị tính của ${line.sku}.`);
         const slot = slots.find(s => s.code === line.location);
         const weight = /^kg$/i.test(line.unit) ? line.quantity : /^g$/i.test(line.unit) ? line.quantity / 1000 : 0;
-        if (!slot || slot.zone !== p.storageType || weight > slot.availableKg ||
+        const rackFull =
+          slot?.rackUsedQty != null &&
+          slot?.rackMaxCapacity != null &&
+          slot.rackUsedQty + line.quantity > slot.rackMaxCapacity;
+        if (!slot || slot.zone !== p.storageType || weight > slot.availableKg || rackFull ||
             await manager.findOneBy(Lot, [{warehouseCode, location:line.location, remainingQty:MoreThan(0)}, {warehouseCode, location:line.location, reservedQty:MoreThan(0)}]))
           throw new BadRequestException(`Ô ${line.location} đã có hàng, sai vùng hoặc không đủ sức chứa.`);
+        if (slot.rackCode) {
+          for (const s of slots) {
+            if (s.rackCode === slot.rackCode && s.rackUsedQty != null) s.rackUsedQty += line.quantity;
+          }
+        }
 
         const sourceLine = order.items.find(i => i.id === line.itemId);
         const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0,10);

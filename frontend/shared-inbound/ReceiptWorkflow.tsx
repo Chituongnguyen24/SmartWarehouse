@@ -201,6 +201,20 @@ export function demoShelf(warehouse: string | undefined, slot: string) {
   return /^(?:WH-006_)?(A[123])(?:-|$)/i.exec(slot)?.[1] || '';
 }
 
+function slotMatchesScan(warehouse: string | undefined, slot: string, scanned: string) {
+  const code = scanned.trim().toUpperCase();
+  if (!code || !slot) return false;
+  if (code === slot.toUpperCase()) return true;
+  const shelf = demoShelf(warehouse, slot);
+  if (!shelf) return false;
+  const aliases: Record<string, string[]> = {
+    A1: ['A1', 'A01', 'WH-006_A1', 'WH-006_A01'],
+    A2: ['A2', 'B01', 'WH-006_A2', 'WH-006_B01'],
+    A3: ['A3', 'C01', 'WH-006_A3', 'WH-006_C01'],
+  };
+  return (aliases[shelf] || []).includes(code);
+}
+
 function SlotMap({
   options,
   selected,
@@ -372,13 +386,18 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
       });
   };
   const fits = (s: Slot, i: (typeof rows)[number]) => {
+    const qty = Number(i.acceptedQuantity || 0);
     const kg =
       i.unit?.toLowerCase() === 'kg'
-        ? +i.acceptedQuantity
+        ? qty
         : i.unit?.toLowerCase() === 'g'
-          ? +i.acceptedQuantity / 1000
+          ? qty / 1000
           : 0;
-    return (!i.storageType || s.zone === i.storageType) && s.availableKg >= kg;
+    const rackOk =
+      s.rackUsedQty == null || s.rackMaxCapacity == null
+        ? true
+        : s.rackUsedQty + qty <= s.rackMaxCapacity;
+    return (!i.storageType || s.zone === i.storageType) && s.availableKg >= kg && rackOk;
   };
   const suggest = () => {
     const used = new Set(rows.map((i) => i.assignedSlotId).filter(Boolean));
@@ -820,10 +839,10 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
                       type="button"
                       onClick={() =>
                         scan((code) => {
-                          const match = code.trim().toUpperCase() === slot.toUpperCase();
-                          setVerified((prev) => ({ ...prev, [row.id]: match ? code.trim() : '' }));
+                          const match = slotMatchesScan(warehouseCode, slot, code);
+                          setVerified((prev) => ({ ...prev, [row.id]: match ? slot : '' }));
                           setConfirmed(false);
-                          setError(match ? '' : 'Sai vị trí. Ô cần xác nhận là ' + slot);
+                          setError(match ? '' : 'Sai vị trí. Ô cần xác nhận là ' + slot + (lamp ? ` (hoặc mã kệ ${lamp})` : ''));
                         })
                       }
                     >
