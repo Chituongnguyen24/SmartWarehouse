@@ -608,11 +608,14 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           const isSameCustomerWithCurrentTrip = currentBatchOrders.some(curr => {
             const currPhone = (curr.customerPhone || '').replace(/\D/g, '');
             const thisPhone = (o.customerPhone || '').replace(/\D/g, '');
+            const currName = (curr.customerName || curr.requesterName || '').trim().toLowerCase();
+            const thisName = (o.customerName || o.requesterName || '').trim().toLowerCase();
             const currAddr = (curr.customerAddress || curr.deliveryAddress || '').toLowerCase().trim();
             const thisAddr = (o.customerAddress || o.deliveryAddress || '').toLowerCase().trim();
             const isSamePhone = Boolean(currPhone && thisPhone && currPhone === thisPhone);
+            const isSameName = Boolean(currName && thisName && currName === thisName);
             const isSameAddr = Boolean(currAddr && thisAddr && (currAddr === thisAddr || currAddr.includes(thisAddr) || thisAddr.includes(currAddr)));
-            return isSamePhone || isSameAddr;
+            return isSamePhone && isSameName && isSameAddr;
           });
 
           if (

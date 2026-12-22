@@ -52,27 +52,23 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({ task: initia
 
   const formatPrice = (val: number) => val.toLocaleString('vi-VN') + 'đ';
 
-  // Find same-destination peer tasks
+  // Chỉ gom giao chung khi cùng địa chỉ, cùng tên người nhận và cùng SĐT
   const isSameLocation = (a: DeliveryTask, b: DeliveryTask) => {
     if (a.id === b.id) return false;
-    if (b.status === 'DELIVERED') return false;
+    if (b.status === 'DELIVERED' || b.status === 'FAILED') return false;
 
     const addrA = (a.deliveryAddress || (a as any).customerAddress || '').trim().toLowerCase();
     const addrB = (b.deliveryAddress || (b as any).customerAddress || '').trim().toLowerCase();
-    if (addrA && addrB && (addrA === addrB || addrA.includes(addrB) || addrB.includes(addrA))) return true;
-
     const nameA = (a.customerName || '').trim().toLowerCase();
     const nameB = (b.customerName || '').trim().toLowerCase();
-    if (nameA && nameB && nameA === nameB) return true;
+    const phoneA = (a.customerPhone || '').replace(/\D/g, '');
+    const phoneB = (b.customerPhone || '').replace(/\D/g, '');
 
-    if (
-      (nameA.includes('đa phước') || addrA.includes('đa phước')) &&
-      (nameB.includes('đa phước') || addrB.includes('đa phước'))
-    ) {
-      return true;
-    }
+    const sameAddr = Boolean(addrA && addrB && (addrA === addrB || addrA.includes(addrB) || addrB.includes(addrA)));
+    const sameName = Boolean(nameA && nameB && nameA === nameB);
+    const samePhone = Boolean(phoneA && phoneB && phoneA === phoneB);
 
-    return false;
+    return sameAddr && sameName && samePhone;
   };
 
   const sameLocationTasks = tasks.filter(t => isSameLocation(task, t));

@@ -62,27 +62,23 @@ export const ProofOfDeliveryScreen: React.FC<ProofOfDeliveryScreenProps> = ({
   const SAMPLE_POD_IMAGE = 'https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=800&q=80';
   const SAMPLE_RETURN_IMAGE = 'https://images.unsplash.com/photo-1558611848-73f7eb4001a1?auto=format&fit=crop&w=800&q=80';
 
-  // Detect same-destination peer tasks (e.g. all orders delivered to Khu Liên Hợp Đa Phước)
+  // Chỉ gom giao chung khi cùng địa chỉ, cùng tên người nhận và cùng SĐT
   const isSameLocation = (a: DeliveryTask, b: DeliveryTask) => {
     if (a.id === b.id) return false;
-    if (b.status === 'DELIVERED') return false;
+    if (b.status === 'DELIVERED' || b.status === 'FAILED') return false;
 
     const addrA = (a.deliveryAddress || (a as any).customerAddress || '').trim().toLowerCase();
     const addrB = (b.deliveryAddress || (b as any).customerAddress || '').trim().toLowerCase();
-    if (addrA && addrB && (addrA === addrB || addrA.includes(addrB) || addrB.includes(addrA))) return true;
-
     const nameA = (a.customerName || '').trim().toLowerCase();
     const nameB = (b.customerName || '').trim().toLowerCase();
-    if (nameA && nameB && nameA === nameB) return true;
+    const phoneA = (a.customerPhone || '').replace(/\D/g, '');
+    const phoneB = (b.customerPhone || '').replace(/\D/g, '');
 
-    if (
-      (nameA.includes('đa phước') || addrA.includes('đa phước')) &&
-      (nameB.includes('đa phước') || addrB.includes('đa phước'))
-    ) {
-      return true;
-    }
+    const sameAddr = Boolean(addrA && addrB && (addrA === addrB || addrA.includes(addrB) || addrB.includes(addrA)));
+    const sameName = Boolean(nameA && nameB && nameA === nameB);
+    const samePhone = Boolean(phoneA && phoneB && phoneA === phoneB);
 
-    return false;
+    return sameAddr && sameName && samePhone;
   };
 
   const sameLocationTasks = tasks.filter(t => isSameLocation(task, t));
@@ -262,9 +258,13 @@ export const ProofOfDeliveryScreen: React.FC<ProofOfDeliveryScreenProps> = ({
     const finalReason = customNote.trim() ? `${selectedReason} - ${customNote}` : selectedReason;
     let finalPhoto = s3UploadedUrl || photoUri;
     if (!finalPhoto) {
-      // Auto-fallback to sample verified POD photo so the action is NEVER blocked
-      finalPhoto = SAMPLE_POD_IMAGE;
-      setPhotoUri(SAMPLE_POD_IMAGE);
+      const photoAlert = 'Vui lòng chụp ảnh bàn giao hàng hóa thực tế trước khi xác nhận giao thành công!';
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.alert) {
+        window.alert(photoAlert);
+      } else {
+        Alert.alert('Bắt buộc chụp ảnh giao hàng', photoAlert);
+      }
+      return;
     }
 
     setIsSubmitting(true);
