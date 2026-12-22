@@ -252,9 +252,15 @@ export class InventoryService implements OnModuleInit {
 
     const previous = await this.lotRepository.createQueryBuilder('lot')
       .select('DISTINCT lot.productId', 'productId').where('lot.supplierId = :id', { id }).getRawMany();
+    const mergedProductIds = Array.from(
+      new Set([
+        ...(Array.isArray(supplier.productIds) ? supplier.productIds : []),
+        ...previous.map(r => r.productId),
+      ].filter(Boolean)),
+    );
     return {
       ...supplier,
-      productIds: previous.map(r => r.productId),
+      productIds: mergedProductIds,
       stats: {
         activeLotsCount,
         totalLotsCount,
@@ -365,6 +371,7 @@ export class InventoryService implements OnModuleInit {
 
     const supplier = this.supplierRepository.create({
       ...dto,
+      productIds: Array.isArray(dto.productIds) ? Array.from(new Set(dto.productIds.map(String).filter(Boolean))) : [],
       rating: dto.rating ? Number(dto.rating) : 4.8,
       leadTimeDays: dto.leadTimeDays ? Number(dto.leadTimeDays) : 2,
       status: (dto.status as any) || SupplierStatus.ACTIVE,
@@ -397,6 +404,9 @@ export class InventoryService implements OnModuleInit {
 
     await this.supplierRepository.update(id, {
       ...dto,
+      productIds: dto.productIds !== undefined
+        ? (Array.isArray(dto.productIds) ? Array.from(new Set(dto.productIds.map(String).filter(Boolean))) : [])
+        : existing.productIds,
       rating: dto.rating !== undefined ? Number(dto.rating) : existing.rating,
       leadTimeDays: dto.leadTimeDays !== undefined ? Number(dto.leadTimeDays) : existing.leadTimeDays,
     });

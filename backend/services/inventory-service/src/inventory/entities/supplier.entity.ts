@@ -70,6 +70,9 @@ export class Supplier {
   @Column({ type: 'text', nullable: true })
   notes: string;
 
+  @Column({ name: 'product_ids', type: 'jsonb', nullable: true, default: () => "'[]'" })
+  productIds?: string[];
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

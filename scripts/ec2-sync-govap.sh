@@ -28,6 +28,11 @@ if [ -f "scripts/normalize-lot-locations.js" ]; then
     node scripts/normalize-lot-locations.js || true
 fi
 
+if [ -f "scripts/sync-supplier-products.js" ]; then
+    echo ">> [3b/4] Đồng bộ danh sách sản phẩm gắn với Nhà cung cấp (suppliers.product_ids)..."
+    node scripts/sync-supplier-products.js || true
+fi
+
 echo ">> [4/4] Khởi động lại các service liên quan..."
 pm2 restart user-service inventory-service outbound-service inbound-service order-service || pm2 restart all
 

@@ -48,6 +48,7 @@ export interface Supplier {
   leadTimeDays?: number;
   certifications?: string;
   notes?: string;
+  productIds?: string[];
   createdAt?: string;
   updatedAt?: string;
   stats?: {
@@ -124,6 +125,8 @@ const SupplierManagement: React.FC = () => {
   const [deleteConfirmSup, setDeleteConfirmSup] = useState<Supplier | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [catalogProducts, setCatalogProducts] = useState<Array<{ id: string; sku: string; name: string; unit?: string; category?: string }>>([]);
+  const [productPickerSearch, setProductPickerSearch] = useState('');
 
   // Toast Notification
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' | 'info' } | null>(null);
@@ -155,6 +158,7 @@ const SupplierManagement: React.FC = () => {
     certifications: 'HACCP, ISO 22000',
     notes: '',
     status: 'ACTIVE' as 'ACTIVE' | 'INACTIVE',
+    productIds: [] as string[],
   });
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
@@ -256,6 +260,21 @@ const SupplierManagement: React.FC = () => {
 
   useEffect(() => {
     fetchSuppliers();
+    fetch(`${getApiHost(3010)}/products?limit=500`)
+      .then(res => (res.ok ? res.json() : []))
+      .then(data => {
+        const list = Array.isArray(data) ? data : (data?.items || data?.products || data?.data || []);
+        setCatalogProducts(
+          list.map((p: any) => ({
+            id: String(p.id || p.sku),
+            sku: String(p.sku || ''),
+            name: String(p.name || p.productName || ''),
+            unit: p.unit || 'SP',
+            category: p.category || '',
+          })),
+        );
+      })
+      .catch(() => {});
   }, [token]);
 
   // View Details with Live Stats
@@ -292,7 +311,9 @@ const SupplierManagement: React.FC = () => {
       certifications: 'VietGAP, HACCP, ISO 22000',
       notes: '',
       status: 'ACTIVE',
+      productIds: [],
     });
+    setProductPickerSearch('');
     setFieldErrors({});
     setEditingSupplier(null);
     setShowModal(true);
@@ -315,10 +336,20 @@ const SupplierManagement: React.FC = () => {
       certifications: sup.certifications || '',
       notes: sup.notes || '',
       status: sup.status || 'ACTIVE',
+      productIds: Array.isArray(sup.productIds) ? sup.productIds : [],
     });
+    setProductPickerSearch('');
     setFieldErrors({});
     setEditingSupplier(sup);
     setShowModal(true);
+    fetch(`${API_BASE}/inventory/suppliers/${sup.id}`, { headers })
+      .then(res => (res.ok ? res.json() : null))
+      .then(detailed => {
+        if (detailed && Array.isArray(detailed.productIds)) {
+          setFormData(prev => ({ ...prev, productIds: detailed.productIds }));
+        }
+      })
+      .catch(() => {});
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -1258,6 +1289,102 @@ const SupplierManagement: React.FC = () => {
                     <option value="ACTIVE">Đang hợp tác cung ứng (Active)</option>
                     <option value="INACTIVE">Tạm ngưng hợp tác (Inactive)</option>
                   </select>
+                </div>
+
+                {/* Row 10: Attach Products to Supplier */}
+                <div style={{ border: '1px solid #cbd5e1', borderRadius: 8, padding: 12, backgroundColor: '#f8fafc' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
+                    <label style={{ ...formLabelStyle, marginBottom: 0 }}>
+                      Sản phẩm cung ứng ({formData.productIds.length} đã gắn)
+                    </label>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const q = productPickerSearch.trim().toLowerCase();
+                          const matchedIds = catalogProducts
+                            .filter(p => !q || p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q))
+                            .map(p => p.id);
+                          setFormData(prev => ({
+                            ...prev,
+                            productIds: Array.from(new Set([...prev.productIds, ...matchedIds])),
+                          }));
+                        }}
+                        style={{ fontSize: '0.75rem', padding: '3px 8px', borderRadius: 4, border: '1px solid #0f766e', background: '#f0fdfa', color: '#0f766e', cursor: 'pointer', fontWeight: 600 }}
+                      >
+                        Chọn tất cả đang lọc
+                      </button>
+                      {formData.productIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setFormData(prev => ({ ...prev, productIds: [] }))}
+                          style={{ fontSize: '0.75rem', padding: '3px 8px', borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff', color: '#64748b', cursor: 'pointer' }}
+                        >
+                          Bỏ chọn
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    value={productPickerSearch}
+                    onChange={e => setProductPickerSearch(e.target.value)}
+                    placeholder="Tìm tên sản phẩm hoặc mã SKU để gắn vào nhà cung cấp..."
+                    style={{ ...formInputStyle, marginBottom: 8, backgroundColor: '#ffffff' }}
+                  />
+                  <div style={{ maxHeight: 190, overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: 6, backgroundColor: '#ffffff' }}>
+                    {catalogProducts
+                      .filter(p => {
+                        const q = productPickerSearch.trim().toLowerCase();
+                        return !q || p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
+                      })
+                      .slice(0, 60)
+                      .map(p => {
+                        const checked = formData.productIds.includes(p.id) || formData.productIds.includes(p.sku);
+                        return (
+                          <label
+                            key={p.id}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 10,
+                              padding: '7px 10px',
+                              borderBottom: '1px solid #f1f5f9',
+                              cursor: 'pointer',
+                              fontSize: '0.82rem',
+                              backgroundColor: checked ? '#f0fdf4' : 'transparent',
+                            }}
+                          >
+                            <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => {
+                                  setFormData(prev => ({
+                                    ...prev,
+                                    productIds: checked
+                                      ? prev.productIds.filter(x => x !== p.id && x !== p.sku)
+                                      : [...prev.productIds, p.id],
+                                  }));
+                                }}
+                              />
+                              <span style={{ fontWeight: 600, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {p.name}
+                              </span>
+                            </span>
+                            <span style={{ fontFamily: 'monospace', fontSize: '0.75rem', color: '#0f766e', flexShrink: 0 }}>
+                              {p.sku}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    {catalogProducts.length === 0 && (
+                      <div style={{ padding: 12, textAlign: 'center', color: '#64748b', fontSize: '0.8rem' }}>
+                        Đang tải danh sách sản phẩm...
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 

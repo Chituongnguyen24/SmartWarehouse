@@ -713,8 +713,12 @@ function NewReceipt({
                     <input
                       aria-label="Tìm sản phẩm"
                       type="search"
-                      placeholder="Tìm tương đối theo tên hoặc SKU (VD: thit heo, sua 1l...)"
-                      onFocus={() => { if (query.trim()) setShowSuggest(true); }}
+                      placeholder={
+                        onlyPrevious && visible.length > 0
+                          ? `Nhấn để chọn trong ${visible.length} sản phẩm của NCC hoặc nhập tên/SKU...`
+                          : 'Tìm tương đối theo tên hoặc SKU (VD: thit heo, sua 1l...)'
+                      }
+                      onFocus={() => { if (query.trim() || (onlyPrevious && visible.length > 0)) setShowSuggest(true); }}
                       onKeyDown={e => {
                         if (e.key === 'Escape') {
                           setShowSuggest(false);
@@ -729,7 +733,7 @@ function NewReceipt({
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
                     />
-                    {showSuggest && debouncedQuery.trim() && (
+                    {showSuggest && (debouncedQuery.trim() || (onlyPrevious && visible.length > 0)) && (
                       <div
                         role="listbox"
                         style={{
