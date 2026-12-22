@@ -837,31 +837,31 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
   }
 
   // 6. Báo giá đối tác vận chuyển 3PL (GHN / Ahamove)
-  // async get3plQuote(routeInfo: any): Promise<any[]> {
-  //   const distance = parseFloat(routeInfo.totalDistanceKm || '10');
-  //   const orderCount = routeInfo.orders?.length || 1;
+  async get3plQuote(routeInfo: any): Promise<any[]> {
+    const distance = parseFloat(routeInfo?.totalDistanceKm || '10');
+    const orderCount = routeInfo?.orders?.length || 1;
 
-  //   // GHN: Giao tiêu chuẩn
-  //   const ghnPrice = 15000 + distance * 4000 + orderCount * 5000;
+    // GHN: Giao tiêu chuẩn
+    const ghnPrice = 15000 + distance * 4000 + orderCount * 5000;
 
-  //   // Ahamove: Giao siêu tốc bảo quản nhiệt độ
-  //   const ahamovePrice = 25000 + distance * 6000 + orderCount * 5000;
+    // Ahamove: Giao siêu tốc bảo quản nhiệt độ
+    const ahamovePrice = 25000 + distance * 6000 + orderCount * 5000;
 
-  //   return [
-  //     {
-  //       provider: 'GHN',
-  //       name: 'Giao Hàng Nhanh',
-  //       serviceType: 'Chuẩn (1-2 ngày)',
-  //       price: Math.round(ghnPrice),
-  //       estimatedTime: '24-48 giờ',
-  //     },
-  //     {
-  //       provider: 'AHAMOVE',
-  //       name: 'Ahamove',
-  //       serviceType: 'Siêu Tốc (2-4 giờ)',
-  //       price: Math.round(ahamovePrice),
-  //       estimatedTime: '2-4 giờ',
-  //     },
-  //   ];
-  // }
+    return [
+      {
+        provider: 'GHN',
+        name: 'Giao Hàng Nhanh',
+        serviceType: 'Chuẩn (1-2 ngày)',
+        price: Math.round(ghnPrice),
+        estimatedTime: '24-48 giờ',
+      },
+      {
+        provider: 'AHAMOVE',
+        name: 'Ahamove',
+        serviceType: 'Siêu Tốc (2-4 giờ)',
+        price: Math.round(ahamovePrice),
+        estimatedTime: '2-4 giờ',
+      },
+    ];
+  }
 }
