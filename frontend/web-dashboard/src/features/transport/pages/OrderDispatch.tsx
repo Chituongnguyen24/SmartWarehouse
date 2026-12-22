@@ -1063,9 +1063,13 @@ export default function OrderDispatch() {
         if (Array.isArray(drvData) && drvData.length > 0) {
           const mappedDrivers = drvData.map((d: any) => {
             const rawVt = String(d.vehicleType || d.assignedZone || 'Xe Máy Thường').replace(/\s*\([^)]*\)/g, '').trim();
-            const isColdVehicle = /lạnh|mát|đông/i.test(rawVt);
-            const vCat = 'MOTORBIKE';
-            const vt = isColdVehicle ? 'Xe Máy Lạnh' : 'Xe Máy Thường';
+            const vCat = d.vehicleCategory || (/xe tải|truck/i.test(rawVt) ? 'TRUCK' : /bán tải|van/i.test(rawVt) ? 'VAN' : 'MOTORBIKE');
+            const vt =
+              vCat === 'MOTORBIKE'
+                ? /lạnh|mát|đông/i.test(rawVt)
+                  ? 'Xe Máy Lạnh'
+                  : 'Xe Máy Thường'
+                : rawVt;
             return {
               id: d.code || d.id,
               userId: d.id,
@@ -1074,8 +1078,8 @@ export default function OrderDispatch() {
               plate: d.licensePlate || '59-X1 000.00',
               type: vt,
               vehicleCategory: vCat,
-              maxCapacityKg: Number(d.maxCapacityKg || 30),
-              maxVolumeLiters: Number(d.maxVolumeLiters || 55),
+              maxCapacityKg: Number(d.maxCapacityKg || (vCat === 'TRUCK' ? 2500 : vCat === 'VAN' ? 1500 : 30)),
+              maxVolumeLiters: Number(d.maxVolumeLiters || (vCat === 'TRUCK' ? 6000 : vCat === 'VAN' ? 3000 : 55)),
               warehouseCode: d.warehouseCode || 'WH-006',
               warehouseName: d.warehouseCode === 'WH-006' ? 'Kho Gò Vấp' : `Kho ${d.warehouseCode || 'WH-006'}`,
               shift: d.shift || 'CA_SANG',
