@@ -323,7 +323,7 @@ export default function OrderDispatch() {
 
   // Pipeline Step filter
   const [activePipelineStep, setActivePipelineStep] = useState<
-    'ALL' | 'STEP_1_PICKING' | 'STEP_2_DISPATCH' | 'STEP_3_DELIVERING' | 'STEP_EXCEPTION' | 'STEP_COMPLETED'
+    'ALL' | 'STEP_1_PICKING' | 'STEP_2_DISPATCH' | 'STEP_WAITING_DELIVERY' | 'STEP_3_DELIVERING' | 'STEP_EXCEPTION' | 'STEP_COMPLETED'
   >('ALL');
 
   // Control Tower Map Collapse (default hidden on mobile or packing tab so orders are immediately visible)
@@ -2791,10 +2791,14 @@ export default function OrderDispatch() {
       o.status === 'PACKED'
     );
 
-  const isStep3 = (o: UnifiedOrder) =>
+  const isWaitingDelivery = (o: UnifiedOrder) =>
     !isStepException(o) && (
       o.status === 'READY_FOR_DELIVERY' ||
-      o.status === 'CONFIRMED' ||
+      o.status === 'CONFIRMED'
+    );
+
+  const isStep3 = (o: UnifiedOrder) =>
+    !isStepException(o) && (
       o.status === 'DELIVERING' ||
       o.status === 'SHIPPED'
     );
@@ -2808,6 +2812,7 @@ export default function OrderDispatch() {
   // Pipeline Counts based on scoped orders
   const step1Count = useMemo(() => whScopedOrders.filter(isStep1).length, [whScopedOrders]);
   const step2Count = useMemo(() => whScopedOrders.filter(isStep2).length, [whScopedOrders]);
+  const waitingDeliveryCount = useMemo(() => whScopedOrders.filter(isWaitingDelivery).length, [whScopedOrders]);
   const step3Count = useMemo(() => whScopedOrders.filter(isStep3).length, [whScopedOrders]);
   const completedCount = useMemo(() => whScopedOrders.filter(isStep4).length, [whScopedOrders]);
   const stepExceptionCount = useMemo(() => whScopedOrders.filter(isStepException).length, [whScopedOrders]);
@@ -2852,6 +2857,9 @@ export default function OrderDispatch() {
       }
       if (activePipelineStep === 'STEP_2_DISPATCH') {
         return isStep2(o);
+      }
+      if (activePipelineStep === 'STEP_WAITING_DELIVERY') {
+        return isWaitingDelivery(o);
       }
       if (activePipelineStep === 'STEP_3_DELIVERING') {
         return isStep3(o);
@@ -3690,9 +3698,10 @@ export default function OrderDispatch() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', marginBottom: '12px' }}>
         {[
           { key: 'STEP_2_DISPATCH', label: '1. Đã đóng gói / Chờ nhận', count: step2Count, color: '#b45309', bg: '#fffbeb', border: '#f59e0b', badgeBg: '#fef3c7', icon: <PackageCheck size={14} /> },
-          { key: 'STEP_3_DELIVERING', label: '2. Đang giao', count: step3Count, color: '#0369a1', bg: '#f0f9ff', border: '#0ea5e9', badgeBg: '#e0f2fe', icon: <Truck size={14} /> },
-          { key: 'STEP_COMPLETED', label: '3. Hoàn tất', count: completedCount, color: '#047857', bg: '#f0fdf4', border: '#10b981', badgeBg: '#dcfce7', icon: <CheckCircle2 size={14} /> },
-          { key: 'STEP_EXCEPTION', label: '4. Sự cố / Hoàn', count: stepExceptionCount, color: '#b91c1c', bg: '#fef2f2', border: '#ef4444', badgeBg: '#fee2e2', icon: <RotateCcw size={14} /> },
+          { key: 'STEP_WAITING_DELIVERY', label: '2. Chờ giao hàng', count: waitingDeliveryCount, color: '#c2410c', bg: '#fff7ed', border: '#fb923c', badgeBg: '#ffedd5', icon: <Clock size={14} /> },
+          { key: 'STEP_3_DELIVERING', label: '3. Đang giao', count: step3Count, color: '#0369a1', bg: '#f0f9ff', border: '#0ea5e9', badgeBg: '#e0f2fe', icon: <Truck size={14} /> },
+          { key: 'STEP_COMPLETED', label: '4. Hoàn tất', count: completedCount, color: '#047857', bg: '#f0fdf4', border: '#10b981', badgeBg: '#dcfce7', icon: <CheckCircle2 size={14} /> },
+          { key: 'STEP_EXCEPTION', label: '5. Sự cố / Hoàn', count: stepExceptionCount, color: '#b91c1c', bg: '#fef2f2', border: '#ef4444', badgeBg: '#fee2e2', icon: <RotateCcw size={14} /> },
         ].map(tab => {
           const isActive = activePipelineStep === tab.key;
           return (
