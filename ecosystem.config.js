@@ -12,6 +12,7 @@ const commonEnv = {
   DB_PASSWORD: process.env.DB_PASSWORD || 'postgres',
   JWT_SECRET: process.env.JWT_SECRET || 'ee20b6d5a12b988c1be1ee0d5b7931dd513080f001986f20eeab2df633a8ca5f',
   WAREHOUSE_INTERNAL_KEY: process.env.WAREHOUSE_INTERNAL_KEY || 'sfwms-internal-ec2-key-2026',
+  ENABLE_DEMO_ORDERS: process.env.ENABLE_DEMO_ORDERS || 'true',
   REDIS_HOST: process.env.REDIS_HOST || '127.0.0.1',
   REDIS_PORT: process.env.REDIS_PORT || 6379,
   RABBITMQ_HOST: process.env.RABBITMQ_HOST || '127.0.0.1',
