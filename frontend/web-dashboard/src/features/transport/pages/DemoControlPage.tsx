@@ -23,36 +23,86 @@ const randomPhone = () => {
   return `${p}${tail}`;
 };
 
-// Kho địa chỉ thật đa dạng tại Gò Vấp & các quận giáp ranh (Bình Thạnh, Q.12, Phú Nhuận, Tân Bình)
+// Kho địa chỉ thật đa dạng tại Gò Vấp & khu vực giáp ranh (Bình Thạnh, Phú Nhuận, Tân Bình)
+// Mỗi tuyến đường là một điểm giao riêng biệt để hạn chế tối đa trùng điểm giao khi tạo 8 đơn VRP
 const COLD_ADDRESS_POOL = [
-  { address: '18 Quang Trung, Phường 10, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8271, lng: 106.6785 },
-  { address: '242 Nguyễn Văn Lượng, Phường 17, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8364, lng: 106.6761 },
-  { address: '112 Dương Quảng Hàm, Phường 5, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8312, lng: 106.6889 },
-  { address: '67 Lê Văn Thọ, Phường 9, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8465, lng: 106.6521 },
-  { address: '25 Nguyễn Tư Giản, Phường 12, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8404, lng: 106.6442 },
-  { address: '215 Thống Nhất, Phường 11, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8442, lng: 106.6665 },
-  { address: '180 Nguyễn Oanh, Phường 17, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8385, lng: 106.6769 },
-  { address: '45 Phan Văn Trị, Phường 14, Bình Thạnh, Thành phố Hồ Chí Minh', lat: 10.8148, lng: 106.6952 },
-  { address: '120 Lê Quang Định, Phường 14, Bình Thạnh, Thành phố Hồ Chí Minh', lat: 10.8087, lng: 106.6924 },
-  { address: '234 Nơ Trang Long, Phường 12, Bình Thạnh, Thành phố Hồ Chí Minh', lat: 10.8165, lng: 106.6978 },
-  { address: '95 Nguyễn Xí, Phường 26, Bình Thạnh, Thành phố Hồ Chí Minh', lat: 10.8145, lng: 106.7072 },
-  { address: '156 Bạch Đằng, Phường 24, Bình Thạnh, Thành phố Hồ Chí Minh', lat: 10.8032, lng: 106.7035 },
+  // Trục chính & thương mại Gò Vấp
+  { street: 'Quang Trung', address: '18 Quang Trung, Phường 10, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8271, lng: 106.6785 },
+  { street: 'Dương Quảng Hàm', address: '112 Dương Quảng Hàm, Phường 5, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8312, lng: 106.6889 },
+  { street: 'Phan Văn Trị', address: '366 Phan Văn Trị, Phường 5, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8256, lng: 106.6884 },
+  { street: 'Nguyễn Văn Lượng', address: '242 Nguyễn Văn Lượng, Phường 17, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8364, lng: 106.6761 },
+  { street: 'Thống Nhất', address: '215 Thống Nhất, Phường 11, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8442, lng: 106.6665 },
+  { street: 'Nguyễn Oanh', address: '180 Nguyễn Oanh, Phường 17, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8385, lng: 106.6769 },
+  { street: 'Lê Đức Thọ', address: '350 Lê Đức Thọ, Phường 16, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8482, lng: 106.6705 },
+  // Đường dân cư & nhánh Gò Vấp
+  { street: 'Nguyễn Thái Sơn', address: '145 Nguyễn Thái Sơn, Phường 4, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8214, lng: 106.6852 },
+  { street: 'Nguyễn Văn Bảo', address: '52 Nguyễn Văn Bảo, Phường 4, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8225, lng: 106.6873 },
+  { street: 'Nguyễn Văn Nghi', address: '128 Nguyễn Văn Nghi, Phường 7, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8264, lng: 106.6816 },
+  { street: 'Lê Lợi', address: '64 Lê Lợi, Phường 4, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8238, lng: 106.6845 },
+  { street: 'Lê Lai', address: '89 Lê Lai, Phường 3, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8207, lng: 106.6821 },
+  { street: 'Phạm Ngũ Lão', address: '104 Phạm Ngũ Lão, Phường 4, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8246, lng: 106.6808 },
+  { street: 'Lê Hoàng Phái', address: '42 Lê Hoàng Phái, Phường 17, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8412, lng: 106.6788 },
+  { street: 'An Nhơn', address: '75 An Nhơn, Phường 17, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8435, lng: 106.6812 },
+  { street: 'Trần Thị Nghĩ', address: '28 Trần Thị Nghĩ, Phường 7, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8278, lng: 106.6839 },
+  { street: 'Hạnh Thông', address: '36 Hạnh Thông, Phường 3, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8219, lng: 106.6798 },
+  { street: 'Huỳnh Khương An', address: '48 Huỳnh Khương An, Phường 5, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8262, lng: 106.6897 },
+  // Đường số Gò Vấp
+  { street: 'Đường số 1', address: '24 Đường số 1, Phường 7, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8294, lng: 106.6824 },
+  { street: 'Đường số 4', address: '19 Đường số 4, Phường 16, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8461, lng: 106.6678 },
+  { street: 'Đường số 7', address: '33 Đường số 7, Phường 7, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8305, lng: 106.6811 },
+  { street: 'Đường số 20', address: '58 Đường số 20, Phường 5, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8336, lng: 106.6914 },
+  { street: 'Đường số 30', address: '41 Đường số 30, Phường 6, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8469, lng: 106.6825 },
+  // Giáp Bình Thạnh & Phú Nhuận / Tân Bình
+  { street: 'Phạm Văn Đồng', address: '310 Phạm Văn Đồng, Phường 1, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8189, lng: 106.6918 },
+  { street: 'Lê Quang Định', address: '120 Lê Quang Định, Phường 14, Bình Thạnh, Thành phố Hồ Chí Minh', lat: 10.8087, lng: 106.6924 },
+  { street: 'Nơ Trang Long', address: '234 Nơ Trang Long, Phường 12, Bình Thạnh, Thành phố Hồ Chí Minh', lat: 10.8165, lng: 106.6978 },
+  { street: 'Nguyễn Xí', address: '95 Nguyễn Xí, Phường 26, Bình Thạnh, Thành phố Hồ Chí Minh', lat: 10.8145, lng: 106.7072 },
+  { street: 'Bạch Đằng', address: '156 Bạch Đằng, Phường 24, Bình Thạnh, Thành phố Hồ Chí Minh', lat: 10.8032, lng: 106.7035 },
+  { street: 'Nguyên Hồng', address: '68 Nguyên Hồng, Phường 1, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8172, lng: 106.6892 },
+  { street: 'Thích Bửu Đăng', address: '44 Thích Bửu Đăng, Phường 1, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8161, lng: 106.6869 },
 ];
 
 const DRY_ADDRESS_POOL = [
-  { address: '350 Lê Đức Thọ, Phường 16, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8482, lng: 106.6705 },
-  { address: '310 Phạm Văn Chiêu, Phường 9, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8492, lng: 106.6543 },
-  { address: '148 Phan Huy Ích, Phường 12, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8315, lng: 106.6345 },
-  { address: '88 Nguyễn Văn Khối, Phường 11, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8432, lng: 106.6567 },
-  { address: '12 Tô Ký, Tân Chánh Hiệp, Quận 12, Thành phố Hồ Chí Minh', lat: 10.8612, lng: 106.6258 },
-  { address: '145 Nguyễn Ảnh Thủ, Hiệp Thành, Quận 12, Thành phố Hồ Chí Minh', lat: 10.8695, lng: 106.6312 },
-  { address: '72 Hà Huy Giáp, Thạnh Lộc, Quận 12, Thành phố Hồ Chí Minh', lat: 10.8638, lng: 106.6795 },
-  { address: '54 Lê Văn Khương, Hiệp Thành, Quận 12, Thành phố Hồ Chí Minh', lat: 10.8731, lng: 106.6485 },
-  { address: '89 Hoàng Văn Thụ, Phường 15, Phú Nhuận, Thành phố Hồ Chí Minh', lat: 10.7998, lng: 106.6762 },
-  { address: '165 Phan Đăng Lưu, Phường 1, Phú Nhuận, Thành phố Hồ Chí Minh', lat: 10.8024, lng: 106.6838 },
-  { address: '320 Nguyễn Kiệm, Phường 4, Phú Nhuận, Thành phố Hồ Chí Minh', lat: 10.8091, lng: 106.6782 },
-  { address: '45 Trường Chinh, Phường 12, Tân Bình, Thành phố Hồ Chí Minh', lat: 10.7925, lng: 106.6534 },
-  { address: '210 Cộng Hòa, Phường 12, Tân Bình, Thành phố Hồ Chí Minh', lat: 10.8012, lng: 106.6515 },
+  // Đường dân cư & nhánh Gò Vấp
+  { street: 'Lê Văn Thọ', address: '67 Lê Văn Thọ, Phường 9, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8465, lng: 106.6521 },
+  { street: 'Phạm Văn Chiêu', address: '310 Phạm Văn Chiêu, Phường 9, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8492, lng: 106.6543 },
+  { street: 'Cây Trâm', address: '132 Cây Trâm, Phường 9, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8438, lng: 106.6572 },
+  { street: 'Nguyễn Văn Khối', address: '88 Nguyễn Văn Khối, Phường 11, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8432, lng: 106.6567 },
+  { street: 'Phan Huy Ích', address: '148 Phan Huy Ích, Phường 12, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8315, lng: 106.6345 },
+  { street: 'Bùi Quang Là', address: '76 Bùi Quang Là, Phường 12, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8369, lng: 106.6388 },
+  { street: 'Nguyễn Tư Giản', address: '25 Nguyễn Tư Giản, Phường 12, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8404, lng: 106.6442 },
+  { street: 'Phạm Văn Bạch', address: '115 Phạm Văn Bạch, Phường 12, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8274, lng: 106.6426 },
+  { street: 'Tân Sơn', address: '204 Tân Sơn, Phường 12, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8295, lng: 106.6472 },
+  { street: 'Nguyễn Duy Cung', address: '54 Nguyễn Duy Cung, Phường 12, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8388, lng: 106.6458 },
+  { street: 'Huỳnh Văn Nghệ', address: '62 Huỳnh Văn Nghệ, Phường 12, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8334, lng: 106.6367 },
+  { street: 'Tô Ngọc Vân', address: '91 Tô Ngọc Vân, Phường 15, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8548, lng: 106.6728 },
+  { street: 'Phạm Huy Thông', address: '38 Phạm Huy Thông, Phường 17, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8452, lng: 106.6774 },
+  { street: 'Nguyễn Văn Công', address: '175 Nguyễn Văn Công, Phường 3, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8186, lng: 106.6754 },
+  { street: 'Nguyễn Văn Dung', address: '49 Nguyễn Văn Dung, Phường 6, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8489, lng: 106.6801 },
+  { street: 'Nguyễn Huy Điển', address: '27 Nguyễn Huy Điển, Phường 7, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8318, lng: 106.6795 },
+  { street: 'Thông Tây Hội', address: '84 Thông Tây Hội, Phường 10, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8352, lng: 106.6661 },
+  { street: 'An Hội', address: '46 An Hội, Phường 13, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8512, lng: 106.6624 },
+  { street: 'Đỗ Thúc Tịnh', address: '59 Đỗ Thúc Tịnh, Phường 12, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8371, lng: 106.6498 },
+  { street: 'Lê Thị Hồng', address: '72 Lê Thị Hồng, Phường 17, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8361, lng: 106.6804 },
+  { street: 'Trần Bá Giao', address: '88 Trần Bá Giao, Phường 5, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8322, lng: 106.6932 },
+  { street: 'Lương Ngọc Quyến', address: '63 Lương Ngọc Quyến, Phường 5, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8241, lng: 106.6928 },
+  // Đường số Gò Vấp
+  { street: 'Đường số 8', address: '44 Đường số 8, Phường 11, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8396, lng: 106.6628 },
+  { street: 'Đường số 9', address: '51 Đường số 9, Phường 9, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8449, lng: 106.6548 },
+  { street: 'Đường số 11', address: '65 Đường số 11, Phường 11, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8378, lng: 106.6609 },
+  { street: 'Đường số 14', address: '37 Đường số 14, Phường 8, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8415, lng: 106.6502 },
+  { street: 'Đường số 19', address: '29 Đường số 19, Phường 8, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8428, lng: 106.6517 },
+  { street: 'Đường số 21', address: '74 Đường số 21, Phường 8, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8439, lng: 106.6486 },
+  { street: 'Đường số 51', address: '82 Đường số 51, Phường 14, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8487, lng: 106.6475 },
+  { street: 'Đường số 59', address: '96 Đường số 59, Phường 14, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8524, lng: 106.6461 },
+  // Giáp Tân Bình / Phú Nhuận
+  { street: 'Nguyễn Kiệm', address: '320 Nguyễn Kiệm, Phường 4, Phú Nhuận, Thành phố Hồ Chí Minh', lat: 10.8091, lng: 106.6782 },
+  { street: 'Hoàng Minh Giám', address: '78 Hoàng Minh Giám, Phường 9, Phú Nhuận, Thành phố Hồ Chí Minh', lat: 10.8118, lng: 106.6746 },
+  { street: 'Hoàng Hoa Thám', address: '112 Hoàng Hoa Thám, Phường 7, Bình Thạnh, Thành phố Hồ Chí Minh', lat: 10.8084, lng: 106.6881 },
+  { street: 'Phùng Văn Cung', address: '94 Phùng Văn Cung, Phường 2, Phú Nhuận, Thành phố Hồ Chí Minh', lat: 10.8009, lng: 106.6844 },
+  { street: 'Thiên Hộ Dương', address: '35 Thiên Hộ Dương, Phường 1, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8153, lng: 106.6857 },
+  { street: 'Nguyễn Thượng Hiền', address: '142 Nguyễn Thượng Hiền, Phường 1, Gò Vấp, Thành phố Hồ Chí Minh', lat: 10.8169, lng: 106.6836 },
+  { street: 'Trần Bình Trọng', address: '86 Trần Bình Trọng, Phường 5, Bình Thạnh, Thành phố Hồ Chí Minh', lat: 10.8126, lng: 106.6904 },
 ];
 
 const shuffleArray = <T,>(arr: T[]): T[] => {
@@ -120,6 +170,18 @@ export const DemoControlPage: React.FC = () => {
           .map((o: any) => String(o.destination || '').trim().toLowerCase())
           .filter(Boolean)
       );
+      // Ghi nhận thêm tên đường đang có đơn chưa hoàn tất để hạn chế trùng điểm giao / tuyến đường
+      const activeDestStrings = existingObList
+        .filter((o: any) => !['CANCELLED', 'DELIVERED', 'COMPLETED', 'FAILED_DELIVERY'].includes(String(o.status || '').toUpperCase()))
+        .map((o: any) => String(o.destination || '').trim().toLowerCase())
+        .filter(Boolean);
+      const usedStreets = new Set<string>();
+      [...COLD_ADDRESS_POOL, ...DRY_ADDRESS_POOL].forEach((stop) => {
+        const streetLower = stop.street.toLowerCase();
+        if (activeDestStrings.some((dest: string) => dest.includes(streetLower))) {
+          usedStreets.add(streetLower);
+        }
+      });
       const lots = Array.isArray(lotsRaw) ? lotsRaw : (lotsRaw?.items || lotsRaw?.data || []);
       const prods = Array.isArray(prodRaw) ? prodRaw : (prodRaw?.items || prodRaw?.products || prodRaw?.data || []);
 
@@ -187,9 +249,24 @@ export const DemoControlPage: React.FC = () => {
       }
 
       const pickDistinctStops = (pool: typeof COLD_ADDRESS_POOL, fleet: 'COLD' | 'DRY', n: number) => {
-        const unused = shuffleArray(pool.filter(s => !usedAddresses.has(s.address.toLowerCase())));
-        const fallback = shuffleArray(pool.filter(s => usedAddresses.has(s.address.toLowerCase())));
-        return [...unused, ...fallback].slice(0, n).map(s => ({ fleet, ...s }));
+        // Ưu tiên tuyệt đối: chưa trùng địa chỉ và chưa trùng tuyến đường đang giao/chờ giao
+        const tier1 = shuffleArray(
+          pool.filter((s) => !usedAddresses.has(s.address.toLowerCase()) && !usedStreets.has(s.street.toLowerCase())),
+        );
+        // Cấp 2: chưa trùng tuyến đường trong batch hiện tại (có thể đã từng giao trong ngày)
+        const tier2 = shuffleArray(
+          pool.filter((s) => usedAddresses.has(s.address.toLowerCase()) && !usedStreets.has(s.street.toLowerCase())),
+        );
+        // Cấp 3: fallback nếu toàn bộ tuyến đường trong pool đều đang active
+        const tier3 = shuffleArray(
+          pool.filter((s) => usedStreets.has(s.street.toLowerCase())),
+        );
+        const picked = [...tier1, ...tier2, ...tier3].slice(0, n);
+        picked.forEach((s) => {
+          usedAddresses.add(s.address.toLowerCase());
+          usedStreets.add(s.street.toLowerCase());
+        });
+        return picked.map((s) => ({ fleet, ...s }));
       };
 
       const stopsToCreate =
@@ -378,7 +455,7 @@ export const DemoControlPage: React.FC = () => {
             <Truck size={18} color="#059669" /> Demo Đợt VRP (8 đơn: 4 Lạnh + 4 Khô)
           </div>
           <p style={{ margin: 0, fontSize: '0.82rem', color: '#64748b', lineHeight: 1.45 }}>
-            Tạo 8 đơn <b>PACKED</b> quanh Gò Vấp &amp; các quận giáp ranh (Bình Thạnh, Q.12, Phú Nhuận, Tân Bình) để biểu diễn <b>Clarke-Wright Savings</b> và <b>tách đội xe lạnh/thường</b>.
+            Tạo 8 đơn <b>PACKED</b> phân bổ trên các tuyến đường Gò Vấp &amp; giáp ranh (Bình Thạnh, Phú Nhuận, Tân Bình) — hạn chế trùng điểm giao — để biểu diễn <b>Clarke-Wright Savings</b> và <b>tách đội xe lạnh/thường</b>.
           </p>
           <button
             type="button"
