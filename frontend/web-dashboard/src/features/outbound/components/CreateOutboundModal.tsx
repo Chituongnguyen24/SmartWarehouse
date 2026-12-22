@@ -173,7 +173,7 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
     async function load() {
       const map:Record<string,number> = {};
       for (const chunk of chunks) {
-        const res = await fetch(getApiHost(3011) + '/internal/inventory/warehouse-stock?skus=' +
+        const res = await fetch(getApiHost(3011) + '/inventory/warehouse-stock?skus=' +
           encodeURIComponent(chunk.join(',')), {signal:abort.signal});
         if (!res.ok) throw new Error('Chưa tải được tồn khả dụng.');
         Object.assign(map,(await res.json())[warehouseCode] || {});

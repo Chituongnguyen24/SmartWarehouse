@@ -139,7 +139,7 @@ export const DemoControlPage: React.FC = () => {
         const chunk = allSkus.slice(i, i + 120);
         if (chunk.length === 0) continue;
         const sRes = await fetch(
-          `${getApiHost(3011)}/internal/inventory/warehouse-stock?skus=${encodeURIComponent(chunk.join(','))}`,
+          `${getApiHost(3011)}/inventory/warehouse-stock?skus=${encodeURIComponent(chunk.join(','))}`,
         );
         if (sRes.ok) {
           const sData = await sRes.json();
