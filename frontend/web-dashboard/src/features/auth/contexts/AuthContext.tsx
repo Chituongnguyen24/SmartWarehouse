@@ -82,6 +82,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           localStorage.removeItem('auth-token');
           return null;
         }
+        if (parsed.name) {
+          parsed.name = parsed.name.replace(/\s*\([^)]*\)\s*$/, '').trim();
+        }
         applyTheme(parsed.role);
         return parsed;
       }
@@ -139,7 +142,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const authUser: AuthUser = {
       id: data.user.id,
-      name: data.user.name,
+      name: String(data.user.name || '').replace(/\s*\([^)]*\)\s*$/, '').trim(),
       email: data.user.email,
       role: data.user.role as UserRole,
       phone: data.user.phone,
