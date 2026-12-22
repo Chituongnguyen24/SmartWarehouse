@@ -63,8 +63,8 @@ export function checkLine(line: DraftLine, product: CatalogProduct | undefined, 
   if (!product) return 'SKU không có trong danh mục.';
   if (!/^\d+$/.test(line.quantity) || +line.quantity <= 0)
     return 'Số lượng phải là số nguyên dương (>= 1), không nhập số thập phân.';
-  if (+line.quantity > 999999)
-    return 'Số lượng một dòng tối đa 999.999.';
+  if (+line.quantity > 1000)
+    return 'Số lượng một dòng tối đa 1.000.';
   if ((purchase && !(+line.price > 0)) || (line.price && !/^\d+$/.test(line.price)))
     return 'Đơn giá phải lớn hơn 0 và là số nguyên dương.';
   if (line.price && +line.price > 1000000000)

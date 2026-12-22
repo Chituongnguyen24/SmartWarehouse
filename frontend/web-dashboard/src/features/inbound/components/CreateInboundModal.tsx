@@ -548,6 +548,11 @@ function NewReceipt({
                       setReference('');
                       setInvoiceDate('');
                       setDeliveryNote('');
+                      changeRows([]);
+                      setQuery('');
+                      setShowSuggest(false);
+                      setFile('');
+                      setError('');
                     }}
                   >
                     <option value="">Chọn nhà cung cấp</option>
@@ -869,7 +874,7 @@ function NewReceipt({
                               type="number"
                               required
                               min="1"
-                              max="999999999999"
+                              max="1000"
                               step="1"
                               placeholder="VD: 10"
                               value={r.quantity}

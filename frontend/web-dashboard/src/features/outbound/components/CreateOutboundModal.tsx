@@ -863,6 +863,9 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                     onChange={e => {
                       const id = e.target.value;
                       setSelectedSupplierId(id);
+                      setItems([{ sku: '', productName: '', unit: '', requestedQuantity: 1, unitPrice: 0 }]);
+                      setActiveSearch(null);
+                      setSearchQuery('');
                       const sup = suppliers.find(s => s.id === id);
                       if (sup) {
                         setRequesterName(sup.name || '');
@@ -1365,8 +1368,9 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                               <input
                                 type="number"
                                 min={1}
+                                max={1000}
                                 value={it.requestedQuantity}
-                                onChange={e => handleItemFieldChange(idx, 'requestedQuantity', parseInt(e.target.value, 10) || 1)}
+                                onChange={e => handleItemFieldChange(idx, 'requestedQuantity', Math.min(1000, Math.max(1, parseInt(e.target.value, 10) || 1)))}
                                 style={{ 
                                   width: '65px', padding: '6px 4px', borderRadius: '6px', 
                                   border: isShortage ? '2px solid #ef4444' : '1px solid #cbd5e1', 
