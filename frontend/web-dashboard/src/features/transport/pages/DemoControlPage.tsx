@@ -275,13 +275,20 @@ export const DemoControlPage: React.FC = () => {
         }
 
         // 2. Mark all items picked & transition PICKING -> PACKING / PACKED
-        const confirmPickRes = await fetch(`${getApiHost(3007)}/outbound-orders/${obOrder.id}/confirm-picking`, {
+        let confirmPickRes = await fetch(`${getApiHost(3007)}/outbound-orders/${obOrder.id}/confirm-picking`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         });
+        if (confirmPickRes.status === 503 || confirmPickRes.status === 429) {
+          await new Promise((r) => setTimeout(r, 600));
+          confirmPickRes = await fetch(`${getApiHost(3007)}/outbound-orders/${obOrder.id}/confirm-picking`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          });
+        }
         if (!confirmPickRes.ok) {
           const err = await confirmPickRes.json().catch(() => ({}));
-          throw new Error(err?.message || 'Không xác nhận soạn xong được');
+          throw new Error(err?.message || `Không xác nhận soạn xong được (HTTP ${confirmPickRes.status})`);
         }
         const confirmedOrder = await confirmPickRes.json().catch(() => null);
 
