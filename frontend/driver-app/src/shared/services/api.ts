@@ -342,27 +342,31 @@ export const driverApi = {
         } catch (e) {}
       }
 
-      // 5. Broadcast to Order Gateway Socket (:3004) so Web Dashboard hears it immediately
-      fetch(`${API_CONFIG.ORDER_SERVICE}/orders/broadcast`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          event: 'order_status_updated',
-          payload: {
-            id: orderId,
-            orderCode: rawId,
-            cleanId,
-            status: targetStatus,
-            podPhotoUrl: extraPayload?.podPhotoUrl,
-            failureReason: extraPayload?.failureReason,
-            failurePhotoUrl: extraPayload?.failurePhotoUrl,
-            assignedDriverId: extraPayload?.driverId,
-            assignedDriverName: extraPayload?.driverName,
-            assignedDriverPhone: extraPayload?.driverPhone,
-            assignedDriverPlate: extraPayload?.driverPlate,
-          },
-        }),
-      }).catch(() => {});
+      // 5. Broadcast to Order Gateway Socket (:3004) only when backend update succeeded
+      if (response && response.ok) {
+        fetch(`${API_CONFIG.ORDER_SERVICE}/orders/broadcast`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            event: 'order_status_updated',
+            payload: {
+              id: orderId,
+              orderCode: rawId,
+              cleanId,
+              status: targetStatus,
+              podPhotoUrl: extraPayload?.podPhotoUrl,
+              failureReason: extraPayload?.failureReason,
+              failurePhotoUrl: extraPayload?.failurePhotoUrl,
+              assignedDriverId: extraPayload?.driverId,
+              assignedDriverName: extraPayload?.driverName,
+              assignedDriverPhone: extraPayload?.driverPhone,
+              assignedDriverPlate: extraPayload?.driverPlate,
+            },
+          }),
+        }).catch(() => {});
+        return true;
+      }
+      return false;
 
       clearTimeout(timeoutId);
       return response ? response.ok : true;

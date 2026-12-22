@@ -338,8 +338,8 @@ export const Dashboard: React.FC = () => {
       setAlertCount(alerts);
       setUrgentFefo(fefoList.sort((a, b) => b.fefoScore - a.fefoScore).slice(0, 5));
 
-      // 4. Fetch Outbound Orders (Live Wave Picking)
-      const obRes = await fetch(`${getApiHost(3007)}/outbound-orders?warehouseCode=${whCode}&limit=30`);
+      // 4. Fetch Outbound Orders (Live Wave Picking & Fleet Stats)
+      const obRes = await fetch(`${getApiHost(3007)}/outbound-orders?warehouseCode=${whCode}&limit=500`);
       if (obRes.ok) {
         const obData = await obRes.json();
         setOutboundOrders(Array.isArray(obData) ? obData : []);
@@ -1163,27 +1163,56 @@ export const Dashboard: React.FC = () => {
             </div>
 
             {/* Fleet Mini Metrics */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', textAlign: 'center' }}>
-              <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderTop: '2px solid #0284c7', borderRadius: '6px', padding: '10px 6px' }}>
-                <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em' }}>Đang Giao</div>
-                <div style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', marginTop: '3px', fontVariantNumeric: 'tabular-nums' }}>8 xe</div>
-              </div>
+            {(() => {
+              const deliveringOrders = outboundOrders.filter((o: any) =>
+                ['SHIPPED', 'DELIVERING', 'IN_TRANSIT'].includes(String(o?.status || '').toUpperCase()),
+              );
+              const activeVehicles = new Set(
+                deliveringOrders
+                  .map((o: any) => o.assignedDriverId || o.assignedDriverName)
+                  .filter(Boolean),
+              ).size;
+              const deliveredCount = outboundOrders.filter((o: any) =>
+                ['DELIVERED', 'COMPLETED'].includes(String(o?.status || '').toUpperCase()),
+              ).length;
+              const failedCount = outboundOrders.filter((o: any) => {
+                const st = String(o?.status || '').toUpperCase();
+                return ['FAILED_DELIVERY', 'RETURN_TO_WAREHOUSE'].includes(st) || (st === 'CANCELLED' && Boolean(o?.failureReason));
+              }).length;
+              const finishedTotal = deliveredCount + failedCount;
+              const successRate =
+                finishedTotal > 0 ? `${((deliveredCount / finishedTotal) * 100).toFixed(1)}%` : '0%';
 
-              <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderTop: '2px solid #059669', borderRadius: '6px', padding: '10px 6px' }}>
-                <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em' }}>Thùng Lạnh</div>
-                <div style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', marginTop: '3px', fontVariantNumeric: 'tabular-nums' }}>3.2°C</div>
-              </div>
+              return (
+                <>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '10px', textAlign: 'center' }}>
+                    <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderTop: '2px solid #0284c7', borderRadius: '6px', padding: '10px 6px' }}>
+                      <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em' }}>Đang Giao</div>
+                      <div style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', marginTop: '3px', fontVariantNumeric: 'tabular-nums' }}>{activeVehicles} xe</div>
+                    </div>
 
-              <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderTop: '2px solid #6366f1', borderRadius: '6px', padding: '10px 6px' }}>
-                <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em' }}>Đúng Hẹn</div>
-                <div style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', marginTop: '3px', fontVariantNumeric: 'tabular-nums' }}>98.6%</div>
-              </div>
-            </div>
+                    <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderTop: '2px solid #059669', borderRadius: '6px', padding: '10px 6px' }}>
+                      <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em' }}>Tỉ Lệ Giao Thành Công</div>
+                      <div style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', marginTop: '3px', fontVariantNumeric: 'tabular-nums' }}>{successRate}</div>
+                      {finishedTotal > 0 && (
+                        <div style={{ fontSize: '10.5px', color: '#64748b', marginTop: '2px' }}>
+                          {deliveredCount}/{finishedTotal} đơn
+                        </div>
+                      )}
+                    </div>
+                  </div>
 
-            <div style={{ marginTop: '12px', fontSize: '11.5px', color: '#166534', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '6px', padding: '7px 10px', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 500 }}>
-              <ShieldCheck size={15} color="#16a34a" style={{ flexShrink: 0 }} />
-              <span>Đội xe đang vận hành ổn định, nhiệt độ thùng lạnh đạt chuẩn.</span>
-            </div>
+                  <div style={{ marginTop: '12px', fontSize: '11.5px', color: '#166534', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '6px', padding: '7px 10px', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 500 }}>
+                    <ShieldCheck size={15} color="#16a34a" style={{ flexShrink: 0 }} />
+                    <span>
+                      {activeVehicles > 0
+                        ? `Đang có ${activeVehicles} xe giao hàng trên lộ trình (${deliveringOrders.length} đơn đang giao).`
+                        : 'Đội xe đang sẵn sàng điều phối giao hàng.'}
+                    </span>
+                  </div>
+                </>
+              );
+            })()}
           </div>
 
         </div>

@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { io } from 'socket.io-client';
 import {
   Receipt,
   Calendar,
@@ -416,7 +417,10 @@ export const CodReconciliation: React.FC = () => {
             const isCod = String(ob.paymentMethod || 'cod').toLowerCase() === 'cod' && ob.paymentStatus !== 'PAID';
             const amt = isCod ? Number(ob.totalAmount || 0) : 0;
 
-            const completedDate = (ob.updatedAt || ob.createdAt || '').slice(0, 10);
+            const rawTime = ob.updatedAt || ob.createdAt;
+            const completedDate = rawTime
+              ? new Date(new Date(rawTime).getTime() + 7 * 3600000).toISOString().slice(0, 10)
+              : '';
             if (startDate && completedDate && completedDate < startDate) return;
             if (endDate && completedDate && completedDate > endDate) return;
 
@@ -607,6 +611,41 @@ export const CodReconciliation: React.FC = () => {
     }, 10000);
     return () => clearInterval(timer);
   }, [fetchReportData]);
+
+  // Real-time WebSocket listener for instant COD updates when driver delivers or submits cash
+  const fetchReportRef = useRef(fetchReportData);
+  useEffect(() => {
+    fetchReportRef.current = fetchReportData;
+  }, [fetchReportData]);
+
+  useEffect(() => {
+    const socket = io(getApiHost(3004), {
+      transports: ['websocket', 'polling'],
+      reconnectionAttempts: 20,
+      reconnectionDelay: 1000,
+    });
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const handleSync = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        fetchReportRef.current(false);
+      }, 200);
+    };
+    socket.on('order_status_updated', handleSync);
+    socket.on('order_delivered', handleSync);
+    socket.on('cod_settled', handleSync);
+    socket.on('cod_submitted', handleSync);
+    socket.on('driver_cod_submitted', handleSync);
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      socket.off('order_status_updated', handleSync);
+      socket.off('order_delivered', handleSync);
+      socket.off('cod_settled', handleSync);
+      socket.off('cod_submitted', handleSync);
+      socket.off('driver_cod_submitted', handleSync);
+      socket.disconnect();
+    };
+  }, []);
 
   // ── 5. Filtering Detailed Orders ──
   const filteredOrders = useMemo(() => {

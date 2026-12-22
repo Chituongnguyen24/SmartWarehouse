@@ -113,7 +113,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ mode, onSwitchMode, onSe
   useEffect(() => {
     let mounted = true;
     storageHelper.getItem(loadedStorageKey).then((raw) => {
-      if (!mounted || !raw) return;
+      if (!mounted) return;
+      if (!raw) {
+        setLoadedTaskIds({});
+        loadedTaskIdsRef.current = {};
+        return;
+      }
       try {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
@@ -125,7 +130,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ mode, onSwitchMode, onSe
       }
     });
     storageHelper.getItem(pendingUnloadStorageKey).then((raw) => {
-      if (!mounted || !raw) return;
+      if (!mounted) return;
+      if (!raw) {
+        setPendingUnloadOrders([]);
+        return;
+      }
       try {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
@@ -145,9 +154,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ mode, onSwitchMode, onSe
   const [scanError, setScanError] = useState<string | null>(null);
   const scanLockedRef = useRef<boolean>(false);
   const prevAssignedMapRef = useRef<Map<string, { orderCode: string; customerName?: string }>>(new Map());
+  const prevAssignedDriverIdRef = useRef<string | null>(null);
+  const scanModalTaskRef = useRef<DeliveryTask | null>(null);
+  useEffect(() => {
+    scanModalTaskRef.current = scanModalTask;
+  }, [scanModalTask]);
 
   // Tự động đồng bộ khi đơn trong Chờ nhận bị hủy hoặc thu hồi khỏi chuyến
   useEffect(() => {
+    const currentDriverId = driverProfile?.id || null;
+
+    // Nếu vừa đăng nhập hoặc đổi tài khoản tài xế, reset baseline Chờ nhận của tài xế đó (không báo hủy nhầm)
+    if (!currentDriverId || prevAssignedDriverIdRef.current !== currentDriverId) {
+      const initMap = new Map<string, { orderCode: string; customerName?: string }>();
+      assignedTasks.forEach(t => initMap.set(t.id, { orderCode: t.orderCode, customerName: t.customerName }));
+      prevAssignedMapRef.current = initMap;
+      prevAssignedDriverIdRef.current = currentDriverId;
+      return;
+    }
+
     const curIds = new Set(assignedTasks.map(t => t.id));
     const movedIds = new Set([
       ...inTransitTasks.map(t => t.id),
@@ -201,7 +226,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ mode, onSwitchMode, onSe
         return changed ? next : prev;
       });
 
-      if (scanModalTask && removedIds.includes(scanModalTask.id)) {
+      if (scanModalTaskRef.current && removedIds.includes(scanModalTaskRef.current.id)) {
         setScanModalTask(null);
       }
 
@@ -222,7 +247,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ mode, onSwitchMode, onSe
     const nextMap = new Map<string, { orderCode: string; customerName?: string }>();
     assignedTasks.forEach(t => nextMap.set(t.id, { orderCode: t.orderCode, customerName: t.customerName }));
     prevAssignedMapRef.current = nextMap;
-  }, [assignedTasks, inTransitTasks, deliveredTasks, failedTasks, nextWaveTasks, loadedStorageKey, pendingUnloadStorageKey, scanModalTask]);
+  }, [assignedTasks, inTransitTasks, deliveredTasks, failedTasks, nextWaveTasks, loadedStorageKey, pendingUnloadStorageKey, driverProfile?.id]);
 
   const handleConfirmUnloadCancelled = async (orderId: string) => {
     setPendingUnloadOrders(prev => {
@@ -238,6 +263,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ mode, onSwitchMode, onSe
 
   const handleOpenLoadScanner = async (task: DeliveryTask) => {
     if (loadedTaskIds[task.id]) return;
+    if (inTransitTasks.length > 0) {
+      Alert.alert(
+        'Đang có chuyến giao hàng',
+        `Bạn vẫn còn ${inTransitTasks.length} đơn đang giao chưa hoàn tất. Vui lòng giao xong chuyến hiện tại trước khi xếp hàng chuyến chờ giao lên xe!`,
+      );
+      return;
+    }
     setScanError(null);
     scanLockedRef.current = false;
     if (Platform.OS !== 'web' && !cameraPermission?.granted) {
@@ -285,11 +317,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ mode, onSwitchMode, onSe
     await storageHelper.saveItem(loadedStorageKey, JSON.stringify(nextLoaded));
   };
 
+  const hasActiveInTransit = inTransitTasks.length > 0;
   const allPendingLoaded =
     assignedTasks.length > 0 && assignedTasks.every((t) => Boolean(loadedTaskIds[t.id]));
-  const canStartDelivery = allPendingLoaded && pendingUnloadOrders.length === 0;
+  const canStartDelivery = allPendingLoaded && pendingUnloadOrders.length === 0 && !hasActiveInTransit;
 
   const handleStartBatchDeliveryAfterLoad = async () => {
+    if (hasActiveInTransit) {
+      Alert.alert(
+        'Đang có chuyến giao hàng',
+        `Bạn vẫn còn ${inTransitTasks.length} đơn đang giao chưa hoàn tất. Vui lòng giao xong chuyến hiện tại trước khi bắt đầu chuyến mới!`,
+      );
+      return;
+    }
     if (pendingUnloadOrders.length > 0) {
       Alert.alert(
         'Chưa gỡ hàng đã hủy',
@@ -736,6 +776,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ mode, onSwitchMode, onSe
                 </View>
               ) : (
                 <>
+                  {activeTab === 'PENDING' && hasActiveInTransit && (
+                    <View style={{ backgroundColor: '#fff7ed', borderWidth: 1.5, borderColor: '#fdba74', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 10, flexDirection: 'row', alignItems: 'center' }}>
+                      <AlertTriangle size={16} color="#ea580c" style={{ marginRight: 8 }} />
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: '#9a3412', flex: 1 }}>
+                        Bạn đang có {inTransitTasks.length} đơn đang giao. Phải hoàn tất chuyến đang giao trước khi xếp hàng chuyến chờ giao lên xe.
+                      </Text>
+                    </View>
+                  )}
                   {activeTab === 'PENDING' && (
                 <View style={{ backgroundColor: '#fffbeb', borderWidth: 1, borderColor: '#fde68a', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, marginBottom: 10 }}>
                   <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#92400e', textAlign: 'center' }}>
@@ -752,6 +800,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ mode, onSwitchMode, onSe
                     key={t.id}
                     task={t}
                     isLoaded={Boolean(loadedTaskIds[t.id])}
+                    hasActiveDelivery={hasActiveInTransit}
                     pendingUnloadedCount={assignedTasks.length}
                     onMarkLoaded={() => handleOpenLoadScanner(t)}
                     onPress={() => onSelectTask(t)}
@@ -858,7 +907,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ mode, onSwitchMode, onSe
                   >
                     <Navigation size={15} color={canStartDelivery ? '#ffffff' : '#64748b'} style={{ marginRight: 6 }} />
                     <Text style={{ fontSize: 13.5, fontWeight: '800', color: canStartDelivery ? '#ffffff' : '#64748b' }}>
-                      {pendingUnloadOrders.length > 0
+                      {hasActiveInTransit
+                        ? `Cần giao xong ${inTransitTasks.length} đơn đang giao`
+                        : pendingUnloadOrders.length > 0
                         ? `Cần gỡ ${pendingUnloadOrders.length} đơn đã hủy khỏi xe`
                         : allPendingLoaded
                         ? 'Bắt đầu giao'

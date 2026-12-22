@@ -689,7 +689,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
         (primary.status === 'PICKING' && (await manager.findBy(OutboundOrderItem,{outboundOrderId:primary.id})).some(i => i.pickedQuantity > 0));
       if (returned) {
         primary.items = await manager.findBy(OutboundOrderItem, { outboundOrderId: primary.id });
-        if (!await this.createReturnInboundOrder(primary)) throw new ConflictException('Không tạo được phiếu hàng hoàn.');
+        if (!await this.createReturnInboundOrder(primary, true)) throw new ConflictException('Không tạo được phiếu hàng hoàn.');
       } else {
         if (!picked && !['PENDING', 'PROCESSING', 'WAITING_TRANSFER'].includes(primary.status))
           throw new ConflictException('Phiếu xuất đã đóng gói hoặc bàn giao.');
@@ -704,7 +704,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       }
       for (const job of jobs) {
         if (returned && job !== primary) continue;
-        if (picked && job === primary) job.notes = '[PUTAWAY] ' + (job.notes || '');
+        if (picked && !returned && job === primary) job.notes = '[PUTAWAY] ' + (job.notes || '');
         job.status = 'CANCELLED';
         await manager.save(OutboundOrder, job);
       }
@@ -1080,6 +1080,10 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     if (status === 'PICKED') status = 'PACKING';
     if (status === 'CONFIRMED' && !order.confirmedAt)
       throw new ConflictException('Dùng thao tác xác nhận xuất kho.');
+    const shouldAutoPostOnDeliver = status === 'DELIVERED' && Boolean(order.reservationId) && !order.confirmedAt;
+    if (shouldAutoPostOnDeliver) {
+      await this.processOrderInventoryDeduction(order).catch(() => {});
+    }
     if (status) order.status = status;
 
     if (extraBody) {
@@ -1115,6 +1119,11 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     }
 
     const saved = await this.saveActive(order);
+    if (shouldAutoPostOnDeliver) {
+      const confirmedAt = new Date();
+      await this.orderRepository.update(saved.id, { confirmedAt }).catch(() => {});
+      saved.confirmedAt = confirmedAt;
+    }
     
     // Map outbound status to customer order status
     const mapped = 
@@ -1177,7 +1186,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     return saved;
   }
 
-  async createReturnInboundOrder(order: OutboundOrder): Promise<any> {
+  async createReturnInboundOrder(order: OutboundOrder, inTransaction = false): Promise<any> {
     try {
       const returnOrderCode = `RET-${order.orderCode.replace(/^RET-/, '')}`;
       const payload = {
@@ -1195,7 +1204,9 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
           productName: item.productName || item.sku,
           expectedQuantity: Number(item.pickedQuantity || item.requestedQuantity),
           unit: item.unit,
-
+          batchNumber: item.lotCode || undefined,
+          lotCode: item.lotCode || undefined,
+          expiryDate: item.expiryDate ? new Date(item.expiryDate).toISOString().slice(0, 10) : undefined,
           unitPrice: 0,
         })),
       };
@@ -1208,6 +1219,13 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
 
       if (res.ok) {
         const createdInbound = await res.json();
+        if (order.reservationId && !order.confirmedAt) {
+          await this.processOrderInventoryDeduction(order).catch(() => {});
+          order.confirmedAt = new Date();
+          if (!inTransaction) {
+            await this.orderRepository.update(order.id, { confirmedAt: order.confirmedAt }).catch(() => {});
+          }
+        }
         console.log(`[ReverseLogistics] Created return inbound order ${returnOrderCode} successfully:`, createdInbound.id);
         return createdInbound;
       } else {
@@ -1285,14 +1303,35 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     if (['RETURN_TO_WAREHOUSE', 'FAILED_DELIVERY'].includes(order.status)) {
       if (!await this.createReturnInboundOrder(order))
         throw new ConflictException('Chưa tạo được phiếu nhập hàng hoàn.');
+      const shouldPostOnReturn = Boolean(order.reservationId) && !order.confirmedAt;
+      if (shouldPostOnReturn) {
+        await this.processOrderInventoryDeduction(order).catch(() => {});
+      }
       order.status = 'CANCELLED';
       const saved = await this.saveActive(order);
+      if (shouldPostOnReturn) {
+        const confirmedAt = new Date();
+        await this.orderRepository.update(saved.id, { confirmedAt }).catch(() => {});
+        saved.confirmedAt = confirmedAt;
+      }
       this.broadcastOrderEvent('order_status_updated', { orderId: order.id, status: 'CANCELLED', order: saved });
       return saved;
     }
     if (order.reservationId && !order.confirmedAt) {
-      if (order.items.some(item => item.pickedQuantity > 0) && (!returnedToShelf || !['PICKING', 'PACKING', 'PACKED', 'READY_FOR_DELIVERY'].includes(order.status)))
-        throw new ConflictException('Đã đóng gói. Cần đối chiếu trước khi trả hàng.');
+      const hasPicked = order.items.some(item => item.pickedQuantity > 0);
+      if (hasPicked && !returnedToShelf) {
+        if (!['PICKING', 'PACKING', 'PACKED', 'READY_FOR_DELIVERY'].includes(order.status)) {
+          throw new ConflictException('Đã đóng gói. Cần đối chiếu trước khi trả hàng.');
+        }
+        // Giữ nguyên reservationId và pickedQuantity để nhân viên soạn hàng trả lại đúng kệ rồi mới hoàn giữ hàng
+        if (!String(order.notes || '').includes('[PUTAWAY]')) {
+          order.notes = `[PUTAWAY] ${order.notes || ''}`.trim();
+        }
+        order.status = 'CANCELLED';
+        const saved = await this.saveActive(order);
+        this.broadcastOrderEvent('order_status_updated', { orderId: order.id, status: 'CANCELLED', order: saved });
+        return saved;
+      }
       if (returnedToShelf) {
         await this.orderRepository.manager.update(OutboundOrderItem, { outboundOrderId: order.id }, {
           pickedQuantity: 0,
@@ -1305,6 +1344,59 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     const saved = await this.saveActive(order);
     this.broadcastOrderEvent('order_status_updated', { orderId: order.id, status: 'CANCELLED', order: saved });
     return saved;
+  }
+
+  async confirmPutaway(orderId: string, authorization?: string): Promise<OutboundOrder> {
+    const order = await this.findOne(orderId);
+    const hasPutawayTag = String(order.notes || '').includes('[PUTAWAY]');
+    if (order.status !== 'CANCELLED') {
+      throw new ConflictException('Chỉ xác nhận trả kệ cho đơn đã hủy.');
+    }
+    if (!hasPutawayTag && !order.items.some(i => Number(i.pickedQuantity || 0) > 0)) {
+      return order;
+    }
+
+    if (order.orderCode.startsWith('ECOMM-')) {
+      const targetOrderId = order.reservationId || order.orderCode;
+      const res = await fetch(`http://localhost:3004/orders/${encodeURIComponent(targetOrderId)}/confirm-restock`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: authorization || '',
+        },
+      });
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new ConflictException(result?.message || 'Chưa hoàn tất trả kệ & giải phóng tạm giữ ở đơn bán.');
+      }
+    }
+
+    const cleanedNotes = String(order.notes || '').replace(/\[PUTAWAY\]\s*/g, '').trim();
+    order.notes = cleanedNotes ? `[PUTAWAY_DONE] ${cleanedNotes}` : '[PUTAWAY_DONE]';
+
+    await this.orderRepository.manager.update(OutboundOrderItem, { outboundOrderId: order.id }, {
+      pickedQuantity: 0,
+      status: 'CANCELLED',
+    });
+    if (Array.isArray(order.items)) {
+      order.items.forEach((it) => {
+        it.pickedQuantity = 0;
+        it.status = 'CANCELLED';
+      });
+    }
+
+    const saved = await this.saveActive(order);
+
+    if (!order.orderCode.startsWith('ECOMM-') && saved.reservationId && !saved.confirmedAt) {
+      const fresh = await this.findOne(saved.id);
+      const released = await this.queueHold(fresh, 'CANCELLED');
+      this.broadcastOrderEvent('order_status_updated', { orderId: released.id, status: 'CANCELLED', order: released });
+      return released;
+    }
+
+    const fresh = await this.findOne(saved.id);
+    this.broadcastOrderEvent('order_status_updated', { orderId: fresh.id, status: 'CANCELLED', order: fresh });
+    return fresh;
   }
 
   async getStats(): Promise<any> {

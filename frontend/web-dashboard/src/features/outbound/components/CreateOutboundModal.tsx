@@ -58,9 +58,11 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Form states (MISA AMIS Enterprise Standard)
+  const isAdminUser = user?.role === 'ADMIN';
+  const lockedWarehouseCode = !isAdminUser ? (user?.warehouseCode || defaultWarehouse || 'WH-006') : null;
   const [transactionType, setTransactionType] = useState<'XUAT_BAN_FEFO' | 'DIEU_CHUYEN' | 'TRA_HANG_NCC' | 'XUAT_HUY'>('XUAT_BAN_FEFO');
   const [warehouseCode, setWarehouseCode] = useState<string>(
-    user?.role === 'WAREHOUSE_MANAGER' && user?.warehouseCode ? user.warehouseCode : defaultWarehouse
+    lockedWarehouseCode || defaultWarehouse
   );
   const [requesterName, setRequesterName] = useState<string>('');
   const [receiverPhone, setReceiverPhone] = useState<string>('');
@@ -520,6 +522,68 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
     if (submitting) return;
     setSubmitting(true);
     try {
+      if (transactionType === 'XUAT_BAN_FEFO') {
+        const ecomPayload = {
+          customerName: trimmedName,
+          customerPhone: normalizedPhone,
+          customerAddress: trimmedDest,
+          deliveryMethod: 'delivery',
+          shippingLat: coords?.lat,
+          shippingLng: coords?.lng,
+          assignedWarehouseCode: warehouseCode,
+          totalAmount: calcTotal,
+          paymentStatus: isPaid ? 'PAID' : 'UNPAID',
+          paymentMethod: isPaid ? 'vnpay' : 'cod',
+          note: `[Lý do: ${reason}]${notes ? ' - Ghi chú: ' + notes : ''}`,
+          idempotencyKey: `web-outbound-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          items: finalItems.map(it => {
+            const matched = productCatalog.find(p => p.sku === it.sku);
+            return {
+              productId: matched?.id || it.sku,
+              sku: it.sku,
+              productName: it.productName,
+              unit: it.unit,
+              quantity: it.requestedQuantity,
+              price: it.unitPrice,
+            };
+          }),
+        };
+
+        const res = await fetch(`${getApiHost(3004)}/orders`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`,
+          },
+          body: JSON.stringify(ecomPayload),
+        });
+
+        const created = await res.json().catch(() => ({}));
+        if (!res.ok || !created?.id) {
+          setValidationError(`Lỗi tạo đơn ECOM: ${created?.message || 'Thất bại'}`);
+          return;
+        }
+
+        // Chờ đồng bộ sang outbound-service để UI hiển thị ngay phiếu ECOMM-...
+        const ecomCode = `ECOMM-${String(created.id).slice(0, 8).toUpperCase()}`;
+        let syncedOutbound: any = null;
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const checkRes = await fetch(`${getApiHost(3007)}/outbound-orders/${encodeURIComponent(ecomCode)}`).catch(() => null);
+          if (checkRes && checkRes.ok) {
+            const ob = await checkRes.json().catch(() => null);
+            if (ob?.id) {
+              syncedOutbound = ob;
+              break;
+            }
+          }
+          await new Promise(r => setTimeout(r, 250));
+        }
+
+        onSuccess(syncedOutbound || { ...created, orderCode: ecomCode });
+        onClose();
+        return;
+      }
+
       const payload = {
         warehouseCode,
         warehouseId: warehouseCode,
@@ -760,14 +824,32 @@ export const CreateOutboundModal: React.FC<CreateOutboundModalProps> = ({
                   Kho Xuất Hàng *
                 </label>
                 <select
-                  value={warehouseCode}
-                  onChange={e => setWarehouseCode(e.target.value)}
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 600, background: '#fff', color: '#0f766e' }}
+                  value={lockedWarehouseCode || warehouseCode}
+                  disabled={Boolean(lockedWarehouseCode)}
+                  onChange={e => {
+                    if (!lockedWarehouseCode) setWarehouseCode(e.target.value);
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    fontWeight: 600,
+                    background: lockedWarehouseCode ? '#f1f5f9' : '#fff',
+                    color: '#0f766e',
+                    cursor: lockedWarehouseCode ? 'not-allowed' : 'pointer',
+                  }}
                 >
-                  <option value="WH-006">Kho Gò Vấp (WH-006) - 350 Quang Trung</option>
-                  <option value="WH-001">Kho Quận 12 (WH-001) - 12 Tô Ký</option>
-                  <option value="WH-002">Kho Thủ Đức (WH-002) - 1 Võ Văn Ngân</option>
-                  <option value="WH-005">Kho Bình Thạnh (WH-005) - 150 Điện Biên Phủ</option>
+                  {[
+                    { code: 'WH-006', label: 'Kho Gò Vấp (WH-006) - 350 Quang Trung' },
+                    { code: 'WH-001', label: 'Kho Quận 12 (WH-001) - 12 Tô Ký' },
+                    { code: 'WH-002', label: 'Kho Thủ Đức (WH-002) - 1 Võ Văn Ngân' },
+                    { code: 'WH-005', label: 'Kho Bình Thạnh (WH-005) - 150 Điện Biên Phủ' },
+                  ]
+                    .filter(w => !lockedWarehouseCode || w.code === lockedWarehouseCode)
+                    .map(w => (
+                      <option key={w.code} value={w.code}>{w.label}</option>
+                    ))}
                 </select>
               </div>
 

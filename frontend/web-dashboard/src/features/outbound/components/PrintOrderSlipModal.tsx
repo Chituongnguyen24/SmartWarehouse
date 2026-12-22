@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Printer, CheckCircle2, MapPin, Phone, User, Truck, ShieldCheck, QrCode, AlertTriangle, RefreshCcw, Building2, Flame } from 'lucide-react';
+import { getApiHost } from '@/shared/utils/apiConfig';
 
 export type SlipClassification = 'SALE' | 'DISPOSAL' | 'RETURN' | 'TRANSFER';
 
@@ -7,6 +8,7 @@ export interface OrderItem {
   sku: string;
   productName: string;
   requestedQuantity: number;
+  pickedQuantity?: number;
   quantity?: number;
   unit?: string;
   price?: number;
@@ -84,8 +86,63 @@ export function detectSlipClassification(order: PrintableOrder | null): SlipClas
   return 'SALE';
 }
 
-export const PrintOrderSlipModal: React.FC<Props> = ({ order, onClose }) => {
-  if (!order) return null;
+export const PrintOrderSlipModal: React.FC<Props> = ({ order: rawOrder, onClose }) => {
+  const [productPriceMap, setProductPriceMap] = useState<Record<string, number>>({});
+  const [fetchedOutbound, setFetchedOutbound] = useState<any>(null);
+
+  useEffect(() => {
+    if (!rawOrder) return;
+    setFetchedOutbound(null);
+    const lookupKey = rawOrder.orderCode || rawOrder.id;
+    if (lookupKey) {
+      fetch(`${getApiHost(3007)}/outbound-orders/${encodeURIComponent(lookupKey)}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((ob) => {
+          if (ob && ob.id) setFetchedOutbound(ob);
+        })
+        .catch(() => {});
+    }
+    fetch(`${getApiHost(3010)}/products?limit=500`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        const list = Array.isArray(data) ? data : (data?.items || data?.products || data?.data || []);
+        const map: Record<string, number> = {};
+        list.forEach((p: any) => {
+          if (p.sku && p.price != null) map[String(p.sku)] = Number(p.price);
+          if (p.id && p.price != null) map[String(p.id)] = Number(p.price);
+        });
+        setProductPriceMap(map);
+      })
+      .catch(() => {});
+  }, [rawOrder?.id, rawOrder?.orderCode]);
+
+  if (!rawOrder) return null;
+
+  const order: PrintableOrder = fetchedOutbound
+    ? {
+        ...rawOrder,
+        ...fetchedOutbound,
+        customerName: rawOrder.customerName || fetchedOutbound.requesterName,
+        customerPhone: rawOrder.customerPhone || fetchedOutbound.customerPhone,
+        customerAddress: rawOrder.customerAddress || fetchedOutbound.destination,
+        assignedDriverName: rawOrder.assignedDriverName || fetchedOutbound.assignedDriverName,
+        assignedDriverPhone: rawOrder.assignedDriverPhone || fetchedOutbound.assignedDriverPhone,
+        assignedDriverPlate: rawOrder.assignedDriverPlate || fetchedOutbound.assignedDriverPlate,
+        totalAmount: Number(rawOrder.totalAmount || 0) > 0 ? rawOrder.totalAmount : fetchedOutbound.totalAmount,
+        items:
+          fetchedOutbound.items && fetchedOutbound.items.length > 0
+            ? fetchedOutbound.items.map((fi: any) => {
+                const oi = (rawOrder.items || []).find((x: any) => x.sku === fi.sku);
+                return {
+                  ...oi,
+                  ...fi,
+                  unitPrice: fi.unitPrice ?? fi.price ?? oi?.unitPrice ?? oi?.price,
+                  price: fi.price ?? fi.unitPrice ?? oi?.price ?? oi?.unitPrice,
+                };
+              })
+            : rawOrder.items,
+      }
+    : rawOrder;
 
   const classification = detectSlipClassification(order);
 
@@ -101,18 +158,31 @@ export const PrintOrderSlipModal: React.FC<Props> = ({ order, onClose }) => {
     year: 'numeric',
   });
 
-  // Calculate items total
-  const items = order.items || [];
-  const totalQty = items.reduce((sum, item) => sum + (item.quantity || item.requestedQuantity || 1), 0);
-  const calculatedTotal = items.reduce((sum, item) => {
-    const qty = item.quantity || item.requestedQuantity || 1;
-    const price = item.price ?? item.unitPrice ?? 0;
-    return sum + (qty * price);
-  }, 0);
+  const isZeroValueOrder =
+    classification === 'DISPOSAL' || classification === 'RETURN' || classification === 'TRANSFER';
 
-  const displayTotal = (classification === 'DISPOSAL' || classification === 'RETURN' || classification === 'TRANSFER')
+  const resolveItemPrice = (item: OrderItem) => {
+    if (isZeroValueOrder) return 0;
+    return Number(item.unitPrice ?? item.price ?? productPriceMap[item.sku] ?? 0);
+  };
+
+  const resolveItemQty = (item: OrderItem) =>
+    item.pickedQuantity && item.pickedQuantity > 0
+      ? item.pickedQuantity
+      : (item.requestedQuantity || item.quantity || 1);
+
+  // Calculate items total (khớp 100% với Phiếu 02-VT)
+  const items = order.items || [];
+  const totalQty = items.reduce((sum, item) => sum + resolveItemQty(item), 0);
+  const calculatedTotal = items.reduce((sum, item) => sum + resolveItemQty(item) * resolveItemPrice(item), 0);
+
+  const displayTotal = isZeroValueOrder
     ? 0
-    : (order.totalAmount || calculatedTotal || 0);
+    : (Number(order.totalAmount || 0) > 0 ? Number(order.totalAmount) : calculatedTotal);
+
+  const cleanAddress = (order.customerAddress || order.destination || 'Gò Vấp, TP.HCM')
+    .replace(/\s*\(SĐT:.*?\)\s*$/i, '')
+    .trim();
 
   const isCodSale =
     String(order.paymentMethod || 'cod').toLowerCase() === 'cod' &&
@@ -130,7 +200,7 @@ export const PrintOrderSlipModal: React.FC<Props> = ({ order, onClose }) => {
       receiverHeader: 'Thông Tin Người Nhận Hàng (Khách Hàng)',
       receiverName: order.customerName || order.requesterName || 'Khách hàng C.T Mart',
       receiverPhone: order.customerPhone || '—',
-      receiverAddress: order.customerAddress || order.destination || 'Gò Vấp, TP.HCM',
+      receiverAddress: cleanAddress,
       carrierHeader: 'Đơn Vị Vận Chuyển Siêu Thị',
       carrierName: order.assignedDriverName || 'Đội xe Hỏa tốc Siêu thị CityMart',
       carrierPlate: order.assignedDriverPlate,
@@ -440,8 +510,8 @@ export const PrintOrderSlipModal: React.FC<Props> = ({ order, onClose }) => {
               <tbody>
                 {(items.length > 0) ? (
                   items.map((item, idx) => {
-                    const qty = item.quantity || item.requestedQuantity || 1;
-                    const price = item.price ?? item.unitPrice ?? 0;
+                    const qty = resolveItemQty(item);
+                    const price = resolveItemPrice(item);
                     return (
                       <tr key={idx} style={{ borderBottom: '1px solid #e2e8f0' }}>
                         <td style={{ padding: '7px 8px', color: '#64748b', textAlign: 'center' }}>{idx + 1}</td>

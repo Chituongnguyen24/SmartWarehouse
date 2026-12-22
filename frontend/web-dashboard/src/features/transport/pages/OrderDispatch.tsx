@@ -1253,7 +1253,8 @@ export default function OrderDispatch() {
                 pickedQuantity: i.pickedQuantity || 0,
                 slotId: i.slotId || undefined,
                 zone: i.zone || undefined,
-                price: isDisposal ? 0 : Number(i.price || 50000),
+                price: isDisposal ? 0 : ((i.unitPrice ?? i.price) != null ? Number(i.unitPrice ?? i.price) : undefined),
+                unitPrice: isDisposal ? 0 : ((i.unitPrice ?? i.price) != null ? Number(i.unitPrice ?? i.price) : undefined),
                 unit: i.unit || 'Kg',
               })),
               warehouseCode: whCode,
@@ -5367,7 +5368,7 @@ export default function OrderDispatch() {
                         }}
                       >
                         <img
-                          src={selectedOrder.failurePhotoUrl}
+                          src={resolvePodUrl(selectedOrder.failurePhotoUrl)}
                           alt="Ảnh sự cố"
                           style={{ width: '100%', height: '160px', objectFit: 'cover', display: 'block' }}
                         />
@@ -6127,7 +6128,7 @@ export default function OrderDispatch() {
                   <div style={{ fontWeight: 600 }}>Tài xế: {podPreviewModalOrder.assignedDriverName || 'Đội xe điều phối'} ({podPreviewModalOrder.assignedDriverPlate || 'N/A'})</div>
                   <span style={{ color: '#38bdf8', fontFamily: 'monospace', fontSize: '10px' }}>AWS S3 SECURED</span>
                 </div>
-                <div style={{ color: '#cbd5e1', fontSize: '10px', marginTop: '2px' }}>Kho Gò Vấp (WH-006) • Chuỗi cung ứng lạnh 0°C - 4°C</div>
+                <div style={{ color: '#cbd5e1', fontSize: '10px', marginTop: '2px' }}>Kho Gò Vấp ({podPreviewModalOrder.warehouseCode || 'WH-006'})</div>
               </div>
             </div>
 

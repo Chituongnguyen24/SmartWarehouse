@@ -95,7 +95,12 @@ export const OutboundReceiptModal: React.FC<OutboundReceiptModalProps> = ({ orde
         ...rawOrder,
         ...fetchedOutbound,
         customerName: rawOrder.customerName || fetchedOutbound.requesterName,
+        customerPhone: rawOrder.customerPhone || fetchedOutbound.customerPhone,
         customerAddress: rawOrder.customerAddress || fetchedOutbound.destination,
+        assignedDriverName: rawOrder.assignedDriverName || fetchedOutbound.assignedDriverName,
+        assignedDriverPhone: rawOrder.assignedDriverPhone || fetchedOutbound.assignedDriverPhone,
+        assignedDriverPlate: rawOrder.assignedDriverPlate || fetchedOutbound.assignedDriverPlate,
+        totalAmount: Number(rawOrder.totalAmount || 0) > 0 ? rawOrder.totalAmount : fetchedOutbound.totalAmount,
         items:
           fetchedOutbound.items && fetchedOutbound.items.length > 0
             ? fetchedOutbound.items.map((fi: any) => {
@@ -103,8 +108,8 @@ export const OutboundReceiptModal: React.FC<OutboundReceiptModalProps> = ({ orde
                 return {
                   ...oi,
                   ...fi,
-                  unitPrice: fi.unitPrice ?? fi.price ?? undefined,
-                  price: fi.price ?? fi.unitPrice ?? undefined,
+                  unitPrice: fi.unitPrice ?? fi.price ?? oi?.unitPrice ?? oi?.price,
+                  price: fi.price ?? fi.unitPrice ?? oi?.price ?? oi?.unitPrice,
                 };
               })
             : rawOrder.items,
@@ -121,18 +126,23 @@ export const OutboundReceiptModal: React.FC<OutboundReceiptModalProps> = ({ orde
   const items = order.items || [];
   const isZeroValueOrder =
     classification === 'DISPOSAL' ||
+    classification === 'RETURN' ||
+    classification === 'TRANSFER' ||
     (Number(order.totalAmount) === 0 && /\[(DIEU_CHUYEN|TRA_HANG_NCC|XUAT_HUY)\]/.test(order.notes || ''));
-  const defaultUnitPrice = isZeroValueOrder ? 0 : 27500;
 
   const resolveItemPrice = (it: any) => {
     if (isZeroValueOrder) return 0;
-    return Number(it.unitPrice ?? it.price ?? productPriceMap[it.sku] ?? defaultUnitPrice);
+    return Number(it.unitPrice ?? it.price ?? productPriceMap[it.sku] ?? 0);
   };
 
-  const totalAmount = items.reduce((sum: number, it: any) => {
+  const itemsTotal = items.reduce((sum: number, it: any) => {
     const qty = it.pickedQuantity > 0 ? it.pickedQuantity : (it.requestedQuantity || it.quantity || 1);
     return sum + (qty * resolveItemPrice(it));
   }, 0);
+
+  const totalAmount = isZeroValueOrder
+    ? 0
+    : (Number(order.totalAmount || 0) > 0 ? Number(order.totalAmount) : itemsTotal);
 
   const handlePrint = () => {
     window.print();
@@ -182,7 +192,7 @@ export const OutboundReceiptModal: React.FC<OutboundReceiptModalProps> = ({ orde
       debitTk: '632 (Giá vốn hàng bán)',
       creditTk: '1561 (Hàng hóa kho)',
       receiverName: order.customerName || order.requesterName || 'Khách hàng C.T Mart',
-      receiverDept: order.destination || order.customerAddress || '18 Quang Trung, Phường 10, Quận Gò Vấp, TP.HCM',
+      receiverDept: (order.customerAddress || order.destination || 'Gò Vấp, TP.HCM').replace(/\s*\(SĐT:.*?\)\s*$/i, '').trim(),
       reason: `Xuất bán hàng thương mại điện tử / Bán lẻ cho khách hàng (Mã đơn: ${order.orderCode})`,
       docAttached: `01 Đơn đặt hàng E-Commerce #${order.orderCode}`,
       sig1: { role: 'Người lập phiếu', name: order.requestedBy || '—' },

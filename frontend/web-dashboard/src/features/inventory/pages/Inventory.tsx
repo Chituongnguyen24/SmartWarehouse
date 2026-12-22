@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { io } from 'socket.io-client';
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { Boxes, MapPin, RefreshCw, X, Layers, Settings, Building2, Edit2, Send, ExternalLink, CheckCircle2, AlertTriangle, ArrowRight, Search, Loader2 } from 'lucide-react';
+import { Boxes, MapPin, RefreshCw, X, Layers, Settings, Building2, Edit2, Send, ExternalLink, CheckCircle2, AlertTriangle, ArrowRight, Search, Loader2, QrCode, ScanBarcode } from 'lucide-react';
 import { useAuth } from '@/features/auth';
 import { useWarehouse, type Warehouse } from '@/shared';
 import { getApiHost } from '@/shared/utils/apiConfig';
@@ -117,6 +118,12 @@ const Inventory = () => {
     qualityStatus: 'GOOD',
     note: ''
   });
+  const [qrModalLot, setQrModalLot] = useState<{
+    isOpen: boolean;
+    lot: any;
+    locationText: string;
+  }>({ isOpen: false, lot: null, locationText: '' });
+  const [qrTargetType, setQrTargetType] = useState<'LOT' | 'SKU'>('LOT');
 
   // Pagination & Filtering state (Default 8 cards to fill 2 full rows of 4 columns)
   const [stockSearch, setStockSearch] = useState('');
@@ -235,6 +242,28 @@ const Inventory = () => {
   // Map of lotCode -> existing Outbound Order (To prevent duplicate disposal / outbound orders)
   const [outboundLotMap, setOutboundLotMap] = useState<Record<string, { orderCode: string; status: string; isDisposal: boolean; id: string; orderedQty: number }>>({});
 
+  // Realtime socket update for reservedQty / lots without F5
+  const viewingWhRef = useRef<Warehouse | null>(null);
+  useEffect(() => {
+    viewingWhRef.current = viewingWh;
+  }, [viewingWh]);
+
+  useEffect(() => {
+    const socket = io(getApiHost(3004), { transports: ['websocket', 'polling'] });
+    const refreshStock = () => {
+      if (viewingWhRef.current) {
+        handleViewStock(viewingWhRef.current, true, true);
+      }
+    };
+    socket.on('inventory_updated', refreshStock);
+    socket.on('order_cancelled', refreshStock);
+    return () => {
+      socket.off('inventory_updated', refreshStock);
+      socket.off('order_cancelled', refreshStock);
+      socket.disconnect();
+    };
+  }, []);
+
   useEffect(() => {
     const targetCode = isWarehouseBound
       ? (myWarehouseCode || 'WH-006')
@@ -248,9 +277,9 @@ const Inventory = () => {
     }
   }, [warehouses, isWarehouseBound, myWarehouseCode, selectedWarehouseCode, detectedWhCode, urlType]);
 
-  const handleViewStock = async (wh: Warehouse, forceRefresh = false) => {
+  const handleViewStock = async (wh: Warehouse, _forceRefresh = false, silent = false) => {
     setViewingWh(wh);
-    setLoadingStock(true);
+    if (!silent) setLoadingStock(true);
 
     try {
       const [resLots, resProducts, resOutbounds] = await Promise.all([
@@ -735,7 +764,7 @@ const Inventory = () => {
               <div style={{ display: 'flex', gap: '12px', fontSize: '0.75rem', color: '#475569', marginTop: '4px' }}>
                 <span>Mã SP: <strong>{adjustModal.lot.displaySku || adjustModal.lot.productId}</strong></span>
                 <span>• Mã Lô: <strong>{adjustModal.lot.lotCode}</strong></span>
-                <span>• Khu: <strong>{adjustModal.lot.zone}</strong></span>
+                <span>• Vị trí: <strong>{adjustModal.lot.location || adjustModal.lot.zone}</strong></span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px', paddingTop: '8px', borderTop: '1px dashed #99f6e4' }}>
                 <span style={{ fontSize: '0.8rem', color: '#0f766e', fontWeight: 600 }}>Tồn sổ sách hệ thống:</span>
@@ -1733,6 +1762,33 @@ const Inventory = () => {
                           >
                             {isDanger ? 'Tiêu hủy' : 'Xuất kho'}
                           </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQrTargetType('LOT');
+                              setQrModalLot({
+                                isOpen: true,
+                                lot,
+                                locationText: `${shelfInfo.code} (${lot.location || 'Chưa phân kệ'})`,
+                              });
+                            }}
+                            style={{
+                              padding: '6px 8px',
+                              backgroundColor: '#ffffff',
+                              color: '#334155',
+                              border: '1px solid #cbd5e1',
+                              borderRadius: '6px',
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                            }}
+                            title="Xem mã QR / Barcode"
+                          >
+                            <QrCode size={13} />
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -1948,6 +2004,182 @@ const Inventory = () => {
         </div>
       ) : (
         renderStockDashboard()
+      )}
+
+      {/* BARCODE & QR CODE PREVIEW MODAL */}
+      {qrModalLot.isOpen && qrModalLot.lot && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.75)',
+            backdropFilter: 'blur(8px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 99999,
+            padding: '20px',
+          }}
+          onClick={() => setQrModalLot({ isOpen: false, lot: null, locationText: '' })}
+        >
+          <div
+            style={{
+              background: '#ffffff',
+              borderRadius: '20px',
+              width: '540px',
+              maxWidth: '95%',
+              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.4)',
+              border: '1px solid #cbd5e1',
+              overflow: 'hidden',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{
+                background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
+                padding: '18px 22px',
+                color: '#ffffff',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: 'rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <ScanBarcode size={22} color="#ffffff" />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>Mã Vạch Barcode & QR Code</h3>
+                  <p style={{ margin: 0, fontSize: '12px', opacity: 0.9 }}>
+                    Dùng điện thoại quét trực tiếp mã trên màn hình
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQrModalLot({ isOpen: false, lot: null, locationText: '' })}
+                style={{ background: 'none', border: 'none', color: '#ffffff', cursor: 'pointer', opacity: 0.85 }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div style={{ padding: '20px 22px' }}>
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '14px', marginBottom: '16px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
+                  <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+                    {qrModalLot.lot.displayName || 'Sản phẩm'}
+                  </h4>
+                  <span style={{ backgroundColor: '#e0f2fe', color: '#0369a1', fontSize: '12px', fontWeight: 700, padding: '3px 9px', borderRadius: '8px', whiteSpace: 'nowrap' }}>
+                    Khả dụng: {qrModalLot.lot.remainingQty} SP
+                  </span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', fontSize: '12px', color: '#475569', marginTop: '8px' }}>
+                  <div>Mã SP: <b style={{ color: '#0f172a' }}>{qrModalLot.lot.displaySku || qrModalLot.lot.productId}</b></div>
+                  <div>Mã Lô: <b style={{ color: '#0284c7' }}>{qrModalLot.lot.lotCode || 'N/A'}</b></div>
+                  <div style={{ gridColumn: 'span 2' }}>Vị trí: <b style={{ color: '#059669' }}>{qrModalLot.locationText}</b></div>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', backgroundColor: '#f1f5f9', padding: '4px', borderRadius: '8px', marginBottom: '14px', gap: '4px' }}>
+                <button
+                  type="button"
+                  onClick={() => setQrTargetType('LOT')}
+                  style={{
+                    flex: 1,
+                    padding: '8px 10px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    fontWeight: 600,
+                    fontSize: '12px',
+                    cursor: 'pointer',
+                    backgroundColor: qrTargetType === 'LOT' ? '#0284c7' : 'transparent',
+                    color: qrTargetType === 'LOT' ? '#ffffff' : '#64748b',
+                  }}
+                >
+                  Mã Lô ({qrModalLot.lot.lotCode || 'N/A'})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQrTargetType('SKU')}
+                  style={{
+                    flex: 1,
+                    padding: '8px 10px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    fontWeight: 600,
+                    fontSize: '12px',
+                    cursor: 'pointer',
+                    backgroundColor: qrTargetType === 'SKU' ? '#0284c7' : 'transparent',
+                    color: qrTargetType === 'SKU' ? '#ffffff' : '#64748b',
+                  }}
+                >
+                  Mã SP ({qrModalLot.lot.displaySku || qrModalLot.lot.productId})
+                </button>
+              </div>
+
+              {(() => {
+                const targetCode =
+                  qrTargetType === 'LOT'
+                    ? (qrModalLot.lot.lotCode || qrModalLot.lot.displaySku || qrModalLot.lot.productId)
+                    : (qrModalLot.lot.displaySku || qrModalLot.lot.productId);
+
+                return (
+                  <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '10px', padding: '18px', textAlign: 'center', marginBottom: '16px' }}>
+                    <div style={{ background: '#ffffff', padding: '12px', borderRadius: '6px', border: '1px solid #e2e8f0', display: 'inline-block', maxWidth: '100%' }}>
+                      <img
+                        src={`https://barcode.tec-it.com/barcode.ashx?data=${encodeURIComponent(targetCode)}&code=Code128&dpi=150`}
+                        alt={`Barcode for ${targetCode}`}
+                        style={{ maxWidth: '100%', height: '76px', objectFit: 'contain' }}
+                        onError={(e) => {
+                          (e.target as HTMLElement).style.display = 'none';
+                        }}
+                      />
+                      <div style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: '15px', color: '#0f172a', letterSpacing: '0.12em', marginTop: '6px' }}>
+                        {targetCode}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '16px', marginTop: '14px' }}>
+                      <div style={{ background: '#ffffff', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1' }}>
+                        <img
+                          src={`https://api.qrserver.com/v1/create-qr-code/?size=130x130&data=${encodeURIComponent(targetCode)}`}
+                          alt={`QR for ${targetCode}`}
+                          style={{ width: '110px', height: '110px', display: 'block' }}
+                        />
+                      </div>
+                      <div style={{ textAlign: 'left', fontSize: '12px', color: '#475569', maxWidth: '230px' }}>
+                        <div style={{ fontWeight: 600, color: '#0284c7', display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
+                          <QrCode size={14} /> Quét mã 1D hoặc 2D QR Code
+                        </div>
+                        <div>Camera trên <b>Staff App</b> hỗ trợ quét trực tiếp cả mã vạch 1D và QR code 2D này.</div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  onClick={() => setQrModalLot({ isOpen: false, lot: null, locationText: '' })}
+                  style={{
+                    padding: '9px 18px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#f8fafc',
+                    color: '#334155',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Đóng
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

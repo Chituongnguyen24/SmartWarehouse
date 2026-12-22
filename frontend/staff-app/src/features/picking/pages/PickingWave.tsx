@@ -56,6 +56,7 @@ import {
   suggestSubstitutionsApi,
   substituteOutboundItemApi,
   cancelOutboundOrderApi,
+  confirmPutawayApi,
   SubstitutionSuggestion,
   ApiOutboundOrder,
   locateShelfIotApi,
@@ -86,6 +87,9 @@ export const PickingWave: React.FC = () => {
   const [allWaveItems, setAllWaveItems] = useState<PickingItem[]>([]);
   const [selectedOrderId, setSelectedOrderId] = useState<string>('ALL');
   const [availableOrders, setAvailableOrders] = useState<ApiOutboundOrder[]>([]);
+  const [putawayOrders, setPutawayOrders] = useState<ApiOutboundOrder[]>([]);
+  const [cancelledNoticeCodes, setCancelledNoticeCodes] = useState<string[]>([]);
+  const prevPickingMapRef = React.useRef<Map<string, string>>(new Map());
   const [liveLots, setLiveLots] = useState<any[]>([]);
   const [liveProducts, setLiveProducts] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -559,6 +563,58 @@ export const PickingWave: React.FC = () => {
         .sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
       setAvailableOrders(pendingOrders);
 
+      const cancelledPutaway = orders
+        .filter(
+          o =>
+            o.status === 'CANCELLED' &&
+            String(o.notes || '').includes('[PUTAWAY]') &&
+            !String(o.notes || '').includes('[PUTAWAY_DONE]') &&
+            !o.failureReason &&
+            (o.items || []).some(it => Number(it.pickedQuantity || 0) > 0)
+        )
+        .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+      setPutawayOrders(cancelledPutaway);
+
+      // Phát hiện đơn vừa chuyển từ PICKING -> CANCELLED để thông báo cho nhân viên soạn hàng
+      if (prevPickingMapRef.current.size > 0) {
+        const pendingIdSet = new Set(pendingOrders.map(o => o.id));
+        const putawayIdSet = new Set(cancelledPutaway.map(o => o.id));
+        const newlyCancelledNoPick: string[] = [];
+        const newlyCancelledWithPick: string[] = [];
+
+        prevPickingMapRef.current.forEach((orderCode, id) => {
+          if (!pendingIdSet.has(id)) {
+            const matched = orders.find(o => o.id === id);
+            if (matched && matched.status === 'CANCELLED') {
+              if (putawayIdSet.has(id)) {
+                newlyCancelledWithPick.push(orderCode);
+              } else {
+                newlyCancelledNoPick.push(orderCode);
+              }
+            }
+          }
+        });
+
+        if (newlyCancelledNoPick.length > 0) {
+          setCancelledNoticeCodes(prev => Array.from(new Set([...prev, ...newlyCancelledNoPick])));
+        }
+        if (newlyCancelledWithPick.length > 0) {
+          setToastMessage({
+            type: 'ERROR',
+            text: `Đơn ${newlyCancelledWithPick.join(', ')} đã bị hủy! Vui lòng trả lại hàng đã quét về kệ và xác nhận.`,
+          });
+        } else if (newlyCancelledNoPick.length > 0) {
+          setToastMessage({
+            type: 'ERROR',
+            text: `Đơn ${newlyCancelledNoPick.join(', ')} đã bị hủy (chưa quét hàng nên không cần trả kệ).`,
+          });
+        }
+      }
+
+      const nextPickingMap = new Map<string, string>();
+      pendingOrders.forEach(o => nextPickingMap.set(o.id, o.orderCode));
+      prevPickingMapRef.current = nextPickingMap;
+
       // Aggregate ALL items across all pending orders
       const aggregatedItems: PickingItem[] = [];
       pendingOrders.forEach(ord => {
@@ -631,6 +687,11 @@ export const PickingWave: React.FC = () => {
               text: evtOrder.status === 'CANCELLED'
                 ? `Đơn ${evtOrder.orderCode} đã bị hủy sau khi từ chối đổi món.`
                 : `Đơn ${evtOrder.orderCode}: Quản lý đã từ chối đổi món. Vui lòng để lại hàng lên kệ và bấm xác nhận.`,
+            });
+          } else if (lastEvent.type === 'order_cancelled' || evtOrder.status === 'CANCELLED') {
+            setToastMessage({
+              type: 'ERROR',
+              text: `Đơn ${evtOrder.orderCode} vừa bị hủy bởi quản lý. Vui lòng kiểm tra yêu cầu trả hàng (nếu đã quét).`,
             });
           }
         }
@@ -1209,6 +1270,159 @@ export const PickingWave: React.FC = () => {
 
   if (selectedOrderId === 'ALL') return (
     <main style={{padding:12,paddingBottom:90,color:'#173044'}}>
+      {toastMessage && (
+        <div
+          style={{
+            backgroundColor: toastMessage.type === 'SUCCESS' ? '#f0fdf4' : '#fef2f2',
+            border: `1px solid ${toastMessage.type === 'SUCCESS' ? '#bbf7d0' : '#fecaca'}`,
+            borderRadius: '8px',
+            padding: '10px 12px',
+            color: toastMessage.type === 'SUCCESS' ? '#166534' : '#991b1b',
+            fontSize: '12.5px',
+            fontWeight: 600,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            marginBottom: '12px',
+          }}
+        >
+          {toastMessage.type === 'SUCCESS' ? <CheckCircle2 size={16} color="#166534" /> : <AlertTriangle size={16} color="#991b1b" />}
+          <span>{toastMessage.text}</span>
+        </div>
+      )}
+      {cancelledNoticeCodes.length > 0 && (
+        <div
+          style={{
+            backgroundColor: '#fffbeb',
+            border: '1px solid #fcd34d',
+            borderRadius: 10,
+            padding: '10px 12px',
+            marginBottom: 14,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#92400e', fontSize: 12.5, lineHeight: 1.4 }}>
+            <AlertTriangle size={16} color="#d97706" style={{ flexShrink: 0 }} />
+            <span>
+              Đơn <b>{cancelledNoticeCodes.join(', ')}</b> đã bị hủy (chưa quét hàng nên không cần trả kệ).
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCancelledNoticeCodes([])}
+            style={{
+              backgroundColor: '#fde68a',
+              color: '#92400e',
+              border: 'none',
+              borderRadius: 6,
+              padding: '4px 10px',
+              fontSize: 11.5,
+              fontWeight: 700,
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            Đã hiểu
+          </button>
+        </div>
+      )}
+      {putawayOrders.length > 0 && (
+        <section style={{ marginBottom: 18 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, color: '#991b1b' }}>
+            <AlertTriangle size={18} color="#dc2626" />
+            <strong style={{ fontSize: 15 }}>Yêu cầu trả lại hàng về kệ ({putawayOrders.length})</strong>
+          </div>
+          {putawayOrders.map((ord) => {
+            const pickedLines = (ord.items || []).filter((it) => Number(it.pickedQuantity || 0) > 0);
+            return (
+              <div
+                key={`putaway-${ord.id}`}
+                style={{
+                  backgroundColor: '#fef2f2',
+                  border: '1.5px solid #ef4444',
+                  borderRadius: 12,
+                  padding: 14,
+                  marginBottom: 10,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <strong style={{ color: '#991b1b', fontSize: 14 }}>{ord.orderCode}</strong>
+                  <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999, backgroundColor: '#fee2e2', color: '#b91c1c' }}>
+                    Đơn đã hủy khi đang soạn
+                  </span>
+                </div>
+                <div style={{ fontSize: 12.5, color: '#7f1d1d', lineHeight: 1.45 }}>
+                  Vui lòng đưa lại các mặt hàng đã lấy dưới đây về đúng kệ trước khi xác nhận:
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {pickedLines.map((it, idx) => (
+                    <div
+                      key={it.id || `${ord.id}-pt-${idx}`}
+                      style={{
+                        backgroundColor: '#ffffff',
+                        border: '1px solid #fecaca',
+                        borderRadius: 8,
+                        padding: '8px 10px',
+                        fontSize: 12.5,
+                        color: '#1e293b',
+                      }}
+                    >
+                      <div style={{ fontWeight: 700 }}>
+                        {it.productName || it.sku} — <span style={{ color: '#dc2626' }}>Trả {it.pickedQuantity} {it.unit || 'SP'}</span>
+                      </div>
+                      <div style={{ fontSize: 11.5, color: '#475569', marginTop: 2 }}>
+                        Kệ: <b>{it.slotId || 'Đúng vị trí cũ'}</b>
+                        {it.lotCode ? ` · Lô: ${it.lotCode}` : ''}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={isConfirmingOutbound}
+                  onClick={async () => {
+                    setIsConfirmingOutbound(true);
+                    try {
+                      await confirmPutawayApi(ord.id);
+                      setToastMessage({
+                        type: 'SUCCESS',
+                        text: `Đã trả hàng về kệ và hoàn tạm giữ cho đơn ${ord.orderCode}.`,
+                      });
+                      await loadLiveData(true);
+                    } catch (err: any) {
+                      setToastMessage({
+                        type: 'ERROR',
+                        text: err?.message || 'Chưa xác nhận trả hàng về kệ được.',
+                      });
+                    } finally {
+                      setIsConfirmingOutbound(false);
+                    }
+                  }}
+                  style={{
+                    backgroundColor: '#dc2626',
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: 8,
+                    padding: '10px 14px',
+                    fontSize: 13,
+                    fontWeight: 700,
+                    cursor: isConfirmingOutbound ? 'not-allowed' : 'pointer',
+                    opacity: isConfirmingOutbound ? 0.7 : 1,
+                  }}
+                >
+                  {isConfirmingOutbound ? 'Đang xử lý & hoàn tạm giữ...' : 'Xác nhận đã trả hàng về kệ'}
+                </button>
+              </div>
+            );
+          })}
+        </section>
+      )}
       <h2 style={{margin:'8px 0 3px'}}>Đơn cần soạn</h2>
       <p style={{margin:'0 0 14px',color:'#526575'}}>{effectiveWhCode} · {availableOrders.length} đơn</p>
       {availableOrders.length === 0 && <p>{isLoading ? 'Đang tải đơn…' : 'Chưa có đơn được giao soạn.'}</p>}

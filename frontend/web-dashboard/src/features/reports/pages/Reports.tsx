@@ -59,6 +59,7 @@ const ORDER_API = `${getApiHost(3004)}/orders`;
 const OUTBOUND_API = `${getApiHost(3007)}/outbound-orders`;
 const INVENTORY_API = getApiHost(3011);
 const INBOUND_API = `${getApiHost(3006)}/inbound-orders`;
+const PRODUCT_API = `${getApiHost(3010)}/products`;
 const SOCKET_URL = getApiHost(3004);
 
 type MainReportTab = 'TAB_REVENUE' | 'TAB_INVENTORY' | 'TAB_COD' | 'TAB_EXPIRY';
@@ -263,6 +264,7 @@ export const Reports: React.FC = () => {
   const [rawOutbounds, setRawOutbounds] = useState<any[]>([]);
   const [rawInventoryLots, setRawInventoryLots] = useState<any[]>([]);
   const [rawInbounds, setRawInbounds] = useState<any[]>([]);
+  const [rawProducts, setRawProducts] = useState<any[]>([]);
 
   // Driver COD Reconciled State (Persisted in localStorage)
   const [reconciledDriverIds, setReconciledDriverIds] = useState<Record<string, boolean>>(() => {
@@ -315,47 +317,65 @@ export const Reports: React.FC = () => {
       const orderUrl = activeWh && activeWh !== 'ALL'
         ? `${ORDER_API}?warehouseCode=${encodeURIComponent(activeWh)}`
         : ORDER_API;
-      const orderRes = await fetch(orderUrl).catch(() => null);
-      if (orderRes && orderRes.ok) {
-        const orderData = await orderRes.json();
-        if (Array.isArray(orderData)) setRawOrders(orderData);
-      }
-
       // 2. Fetch Outbound Orders
       const obUrl = activeWh && activeWh !== 'ALL'
-        ? `${OUTBOUND_API}?warehouseCode=${encodeURIComponent(activeWh)}&limit=100`
-        : `${OUTBOUND_API}?limit=100`;
-      const obRes = await fetch(obUrl).catch(() => null);
-      if (obRes && obRes.ok) {
-        const obData = await obRes.json();
-        if (Array.isArray(obData)) setRawOutbounds(obData);
-      }
-
+        ? `${OUTBOUND_API}?warehouseCode=${encodeURIComponent(activeWh)}&limit=1000`
+        : `${OUTBOUND_API}?limit=1000`;
       // 3. Fetch Real Inventory Lots
       const lotsUrl = activeWh && activeWh !== 'ALL'
-        ? `${INVENTORY_API}/inventory/lots?warehouseCode=${encodeURIComponent(activeWh)}&limit=1000`
-        : `${INVENTORY_API}/inventory/lots?limit=1000`;
-      const lotsRes = await fetch(lotsUrl).catch(() => null);
-      if (lotsRes && lotsRes.ok) {
-        const lotsData = await lotsRes.json();
-        if (Array.isArray(lotsData)) setRawInventoryLots(lotsData);
-      }
-
+        ? `${INVENTORY_API}/inventory/lots?warehouseCode=${encodeURIComponent(activeWh)}&limit=5000`
+        : `${INVENTORY_API}/inventory/lots?limit=5000`;
       // 4. Fetch Inbound Orders
       const inbUrl = activeWh && activeWh !== 'ALL'
-        ? `${INBOUND_API}?warehouseCode=${encodeURIComponent(activeWh)}&limit=50`
-        : `${INBOUND_API}?limit=50`;
-      const inbRes = await fetch(inbUrl, {headers:{Authorization:'Bearer '+token}}).catch(() => null);
+        ? `${INBOUND_API}?warehouseCode=${encodeURIComponent(activeWh)}&limit=500`
+        : `${INBOUND_API}?limit=500`;
+      // 5. Fetch Products Catalog for SKU / Name / CostPrice mapping
+      const prodUrl = `${PRODUCT_API}?limit=3000`;
+
+      const authHeaders = token ? { Authorization: `Bearer ${token}` } : undefined;
+      const [orderRes, obRes, lotsRes, inbRes, prodRes] = await Promise.all([
+        fetch(orderUrl).catch(() => null),
+        fetch(obUrl).catch(() => null),
+        fetch(lotsUrl).catch(() => null),
+        fetch(inbUrl, { headers: authHeaders }).catch(() => null),
+        fetch(prodUrl, { headers: authHeaders }).catch(() => null),
+      ]);
+
+      if (orderRes && orderRes.ok) {
+        const orderData = await orderRes.json();
+        const arr = Array.isArray(orderData) ? orderData : (orderData?.items || orderData?.data || []);
+        setRawOrders(arr);
+      }
+
+      if (obRes && obRes.ok) {
+        const obData = await obRes.json();
+        const arr = Array.isArray(obData) ? obData : (obData?.items || obData?.data || []);
+        setRawOutbounds(arr);
+      }
+
+      if (lotsRes && lotsRes.ok) {
+        const lotsData = await lotsRes.json();
+        const arr = Array.isArray(lotsData) ? lotsData : (lotsData?.items || lotsData?.data || []);
+        setRawInventoryLots(arr);
+      }
+
       if (inbRes && inbRes.ok) {
         const inbData = await inbRes.json();
-        if (Array.isArray(inbData)) setRawInbounds(inbData);
+        const arr = Array.isArray(inbData) ? inbData : (inbData?.items || inbData?.data || []);
+        setRawInbounds(arr);
+      }
+
+      if (prodRes && prodRes.ok) {
+        const prodData = await prodRes.json();
+        const arr = Array.isArray(prodData) ? prodData : (prodData?.items || prodData?.data || []);
+        setRawProducts(arr);
       }
     } catch (e) {
       console.error('Error fetching report data:', e);
     } finally {
       if (showLoading) setLoading(false);
     }
-  }, [activeWh]);
+  }, [activeWh, token]);
 
   // Real-time WebSocket connection to OrderGateway (:3004) for Instant Zero-F5 Report Sync
   useEffect(() => {
@@ -665,27 +685,60 @@ export const Reports: React.FC = () => {
     ];
   }, [revenueStats]);
 
-  // 2. INVENTORY (S10) CALCULATIONS
+  // 2. INVENTORY (S10) CALCULATIONS FROM REAL LOTS, PRODUCTS, INBOUND & OUTBOUND
   const inventoryReportData: InventoryItemReport[] = useMemo(() => {
     if (rawInventoryLots.length > 0) {
+      const prodByIdOrSku = new Map<string, any>();
+      rawProducts.forEach((p: any) => {
+        if (p?.id) prodByIdOrSku.set(String(p.id).toLowerCase(), p);
+        if (p?.sku) prodByIdOrSku.set(String(p.sku).toLowerCase(), p);
+      });
+
+      const inQtyBySku = new Map<string, number>();
+      rawInbounds.forEach((inb: any) => {
+        if (String(inb?.status || '').toUpperCase() !== 'COMPLETED') return;
+        (inb.items || []).forEach((it: any) => {
+          const k = String(it.sku || it.productId || '').toLowerCase();
+          if (!k) return;
+          const q = Number(it.acceptedQuantity ?? it.receivedQuantity ?? it.expectedQuantity ?? 0);
+          inQtyBySku.set(k, (inQtyBySku.get(k) || 0) + q);
+        });
+      });
+
+      const outQtyBySku = new Map<string, number>();
+      rawOutbounds.forEach((ob: any) => {
+        const st = String(ob?.status || '').toUpperCase();
+        if (!['CONFIRMED', 'READY_FOR_DELIVERY', 'SHIPPED', 'DELIVERING', 'DELIVERED', 'COMPLETED'].includes(st)) return;
+        (ob.items || []).forEach((it: any) => {
+          const k = String(it.sku || it.productId || '').toLowerCase();
+          if (!k) return;
+          const q = Number(it.pickedQuantity ?? it.requestedQuantity ?? 0);
+          outQtyBySku.set(k, (outQtyBySku.get(k) || 0) + q);
+        });
+      });
+
       const skuMap = new Map<string, any>();
       rawInventoryLots.forEach(lot => {
-        const key = lot.sku || lot.productId || lot.lotCode || 'SKU-001';
+        const matchedProd =
+          prodByIdOrSku.get(String(lot.productId || '').toLowerCase()) ||
+          prodByIdOrSku.get(String(lot.sku || '').toLowerCase());
+        const key = matchedProd?.sku || lot.sku || lot.productId || lot.lotCode || 'SKU-001';
         if (!skuMap.has(key)) {
+          const zoneRaw = String(lot.zone || matchedProd?.storageZone || '').toUpperCase();
           skuMap.set(key, {
             sku: key,
-            name: lot.productName || lot.product?.name || lot.sku,
-            category: lot.category || 'Thực phẩm tươi sống',
-            unit: lot.unit || 'Kg',
-            tempZone: lot.temperatureZone || (lot.zone === 'COLD' ? 'Kho Mát' : lot.zone === 'FROZEN' ? 'Kho Đông' : 'Kho Khô'),
+            name: matchedProd?.name || lot.productName || lot.product?.name || key,
+            category: matchedProd?.category || lot.category || 'Thực phẩm',
+            unit: matchedProd?.unit || lot.unit || 'SP',
+            tempZone: lot.temperatureZone || (zoneRaw === 'COLD' || zoneRaw === 'COOL' ? 'Kho Mát' : zoneRaw === 'FROZEN' ? 'Kho Đông' : 'Kho Khô'),
             closeQty: 0,
-            costPrice: Number(lot.costPrice || 50000),
+            costPrice: Number(lot.costPrice || matchedProd?.costPrice || matchedProd?.price || 50000),
             nearExpiryQty: 0,
             minDaysLeft: 999,
           });
         }
         const item = skuMap.get(key);
-        const qty = Number(lot.remainingQty ?? lot.quantity ?? 0);
+        const qty = Number(lot.remainingQty ?? lot.quantity ?? 0) + Number(lot.reservedQty ?? 0);
         item.closeQty += qty;
 
         if (lot.expiryDate) {
@@ -698,9 +751,11 @@ export const Reports: React.FC = () => {
       });
 
       return Array.from(skuMap.values()).map(item => {
-        const inQty = Math.round(item.closeQty * 1.8);
-        const outQty = Math.round(inQty - item.closeQty * 0.2);
-        const openQty = Math.max(0, item.closeQty + outQty - inQty);
+        const k = String(item.sku || '').toLowerCase();
+        const inQty = +(inQtyBySku.get(k) || 0).toFixed(3);
+        const outQty = +(outQtyBySku.get(k) || 0).toFixed(3);
+        const closeQty = +Number(item.closeQty || 0).toFixed(3);
+        const openQty = +Math.max(0, closeQty + outQty - inQty).toFixed(3);
         const cost = item.costPrice;
 
         return {
@@ -710,13 +765,13 @@ export const Reports: React.FC = () => {
           unit: item.unit,
           tempZone: item.tempZone,
           openQty,
-          openAmount: openQty * cost,
+          openAmount: Math.round(openQty * cost),
           inQty,
-          inAmount: inQty * cost,
+          inAmount: Math.round(inQty * cost),
           outQty,
-          outAmount: outQty * cost,
-          closeQty: item.closeQty,
-          closeAmount: item.closeQty * cost,
+          outAmount: Math.round(outQty * cost),
+          closeQty,
+          closeAmount: Math.round(closeQty * cost),
           costPrice: cost,
           nearExpiryQty: item.nearExpiryQty,
           daysLeft: item.minDaysLeft === 999 ? 30 : Math.max(0, item.minDaysLeft),
@@ -732,7 +787,7 @@ export const Reports: React.FC = () => {
       { sku: 'SKU-VEG-05', name: 'Rau xà lách thủy canh Đà Lạt', category: 'Rau củ quả', unit: 'Gói', tempZone: 'Kho Mát (0-4°C)', openQty: 150, openAmount: 3750000, inQty: 400, inAmount: 10000000, outQty: 430, outAmount: 10750000, closeQty: 120, closeAmount: 3000000, costPrice: 25000, nearExpiryQty: 10, daysLeft: 1 },
       { sku: 'SKU-RICE-06', name: 'Gạo sạch ST25 Thơm Thượng Hạng', category: 'Lương thực khô', unit: 'Túi 5kg', tempZone: 'Kho Khô (20-25°C)', openQty: 200, openAmount: 36000000, inQty: 300, inAmount: 54000000, outQty: 280, outAmount: 50400000, closeQty: 220, closeAmount: 39600000, costPrice: 180000, nearExpiryQty: 0, daysLeft: 180 },
     ];
-  }, [rawInventoryLots]);
+  }, [rawInventoryLots, rawProducts, rawInbounds, rawOutbounds]);
 
   const totalInventoryCloseAmount = inventoryReportData.reduce((acc, i) => acc + i.closeAmount, 0);
   const totalOutAmount = inventoryReportData.reduce((acc, i) => acc + i.outAmount, 0);
@@ -850,8 +905,19 @@ export const Reports: React.FC = () => {
   }, [combinedOrders]);
 
   const totalCodSettled = useMemo(() => {
-    return driversReport.filter(d => reconciledDriverIds[d.id]).reduce((acc, d) => acc + d.cod, 0);
-  }, [driversReport, reconciledDriverIds]);
+    const dbSettled = combinedOrders.reduce((sum, o) => {
+      const status = (o.status || '').toUpperCase();
+      const pMethod = String(o.paymentMethod || '').toLowerCase();
+      const isOnlinePay = ['online', 'bank_transfer', 'momo', 'vnpay', 'card', 'credit_card', 'atm', 'source_prepaid'].includes(pMethod);
+      const isCompleted = ['COMPLETED', 'DELIVERED', 'PAID'].includes(status);
+      const isSettled = String(o.codSettledStatus || o.cod_settled_status || '').toUpperCase() === 'SETTLED';
+      if (isCompleted && !isOnlinePay && isSettled) {
+        return sum + Number(o.totalAmount || 0);
+      }
+      return sum;
+    }, 0);
+    return Math.min(totalCodCollected, Math.max(dbSettled, driversReport.filter(d => reconciledDriverIds[d.id]).reduce((acc, d) => acc + d.cod, 0)));
+  }, [combinedOrders, driversReport, reconciledDriverIds, totalCodCollected]);
 
   const totalCodPending = Math.max(0, totalCodCollected - totalCodSettled);
 
@@ -1077,7 +1143,7 @@ export const Reports: React.FC = () => {
                   combinedOrders.map(o => [o.orderCode, o.customerName, o.totalAmount, o.status, o.paymentMethod, o.createdAt])
                 );
               } else if (activeTab === 'TAB_INVENTORY') {
-                exportToCsv('So_Kho_NXT', ['Mã hàng', 'Tên sản phẩm', 'ĐVT', 'Khu vực', 'Tồn đầu kỳ', 'Nhập trong kỳ', 'Xuất trong kỳ', 'Tồn cuối kỳ', 'Giá vốn (VND)', 'Thành tiền (VND)'],
+                exportToCsv('So_Kho_NXT', ['Mã hàng', 'Tên sản phẩm', 'ĐVT', 'Vị trí', 'Tồn đầu kỳ', 'Nhập trong kỳ', 'Xuất trong kỳ', 'Tồn cuối kỳ', 'Giá vốn (VND)', 'Thành tiền (VND)'],
                   inventoryReportData.map(i => [i.sku, i.name, i.unit, i.tempZone, i.openQty, i.inQty, i.outQty, i.closeQty, i.costPrice, i.closeAmount])
                 );
               } else if (activeTab === 'TAB_COD') {
@@ -1546,7 +1612,7 @@ export const Reports: React.FC = () => {
                     <th style={{ padding: '9px 10px', fontWeight: 600 }}>Mã Hàng</th>
                     <th style={{ padding: '9px 10px', fontWeight: 600 }}>Tên Sản Phẩm</th>
                     <th style={{ padding: '9px 10px', fontWeight: 600 }}>ĐVT</th>
-                    <th style={{ padding: '9px 10px', fontWeight: 600 }}>Khu Vực</th>
+                    <th style={{ padding: '9px 10px', fontWeight: 600 }}>Vị Trí</th>
                     <th style={{ padding: '9px 10px', fontWeight: 600, textAlign: 'right' }}>Tồn Đầu</th>
                     <th style={{ padding: '9px 10px', fontWeight: 600, textAlign: 'right' }}>Nhập Trong Kỳ</th>
                     <th style={{ padding: '9px 10px', fontWeight: 600, textAlign: 'right' }}>Xuất Trong Kỳ</th>
@@ -1941,7 +2007,7 @@ export const Reports: React.FC = () => {
                   <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #cbd5e1', color: '#334155', textAlign: 'left' }}>
                     <th style={{ padding: '10px 12px', fontWeight: 600 }}>Mã Hàng</th>
                     <th style={{ padding: '10px 12px', fontWeight: 600 }}>Tên Sản Phẩm</th>
-                    <th style={{ padding: '10px 12px', fontWeight: 600 }}>Khu Vực Bảo Quản</th>
+                    <th style={{ padding: '10px 12px', fontWeight: 600 }}>Vị Trí Bảo Quản</th>
                     <th style={{ padding: '10px 12px', fontWeight: 600, textAlign: 'right' }}>Số Lượng Tồn</th>
                     <th style={{ padding: '10px 12px', fontWeight: 600, textAlign: 'right' }}>Lượng Cận Date</th>
                     <th style={{ padding: '10px 12px', fontWeight: 600, textAlign: 'center' }}>Số Ngày Còn Lại</th>

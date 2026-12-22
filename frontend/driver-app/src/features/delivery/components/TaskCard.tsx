@@ -10,6 +10,7 @@ import { resolveProductUnit, calculatePackingBoxes } from '@/shared';
 interface TaskCardProps {
   task: DeliveryTask;
   isLoaded?: boolean;
+  hasActiveDelivery?: boolean;
   pendingUnloadedCount?: number;
   onMarkLoaded?: () => void;
   onPress: () => void;
@@ -22,6 +23,7 @@ interface TaskCardProps {
 export const TaskCard: React.FC<TaskCardProps> = ({
   task,
   isLoaded = false,
+  hasActiveDelivery = false,
   pendingUnloadedCount = 0,
   onMarkLoaded,
   onPress,
@@ -166,7 +168,10 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           <TouchableOpacity
             style={[
               styles.inTransitPodBtn,
-              { backgroundColor: isLoaded ? '#334155' : '#0f766e', opacity: isLoaded ? 0.85 : 1 },
+              {
+                backgroundColor: isLoaded ? '#334155' : hasActiveDelivery ? '#94a3b8' : '#0f766e',
+                opacity: isLoaded ? 0.85 : 1,
+              },
             ]}
             disabled={isLoaded}
             onPress={() => {
@@ -181,7 +186,11 @@ export const TaskCard: React.FC<TaskCardProps> = ({
               <QrCode size={14} color="#ffffff" style={{ marginRight: 6 }} />
             )}
             <Text style={[styles.inTransitPodBtnText, isLoaded && { color: '#e2e8f0' }]}>
-              {isLoaded ? 'Đã xếp hàng lên xe ✓' : 'Xác nhận xếp hàng'}
+              {isLoaded
+                ? 'Đã xếp hàng lên xe ✓'
+                : hasActiveDelivery
+                ? 'Chờ giao xong chuyến hiện tại'
+                : 'Xác nhận xếp hàng'}
             </Text>
           </TouchableOpacity>
         ) : task.status === 'IN_TRANSIT' ? (

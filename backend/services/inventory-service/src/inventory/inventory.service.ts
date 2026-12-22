@@ -495,10 +495,32 @@ export class InventoryService implements OnModuleInit {
           slot?.rackUsedQty != null &&
           slot?.rackMaxCapacity != null &&
           slot.rackUsedQty + line.quantity > slot.rackMaxCapacity;
-        if (!slot || slot.zone !== p.storageType || weight > slot.availableKg || rackFull ||
-            await manager.findOneBy(Lot, [{warehouseCode, location:line.location, remainingQty:MoreThan(0)}, {warehouseCode, location:line.location, reservedQty:MoreThan(0)}]))
+        const isReturnReceipt = String(orderCode || '').startsWith('RET-');
+        const productKeys = Array.from(new Set([p.id, p.sku].filter(Boolean)));
+        const existingOriginalLot = isReturnReceipt && line.batchNumber
+          ? await manager.findOne(Lot, {
+              where: [
+                { warehouseCode, lotCode: line.batchNumber, productId: In(productKeys), location: line.location },
+                { warehouseCode, batchNumber: line.batchNumber, productId: In(productKeys), location: line.location },
+              ],
+              lock: { mode: 'pessimistic_write' },
+            })
+          : null;
+
+        const occupyingLots = await manager.find(Lot, {
+          where: [
+            { warehouseCode, location: line.location, remainingQty: MoreThan(0) },
+            { warehouseCode, location: line.location, reservedQty: MoreThan(0) },
+          ],
+        });
+        const occupiedByOther = occupyingLots.some((l) => l.id !== existingOriginalLot?.id);
+
+        const slotInvalid = existingOriginalLot
+          ? (slot ? (slot.zone !== p.storageType || weight > slot.availableKg || rackFull) : false)
+          : (!slot || slot.zone !== p.storageType || weight > slot.availableKg || rackFull);
+        if (slotInvalid || occupiedByOther || (!existingOriginalLot && occupyingLots.length > 0))
           throw new BadRequestException(`Ô ${line.location} đã có hàng, sai vùng hoặc không đủ sức chứa.`);
-        if (slot.rackCode) {
+        if (slot?.rackCode) {
           for (const s of slots) {
             if (s.rackCode === slot.rackCode && s.rackUsedQty != null) s.rackUsedQty += line.quantity;
           }
@@ -516,16 +538,29 @@ export class InventoryService implements OnModuleInit {
           throw new BadRequestException(line.sku + ': kiểm tra lại QR, hạn dùng, nhiệt độ hoặc bao bì trước khi ghi tồn.');
         if (!Number.isFinite(expiry.getTime()) || expiry.getTime() <= Date.now())
           throw new BadRequestException(`Hạn sử dụng không hợp lệ cho ${line.sku}.`);
-        const lotCode = 'LOT-' + line.itemId;
-        const lot = await manager.save(Lot, manager.create(Lot, {
-          lotCode, batchNumber: line.batchNumber, productId: p.id, supplierId, warehouseCode,
-          quantity: line.quantity, remainingQty: line.quantity, expiryDate: expiry,
-          importDate: new Date(), location: line.location, zone: slot.zone === 'COLD' ? 'COOL' : slot.zone,
-          status: LotStatus.NORMAL, riskScore: 0, createdBy: operator,
-        }));
+
+        let lot: Lot;
+        let lotCode: string;
+        if (existingOriginalLot) {
+          existingOriginalLot.quantity = +(Number(existingOriginalLot.quantity || 0) + Number(line.quantity || 0)).toFixed(3);
+          existingOriginalLot.remainingQty = +(Number(existingOriginalLot.remainingQty || 0) + Number(line.quantity || 0)).toFixed(3);
+          if (existingOriginalLot.status !== LotStatus.EXPIRED) {
+            existingOriginalLot.status = LotStatus.NORMAL;
+          }
+          lot = await manager.save(Lot, existingOriginalLot);
+          lotCode = lot.lotCode;
+        } else {
+          lotCode = 'LOT-' + line.itemId;
+          lot = await manager.save(Lot, manager.create(Lot, {
+            lotCode, batchNumber: line.batchNumber, productId: p.id, supplierId, warehouseCode,
+            quantity: line.quantity, remainingQty: line.quantity, expiryDate: expiry,
+            importDate: new Date(), location: line.location, zone: slot.zone === 'COLD' ? 'COOL' : slot.zone,
+            status: LotStatus.NORMAL, riskScore: 0, createdBy: operator,
+          }));
+        }
         await manager.save(StockMovement, manager.create(StockMovement, {
           lotId: lot.id, movementType: MovementType.IN, quantity: line.quantity,
-          reason: `IMPORT ${orderCode} / ${line.sku} / ${line.batchNumber} / ${lotCode}`, performedBy: operator,
+          reason: `${existingOriginalLot ? 'RETURN' : 'IMPORT'} ${orderCode} / ${line.sku} / ${line.batchNumber} / ${lotCode}`, performedBy: operator,
         }));
         const entry = { itemId: line.itemId, lotCode, lotId: lot.id, quantity: line.quantity };
         await this.outboxService.recordEvent('INVENTORY_LOT', lot.id, 'lot_imported', {
@@ -538,6 +573,14 @@ export class InventoryService implements OnModuleInit {
     });
     await this.invalidateLotsCache();
     for (const sku of new Set(items.map(i => i.sku))) this.syncProductServiceStock(sku).catch(() => {});
+    fetch('http://localhost:3004/orders/broadcast', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        event: 'inventory_updated',
+        payload: { action: 'import', orderCode, warehouseCode, timestamp: new Date().toISOString() },
+      }),
+    }).catch(() => {});
     return result;
   }
 
@@ -990,6 +1033,14 @@ export class InventoryService implements OnModuleInit {
     if (changed.size) {
       await this.invalidateLotsCache();
       for (const product of changed) this.syncProductServiceStock(product).catch(() => {});
+      fetch('http://localhost:3004/orders/broadcast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          event: 'inventory_updated',
+          payload: { action, reservationId: id, productIds: Array.from(changed), timestamp: new Date().toISOString() },
+        }),
+      }).catch(() => {});
     }
     return result;
   }
@@ -1148,6 +1199,14 @@ export class InventoryService implements OnModuleInit {
     });
     this.invalidateLotsCache();
     for (const id of products) this.syncProductServiceStock(id).catch(() => {});
+    fetch('http://localhost:3004/orders/broadcast', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        event: 'inventory_updated',
+        payload: { action: 'release', reservationId, productIds: Array.from(products), timestamp: new Date().toISOString() },
+      }),
+    }).catch(() => {});
     return { restored: true };
   }
 

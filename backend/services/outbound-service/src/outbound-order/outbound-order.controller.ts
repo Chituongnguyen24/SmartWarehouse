@@ -254,6 +254,14 @@ export class OutboundOrderController {
     return this.service.updateStatus(id, 'DELIVERED', body);
   }
 
+  @Put(':id/confirm-putaway')
+  @Post(':id/confirm-putaway')
+  @ApiOperation({ summary: 'Nhân viên kho xác nhận đã trả hàng đã soạn về kệ và giải phóng tạm giữ' })
+  async confirmPutaway(@Param('id') id: string, @Headers('authorization') auth: string) {
+    await this.operatorFor(id, auth);
+    return this.service.confirmPutaway(id, auth);
+  }
+
   @Patch(':id')
   @ApiOperation({ summary: 'Chỉnh sửa thông tin phiếu xuất kho' })
   async update(@Param('id') id: string, @Body() body: any, @Headers('authorization') auth:string) {

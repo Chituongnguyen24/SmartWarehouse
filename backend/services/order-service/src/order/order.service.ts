@@ -1329,8 +1329,8 @@ export class OrderService {
       order: { createdAt: 'DESC' },
     }).catch(() => [] as CodSettlement[]);
 
-    const start = filter.startDate ? new Date(filter.startDate + 'T00:00:00.000Z') : null;
-    const end = filter.endDate ? new Date(filter.endDate + 'T23:59:59.999Z') : null;
+    const start = filter.startDate ? new Date(filter.startDate + 'T00:00:00.000+07:00') : null;
+    const end = filter.endDate ? new Date(filter.endDate + 'T23:59:59.999+07:00') : null;
 
     // Filter orders
     const filteredOrders = allOrders.filter(o => {
@@ -1444,11 +1444,13 @@ export class OrderService {
 
       const d = driverStatsMap[dId];
       d.totalOrdersCount++;
+      const isCodOrder =
+        ((o.paymentMethod || '').toLowerCase() === 'cod' || Number(o.codCollectedAmount || 0) > 0 || !o.isPaid) &&
+        (o.paymentMethod || '').toLowerCase() !== 'source_prepaid';
       if (o.status === OrderStatus.COMPLETED) {
         d.completedOrdersCount++;
         const amt = Number(o.codCollectedAmount || o.totalAmount || 0);
-        const isCod = (o.paymentMethod || '').toLowerCase() === 'cod' || !o.isPaid;
-        if (isCod && amt > 0) {
+        if (isCodOrder && amt > 0) {
           d.codCollected += amt;
         }
       } else if (o.status === OrderStatus.FAILED_DELIVERY || o.status === OrderStatus.RETURN_TO_WAREHOUSE) {
@@ -1479,8 +1481,10 @@ export class OrderService {
     const totalSettled = driversReport.reduce((acc, d) => acc + d.codSettled, 0);
     const totalRemaining = driversReport.reduce((acc, d) => acc + d.remainingCod, 0);
     const totalCodOrders = filteredOrders.filter(o => {
-      const isCod = (o.paymentMethod || '').toLowerCase() === 'cod' || !o.isPaid;
-      return isCod && Number(o.totalAmount || 0) > 0;
+      const isCod =
+        ((o.paymentMethod || '').toLowerCase() === 'cod' || Number(o.codCollectedAmount || 0) > 0 || !o.isPaid) &&
+        (o.paymentMethod || '').toLowerCase() !== 'source_prepaid';
+      return isCod && Number(o.codCollectedAmount || o.totalAmount || 0) > 0;
     }).length;
     const settledOrdersCount = filteredOrders.filter(o => o.codSettledStatus === 'SETTLED').length;
     const pendingOrdersCount = Math.max(0, totalCodOrders - settledOrdersCount);
@@ -1491,7 +1495,9 @@ export class OrderService {
 
     // Formatted detailed order items
     const ordersList = filteredOrders.map(o => {
-      const isCod = (o.paymentMethod || '').toLowerCase() === 'cod' || !o.isPaid;
+      const isCod =
+        ((o.paymentMethod || '').toLowerCase() === 'cod' || Number(o.codCollectedAmount || 0) > 0 || !o.isPaid) &&
+        (o.paymentMethod || '').toLowerCase() !== 'source_prepaid';
       const codVal = isCod ? Number(o.codCollectedAmount || o.totalAmount || 0) : 0;
       return {
         id: o.id,
@@ -1505,9 +1511,9 @@ export class OrderService {
         assignedWarehouseCode: o.assignedWarehouseCode || 'WH-006',
         totalAmount: Number(o.totalAmount || 0),
         codAmount: codVal,
-        paymentMethod: o.paymentMethod || 'cod',
+        paymentMethod: codVal > 0 ? 'cod' : (o.paymentMethod || 'cod'),
         orderStatus: o.status,
-        codSettledStatus: o.codSettledStatus || (o.isPaid ? 'SETTLED' : 'UNSETTLED'),
+        codSettledStatus: o.codSettledStatus || (codVal > 0 ? 'UNSETTLED' : 'SETTLED'),
         codSettledAt: o.codSettledAt,
         podPhotoUrl: o.podPhotoUrl,
         completedAt: o.updatedAt || o.createdAt,

@@ -32,6 +32,7 @@ import {
   fetchOutboundOrders,
   confirmPickingApi,
   cancelOutboundOrderApi,
+  confirmPutawayApi,
   updateOutboundStatus,
   ApiOutboundOrder,
 } from '@/shared';
@@ -176,6 +177,10 @@ export const PackingStation: React.FC = () => {
   const [showRestockModal, setShowRestockModal] = useState<boolean>(false);
   const [restockedChecklist, setRestockedChecklist] = useState<{ [key: string]: boolean }>({});
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [putawayOrders, setPutawayOrders] = useState<ApiOutboundOrder[]>([]);
+  const [cancelledNoticeCodes, setCancelledNoticeCodes] = useState<string[]>([]);
+  const [putawayBusyId, setPutawayBusyId] = useState<string | null>(null);
+  const prevPackingMapRef = React.useRef<Map<string, string>>(new Map());
 
   // Selected Box Type Object
   const currentBoxOption = useMemo(() => {
@@ -246,6 +251,53 @@ export const PackingStation: React.FC = () => {
 
       setOrders(mapped);
 
+      const cancelledPutaway = allOrders
+        .filter(
+          o =>
+            o.status === 'CANCELLED' &&
+            String(o.notes || '').includes('[PUTAWAY]') &&
+            !String(o.notes || '').includes('[PUTAWAY_DONE]') &&
+            !o.failureReason &&
+            (o.items || []).some(it => Number(it.pickedQuantity || 0) > 0)
+        )
+        .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+      setPutawayOrders(cancelledPutaway);
+
+      if (prevPackingMapRef.current.size > 0) {
+        const activeIdSet = new Set(packingReadyOrders.map(o => o.id));
+        const putawayIdSet = new Set(cancelledPutaway.map(o => o.id));
+        const newlyCancelledNoPick: string[] = [];
+        const newlyCancelledWithPick: string[] = [];
+
+        prevPackingMapRef.current.forEach((orderCode, id) => {
+          if (!activeIdSet.has(id)) {
+            const matched = allOrders.find(o => o.id === id);
+            if (matched && matched.status === 'CANCELLED') {
+              if (putawayIdSet.has(id)) {
+                newlyCancelledWithPick.push(orderCode);
+              } else {
+                newlyCancelledNoPick.push(orderCode);
+              }
+            }
+          }
+        });
+
+        if (newlyCancelledNoPick.length > 0) {
+          setCancelledNoticeCodes(prev => Array.from(new Set([...prev, ...newlyCancelledNoPick])));
+        }
+        if (newlyCancelledWithPick.length > 0) {
+          setToastMessage(`Đơn ${newlyCancelledWithPick.join(', ')} đã bị hủy khi đóng gói! Vui lòng trả hàng đã lấy về kệ và xác nhận.`);
+          setTimeout(() => setToastMessage(null), 5000);
+        } else if (newlyCancelledNoPick.length > 0) {
+          setToastMessage(`Đơn ${newlyCancelledNoPick.join(', ')} đã bị hủy (chưa quét hàng nên không cần trả kệ).`);
+          setTimeout(() => setToastMessage(null), 4000);
+        }
+      }
+
+      const nextPackingMap = new Map<string, string>();
+      packingReadyOrders.forEach(o => nextPackingMap.set(o.id, o.orderCode));
+      prevPackingMapRef.current = nextPackingMap;
+
       // Selection logic
       const selectId = targetOrderId;
       const targetFound = selectId ? mapped.find(o => o.id === selectId || o.orderCode === selectId) : null;
@@ -301,6 +353,11 @@ export const PackingStation: React.FC = () => {
   useEffect(() => {
     if (lastEvent) {
       if (['outbound_order_created', 'outbound_order_updated', 'order_status_updated', 'order_cancelled'].includes(lastEvent.type)) {
+        const evtOrder = lastEvent.data || (lastEvent as any);
+        if (evtOrder?.orderCode && (lastEvent.type === 'order_cancelled' || evtOrder.status === 'CANCELLED')) {
+          setToastMessage(`Đơn ${evtOrder.orderCode} vừa bị hủy bởi quản lý. Vui lòng kiểm tra yêu cầu trả hàng về kệ (nếu đã lấy hàng).`);
+          setTimeout(() => setToastMessage(null), 5000);
+        }
         loadLivePackingOrders(true);
       }
     }
@@ -554,6 +611,137 @@ export const PackingStation: React.FC = () => {
         </div>
       </div>
 
+      {/* Cancelled Order Notice & Putaway Return-to-Shelf Section */}
+      {cancelledNoticeCodes.length > 0 && (
+        <div
+          style={{
+            backgroundColor: '#fffbeb',
+            border: '1px solid #fcd34d',
+            borderRadius: '10px',
+            padding: '10px 12px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#92400e', fontSize: '12.5px' }}>
+            <AlertTriangle size={16} color="#d97706" style={{ flexShrink: 0 }} />
+            <span>
+              Đơn <b>{cancelledNoticeCodes.join(', ')}</b> đã bị hủy (chưa lấy hàng nên không cần trả kệ).
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCancelledNoticeCodes([])}
+            style={{
+              backgroundColor: '#fde68a',
+              color: '#92400e',
+              border: 'none',
+              borderRadius: '6px',
+              padding: '4px 10px',
+              fontSize: '11.5px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            Đã hiểu
+          </button>
+        </div>
+      )}
+
+      {putawayOrders.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#991b1b' }}>
+            <AlertTriangle size={18} color="#dc2626" />
+            <strong style={{ fontSize: '14px' }}>Yêu cầu trả lại hàng về kệ ({putawayOrders.length})</strong>
+          </div>
+          {putawayOrders.map((ord) => {
+            const pickedLines = (ord.items || []).filter((it) => Number(it.pickedQuantity || 0) > 0);
+            const isBusy = putawayBusyId === ord.id;
+            return (
+              <div
+                key={`packing-putaway-${ord.id}`}
+                style={{
+                  backgroundColor: '#fef2f2',
+                  border: '1.5px solid #ef4444',
+                  borderRadius: '12px',
+                  padding: '12px 14px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                  <strong style={{ color: '#991b1b', fontSize: '13.5px' }}>{ord.orderCode}</strong>
+                  <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', backgroundColor: '#fee2e2', color: '#b91c1c' }}>
+                    Đơn đã hủy khi đóng gói
+                  </span>
+                </div>
+                <div style={{ fontSize: '12px', color: '#7f1d1d' }}>
+                  Vui lòng đưa lại các mặt hàng đã lấy dưới đây về đúng kệ trước khi xác nhận:
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {pickedLines.map((it, idx) => (
+                    <div
+                      key={it.id || `${ord.id}-pk-pt-${idx}`}
+                      style={{
+                        backgroundColor: '#ffffff',
+                        border: '1px solid #fecaca',
+                        borderRadius: '8px',
+                        padding: '8px 10px',
+                        fontSize: '12px',
+                        color: '#1e293b',
+                      }}
+                    >
+                      <div style={{ fontWeight: 700 }}>
+                        {it.productName || it.sku} — <span style={{ color: '#dc2626' }}>Trả {it.pickedQuantity} {it.unit || 'SP'}</span>
+                      </div>
+                      <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '2px' }}>
+                        Kệ: <b>{it.slotId || 'Đúng vị trí cũ'}</b>
+                        {it.lotCode ? ` · Lô: ${it.lotCode}` : ''}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={async () => {
+                    setPutawayBusyId(ord.id);
+                    try {
+                      await confirmPutawayApi(ord.id);
+                      setToastMessage(`Đã trả hàng về kệ và hoàn tạm giữ cho đơn ${ord.orderCode}.`);
+                      setTimeout(() => setToastMessage(null), 4000);
+                      await loadLivePackingOrders(true);
+                    } catch (err: any) {
+                      setToastMessage(err?.message || 'Chưa xác nhận trả hàng về kệ được.');
+                      setTimeout(() => setToastMessage(null), 4000);
+                    } finally {
+                      setPutawayBusyId(null);
+                    }
+                  }}
+                  style={{
+                    backgroundColor: '#dc2626',
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: '8px',
+                    padding: '10px 14px',
+                    fontSize: '12.5px',
+                    fontWeight: 700,
+                    cursor: isBusy ? 'not-allowed' : 'pointer',
+                    opacity: isBusy ? 0.7 : 1,
+                  }}
+                >
+                  {isBusy ? 'Đang xử lý & hoàn tạm giữ...' : 'Xác nhận đã trả hàng về kệ'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Header Tabs: Filter Orders (Pending vs Packed) */}
       <div style={{ display: 'flex', gap: '8px', backgroundColor: '#ffffff', padding: '4px', borderRadius: '14px', border: '1.5px solid #e2e8f0', boxShadow: '0 2px 6px rgba(0,0,0,0.03)' }}>
         {[
@@ -738,9 +926,9 @@ export const PackingStation: React.FC = () => {
 
           {/* Items Checklist from Picking Wave */}
           <div style={{ backgroundColor: '#f8fafc', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <div style={{ fontSize: '11px', fontWeight: 600, color: '#64748b', display: 'flex', justifyContent: 'space-between' }}>
+            <div style={{ fontSize: '11px', fontWeight: 600, color: '#64748b', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
               <span>DANH SÁCH SẢN PHẨM CẦN ĐÓNG GÓI ({selectedOrder.items.length} món):</span>
-              <span style={{ color: '#0284c7', fontWeight: 700 }}>TỔNG CỘNG: {selectedOrder.totalUnits} SP</span>
+              <span style={{ color: '#0284c7', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>TỔNG CỘNG: {selectedOrder.totalUnits} SP</span>
             </div>
 
             {selectedOrder.items?.some((it: any) => it.shelfLocation === 'TRANSFER_DOCK' || it.shelfLocation === 'PACKING_STATION') && (
@@ -770,17 +958,18 @@ export const PackingStation: React.FC = () => {
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
+                    gap: '10px',
                     fontSize: '12px',
                     color: '#0f172a',
                     padding: '6px 0',
                     borderBottom: idx < selectedOrder.items.length - 1 ? '1px solid #e2e8f0' : 'none',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <CheckCircle2 size={16} color="#059669" />
-                    <div>
-                      <div style={{ fontWeight: 600 }}>{it.name}</div>
-                      <div style={{ fontSize: '10px', color: '#64748b' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, minWidth: 0 }}>
+                    <CheckCircle2 size={16} color="#059669" style={{ flexShrink: 0 }} />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 600, lineHeight: 1.35 }}>{it.name}</div>
+                      <div style={{ fontSize: '10.5px', color: '#64748b', marginTop: '2px', lineHeight: 1.35, wordBreak: 'break-word' }}>
                         {isTransferItem ? (
                           <span style={{ color: '#c2410c', fontWeight: 600 }}>Bàn Đóng Gói (Hàng điều chuyển)</span>
                         ) : (
@@ -790,10 +979,10 @@ export const PackingStation: React.FC = () => {
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ fontWeight: 700, color: '#059669', fontSize: '13px' }}>x{it.qty} {it.unit}</span>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', flexShrink: 0 }}>
+                    <span style={{ fontWeight: 700, color: '#059669', fontSize: '13px', whiteSpace: 'nowrap' }}>x{it.qty} {it.unit}</span>
                     {it.isCold && (
-                      <span style={{ fontSize: '10px', backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #bae6fd', padding: '1px 5px', borderRadius: '4px', display: 'flex', alignItems: 'center', gap: '2px' }}>
+                      <span style={{ fontSize: '10px', backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #bae6fd', padding: '1px 6px', borderRadius: '4px', display: 'inline-flex', alignItems: 'center', gap: '3px', whiteSpace: 'nowrap' }}>
                         <Snowflake size={10} /> Lạnh
                       </span>
                     )}

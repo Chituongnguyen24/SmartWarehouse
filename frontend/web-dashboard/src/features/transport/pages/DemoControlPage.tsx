@@ -224,6 +224,7 @@ export const DemoControlPage: React.FC = () => {
             customerName: custName,
             customerPhone: custPhone,
             customerAddress: stop.address,
+            deliveryMethod: 'delivery',
             shippingLat: stop.lat,
             shippingLng: stop.lng,
             assignedWarehouseCode: warehouseCode,

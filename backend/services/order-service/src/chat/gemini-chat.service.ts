@@ -440,6 +440,7 @@ QUY TẮC ĐỊNH DẠNG (TUYỆT ĐỐI KHÔNG VI PHẠM):
 
 NGUYÊN TẮC TRẢ LỜI THÔNG MINH:
 - Khi người dùng hỏi về số liệu thực tế (lô cận hạn, tồn kho sản phẩm, vị trí kệ, tài xế, đơn hàng hôm nay, tiền COD, nhiệt độ độ ẩm IoT, dự báo nhập hàng), BẮT BUỘC gọi các tool tương ứng để lấy dữ liệu thật từ hệ thống, tuyệt đối KHÔNG bịa số liệu.
+- Khi người dùng hỏi "đơn nào đang giữ [sản phẩm]" hoặc "sản phẩm nào đang bị giữ tồn", BẮT BUỘC gọi tool get_orders_holding_product để trả về danh sách chính xác các đơn đang giữ hàng (kèm số lượng giữ, mã lô, trạng thái đơn).
 - Trả lời phân tích sâu, có nhận xét và đề xuất hành động cụ thể cho người quản lý kho.
 
 TRI THỨC VẬN HÀNH TỪ PGVECTOR RAG:
@@ -519,6 +520,18 @@ ${vectorContext}`;
         },
       },
       {
+        name: 'get_orders_holding_product',
+        description: 'Tìm chính xác các đơn hàng/phiếu xuất đang giữ tồn (reservedQty / HELD) cho một sản phẩm theo tên hoặc mã SKU.',
+        parameters: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: 'Tên sản phẩm hoặc mã SKU cần kiểm tra giữ hàng' },
+            warehouseCode: { type: 'string' },
+          },
+          required: ['query'],
+        },
+      },
+      {
         name: 'get_iot_telemetry',
         description: 'Đọc nhiệt độ, độ ẩm hiện tại của các kệ cảm biến IoT ESP32.',
         parameters: { type: 'object', properties: {} },
@@ -567,6 +580,7 @@ ${vectorContext}`;
                   location: l.location,
                   zone: l.zone,
                   remainingQty: l.remainingQty ?? l.quantity,
+                  reservedQty: Number(l.reservedQty || 0),
                   daysLeft,
                   expiryDate: l.expiryDate,
                 };
@@ -593,20 +607,23 @@ ${vectorContext}`;
 
           if (name === 'get_available_drivers') {
             const headers: Record<string, string> = authHeader ? { Authorization: authHeader } : {};
-            const [resDrivers, activeDeliveries] = await Promise.all([
+            const [resDrivers, ecomDeliveries, resOutbounds] = await Promise.all([
               fetch(`http://127.0.0.1:3012/users/drivers?warehouseCode=${encodeURIComponent(wh)}`, {
                 headers,
                 signal: AbortSignal.timeout(3500),
               }).catch(() => null),
               this.dataSource
                 .query(
-                  `SELECT driver_id, driver_name, COUNT(*)::int AS active_orders
+                  `SELECT id, "assignedDriverId", "assignedDriverName", status
                    FROM orders
-                   WHERE status IN ('DELIVERING', 'SHIPPED', 'OUT_FOR_DELIVERY')
-                     AND (driver_id IS NOT NULL OR driver_name IS NOT NULL)
-                   GROUP BY driver_id, driver_name`,
+                   WHERE status IN ('READY_FOR_DELIVERY', 'CONFIRMED', 'DELIVERING', 'SHIPPED', 'OUT_FOR_DELIVERY')
+                     AND ("assignedDriverId" IS NOT NULL OR "assignedDriverName" IS NOT NULL)`,
                 )
                 .catch(() => []),
+              fetch(`http://127.0.0.1:3007/outbound-orders?limit=1000`, {
+                headers,
+                signal: AbortSignal.timeout(3500),
+              }).catch(() => null),
             ]);
 
             if (resDrivers && !resDrivers.ok) {
@@ -614,24 +631,73 @@ ${vectorContext}`;
             }
             const driversData = resDrivers && resDrivers.ok ? await resDrivers.json() : [];
             const rawDrivers = Array.isArray(driversData) ? driversData : driversData.items || driversData.data || [];
-            const busyById = new Map<string, number>();
-            const busyByName = new Map<string, number>();
-            for (const row of activeDeliveries) {
-              if (row.driver_id) busyById.set(String(row.driver_id), Number(row.active_orders));
-              if (row.driver_name) busyByName.set(String(row.driver_name).toLowerCase(), Number(row.active_orders));
+
+            const obRaw = resOutbounds && resOutbounds.ok ? await resOutbounds.json().catch(() => []) : [];
+            const obList: any[] = Array.isArray(obRaw) ? obRaw : obRaw?.items || obRaw?.data || [];
+
+            const deliveringById = new Map<string, number>();
+            const deliveringByName = new Map<string, number>();
+            const waitingById = new Map<string, number>();
+            const waitingByName = new Map<string, number>();
+
+            const addCount = (driverId: any, driverName: any, status: string) => {
+              const st = String(status || '').toUpperCase();
+              const isDelivering = ['DELIVERING', 'SHIPPED', 'OUT_FOR_DELIVERY'].includes(st);
+              const targetIdMap = isDelivering ? deliveringById : waitingById;
+              const targetNameMap = isDelivering ? deliveringByName : waitingByName;
+              if (driverId) {
+                const k = String(driverId);
+                targetIdMap.set(k, (targetIdMap.get(k) || 0) + 1);
+              }
+              if (driverName) {
+                const k = String(driverName).trim().toLowerCase();
+                targetNameMap.set(k, (targetNameMap.get(k) || 0) + 1);
+              }
+            };
+
+            const seenEcomPrefixes = new Set<string>();
+            for (const row of ecomDeliveries) {
+              if (row.id) seenEcomPrefixes.add(`ECOMM-${String(row.id).slice(0, 8).toUpperCase()}`);
+              addCount(row.assignedDriverId, row.assignedDriverName, row.status);
+            }
+
+            for (const ob of obList) {
+              const st = String(ob?.status || '').toUpperCase();
+              if (!['READY_FOR_DELIVERY', 'CONFIRMED', 'DELIVERING', 'SHIPPED', 'OUT_FOR_DELIVERY'].includes(st)) continue;
+              if (!ob?.assignedDriverId && !ob?.assignedDriverName) continue;
+              const code = String(ob?.orderCode || '').toUpperCase();
+              if (code.startsWith('ECOMM-') && seenEcomPrefixes.has(code)) continue;
+              addCount(ob.assignedDriverId, ob.assignedDriverName, st);
             }
 
             const drivers = rawDrivers.map((d: any) => {
               const nameStr = d.fullName || d.name || 'Tài xế';
-              const activeOrders = busyById.get(String(d.id)) || busyByName.get(nameStr.toLowerCase()) || 0;
-              const isBusy = activeOrders > 0 || String(d.status || '').toUpperCase() === 'BUSY';
+              const dId = String(d.id || '');
+              const dNameKey = nameStr.trim().toLowerCase();
+              const deliveringOrders = deliveringById.get(dId) || deliveringByName.get(dNameKey) || 0;
+              const waitingOrders = waitingById.get(dId) || waitingByName.get(dNameKey) || 0;
+              const totalActive = deliveringOrders + waitingOrders;
+              const isStatusBusy = String(d.status || '').toUpperCase() === 'BUSY';
+
+              let availability = 'Đang rảnh (Sẵn sàng nhận đơn)';
+              if (deliveringOrders > 0) {
+                availability = `Đang đi giao (${deliveringOrders} đơn${waitingOrders > 0 ? `, +${waitingOrders} đơn chờ nhận` : ''})`;
+              } else if (waitingOrders > 0) {
+                availability = `Đã gán đơn chờ nhận (${waitingOrders} đơn)`;
+              } else if (isStatusBusy) {
+                availability = 'Đang bận';
+              }
+
               return {
                 name: nameStr,
                 phone: d.phone,
                 warehouseCode: d.warehouseCode || wh,
                 vehiclePlate: d.vehiclePlate || 'Chưa cập nhật',
                 vehicleType: d.vehicleType || 'Xe tải lạnh/thường',
-                availability: isBusy ? `Đang giao (${activeOrders} đơn)` : 'Đang rảnh (Sẵn sàng nhận đơn)',
+                deliveringOrders,
+                waitingOrders,
+                totalActiveOrders: totalActive,
+                availability,
               };
             });
 
@@ -702,6 +768,120 @@ ${vectorContext}`;
             return {
               byStatus: statusRows,
               codSummary: codRows[0] || { cod_orders: 0, cod_total: 0 },
+            };
+          }
+
+          if (name === 'get_orders_holding_product') {
+            const normalizeText = (s: string) =>
+              String(s || '')
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/[đĐ]/g, 'd')
+                .toLowerCase()
+                .trim();
+
+            const rawQuery = String(args.query || '');
+            const tokens = normalizeText(rawQuery).split(/\s+/).filter(Boolean);
+            const reqHeaders = authHeader ? { Authorization: authHeader } : {};
+            const [obRes, inbRes, lotsRes, products] = await Promise.all([
+              fetch(
+                `http://127.0.0.1:3007/outbound-orders?warehouseCode=${encodeURIComponent(wh)}&limit=500`,
+                { headers: reqHeaders, signal: AbortSignal.timeout(4000) },
+              ).catch(() => null),
+              fetch(
+                `http://127.0.0.1:3006/inbound-orders?warehouseCode=${encodeURIComponent(wh)}&limit=300`,
+                { headers: reqHeaders, signal: AbortSignal.timeout(4000) },
+              ).catch(() => null),
+              fetch(
+                `http://127.0.0.1:3011/inventory/lots?limit=500&warehouseCode=${encodeURIComponent(wh)}`,
+                { headers: reqHeaders, signal: AbortSignal.timeout(4000) },
+              ).catch(() => null),
+              this.getFreshProducts().catch(() => []),
+            ]);
+
+            if (!obRes || !obRes.ok) {
+              return { error: `outbound-service không phản hồi (HTTP ${obRes?.status || 'ERR'})` };
+            }
+            const obData = await obRes.json().catch(() => []);
+            const obList: any[] = Array.isArray(obData) ? obData : obData?.items || obData?.data || [];
+
+            const inbData = inbRes && inbRes.ok ? await inbRes.json().catch(() => []) : [];
+            const inbList: any[] = Array.isArray(inbData) ? inbData : inbData?.items || inbData?.data || [];
+            const returnOrderCodes = new Set(
+              inbList
+                .map((r: any) => String(r?.orderCode || '').toUpperCase())
+                .filter((c: string) => c.startsWith('RET-')),
+            );
+
+            const holdingOrders: any[] = [];
+            let totalReservedQty = 0;
+
+            for (const o of obList) {
+              const st = String(o?.status || '').toUpperCase();
+              const isPutaway = String(o?.notes || '').includes('[PUTAWAY]') && !String(o?.notes || '').includes('[PUTAWAY_DONE]');
+              // Mọi đơn có reservationId và chưa confirmedAt (và chưa hủy hoàn toàn, hoặc đang chờ trả kệ [PUTAWAY]) đều đang giữ tồn thực tế trong inventory-service
+              const stillHolding = Boolean(o?.reservationId) && !o?.confirmedAt && (st !== 'CANCELLED' || isPutaway);
+              if (!stillHolding) continue;
+
+              const matchedItems = (o.items || []).filter((it: any) => {
+                const hay = normalizeText(`${it?.sku || ''} ${it?.productName || ''} ${it?.lotCode || ''}`);
+                return tokens.length > 0 && tokens.every((tk) => hay.includes(tk));
+              });
+
+              if (matchedItems.length > 0) {
+                const qty = matchedItems.reduce((s: number, it: any) => s + Number(it?.requestedQuantity || 0), 0);
+                totalReservedQty += qty;
+                holdingOrders.push({
+                  orderCode: o.orderCode,
+                  status: isPutaway
+                    ? 'CANCELLED (Chờ trả kệ)'
+                    : st === 'DELIVERED' || st === 'COMPLETED'
+                      ? `${o.status} (Chưa chốt xuất kho - vẫn đang giữ tồn)`
+                      : o.status,
+                  customerName: o.requesterName || o.destination || 'Khách hàng',
+                  warehouseCode: o.warehouseCode || wh,
+                  quantity: qty,
+                  unit: matchedItems[0]?.unit || 'SP',
+                  lotCodes: Array.from(new Set(matchedItems.map((it: any) => it.lotCode).filter(Boolean))),
+                  slots: Array.from(new Set(matchedItems.map((it: any) => it.slotId).filter(Boolean))),
+                  createdAt: o.createdAt,
+                });
+              }
+            }
+
+            const lotsRaw = lotsRes && lotsRes.ok ? await lotsRes.json().catch(() => []) : [];
+            const lotsList: any[] = Array.isArray(lotsRaw) ? lotsRaw : lotsRaw?.items || lotsRaw?.data || [];
+            const prodMap = new Map((products || []).map((p: any) => [String(p.id), p]));
+            const matchedLots = lotsList
+              .filter((l: any) => {
+                const p = prodMap.get(String(l.productId || ''));
+                const hay = normalizeText(`${p?.sku || ''} ${p?.name || ''} ${l.lotCode || ''}`);
+                return tokens.length > 0 && tokens.every((tk) => hay.includes(tk));
+              })
+              .map((l: any) => {
+                const p = prodMap.get(String(l.productId || ''));
+                return {
+                  lotCode: l.lotCode,
+                  sku: p?.sku || l.productId,
+                  productName: p?.name || l.productId,
+                  location: l.location,
+                  remainingQty: Number(l.remainingQty ?? l.quantity ?? 0),
+                  reservedQty: Number(l.reservedQty || 0),
+                };
+              });
+
+            const actualLotRemainingQty = matchedLots.reduce((s, l) => s + l.remainingQty, 0);
+            const actualLotReservedQty = matchedLots.reduce((s, l) => s + l.reservedQty, 0);
+
+            return {
+              query: rawQuery,
+              warehouseCode: wh,
+              actualLotRemainingQty,
+              actualLotReservedQty,
+              matchedLots,
+              totalHoldingOrders: holdingOrders.length,
+              totalReservedQty: actualLotReservedQty > 0 ? Math.max(totalReservedQty, actualLotReservedQty) : totalReservedQty,
+              holdingOrders,
             };
           }
 

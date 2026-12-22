@@ -318,9 +318,9 @@ export const InboundReceiving: React.FC = () => {
       </div>
 
       {selectedInbound && (
-        <div style={{position:'fixed',inset:0,zIndex:1000,background:'#0c243481',display:'flex',alignItems:'flex-end'}}>
+        <div style={{position:'fixed',inset:0,zIndex:6000,background:'#0c243481',display:'flex',alignItems:'flex-end'}}>
           <div role="dialog" aria-modal="true" aria-label="Nhận hàng"
-            style={{width:'100%',maxWidth:720,maxHeight:'92dvh',margin:'0 auto',background:'#f5f8fa',borderRadius:'20px 20px 0 0',overflowY:'auto',padding:'0 16px 32px',boxSizing:'border-box'}}>
+            style={{width:'100%',maxWidth:720,maxHeight:'92dvh',margin:'0 auto',background:'#f5f8fa',borderRadius:'20px 20px 0 0',overflowY:'auto',WebkitOverflowScrolling:'touch',padding:'0 16px calc(32px + env(safe-area-inset-bottom, 0px))',boxSizing:'border-box'}}>
             <div style={{position:'sticky',top:0,zIndex:1,background:'#f5f8fa',display:'flex',alignItems:'center',justifyContent:'space-between',padding:'15px 0'}}>
               <strong style={{overflowWrap:'anywhere'}}>{selectedInbound.orderCode}</strong>
               <button type="button" aria-label="Đóng" onClick={()=>setSelectedInbound(null)}><X size={20}/></button>

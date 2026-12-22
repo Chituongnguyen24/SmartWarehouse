@@ -296,6 +296,8 @@ async function submitOutboundAction(orderId: string, action: string, body?: obje
 
 export const cancelOutboundOrderApi = (id: string, token?: string | null, returnedToShelf = false) =>
   submitOutboundAction(id, 'cancel', { returnedToShelf }, token);
+export const confirmPutawayApi = (id: string, token?: string | null) =>
+  submitOutboundAction(id, 'confirm-putaway', undefined, token);
 export const shipOutboundOrder = (id: string) => submitOutboundAction(id, 'ship');
 
 export const fetchPackingOrdersApi = async (warehouseCode?: string, token?: string | null) => {

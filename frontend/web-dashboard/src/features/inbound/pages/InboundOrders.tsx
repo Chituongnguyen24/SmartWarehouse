@@ -396,10 +396,12 @@ const InboundOrders: React.FC = () => {
       if (statusTab !== 'ALL') {
         if (statusTab === 'COMPLETED') {
           matchStatus = o.status === 'COMPLETED' || o.status === 'STORED';
-        } else if (statusTab === 'STORED') {
-          matchStatus = o.status === 'STORED';
+        } else if (statusTab === 'RECEIVING') {
+          matchStatus = o.status === 'RECEIVING' || o.status === 'RETURN_INSPECTION';
         } else if (statusTab === 'STORING') {
-          matchStatus = o.status === 'STORING';
+          matchStatus = o.status === 'STORING' || o.status === 'POSTING';
+        } else if (statusTab === 'REJECTED') {
+          matchStatus = ['REJECTED', 'REJECTION_PENDING', 'QUARANTINED'].includes(o.status);
         } else {
           matchStatus = o.status === statusTab;
         }
@@ -653,19 +655,12 @@ const InboundOrders: React.FC = () => {
         <div style={{ padding: '14px 18px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
           <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', flexWrap: 'wrap' }}>
             {[
-              { key: 'ALL', label: 'Tất cả trạng thái' },
+              { key: 'ALL', label: 'Tất cả' },
               { key: 'PENDING', label: 'Chờ nhận' },
               { key: 'RECEIVING', label: 'Đang nhận' },
-              { key: 'RETURN_INSPECTION', label: 'Kiểm hàng trả' },
               { key: 'QUALITY_CHECK', label: 'Kiểm định (QC)' },
               { key: 'STORING', label: 'Đang lưu kho' },
-              { key: 'POSTING', label: 'Chờ ghi tồn' },
-              { key:'PURCHASE_OPEN', label:'Đơn mua mở' },
-              { key:'PURCHASE_CLOSED', label:'Đơn mua đã chốt' },
-              { key:'QUARANTINED', label:'Cách ly chờ duyệt' },
-              { key: 'REJECTION_PENDING', label: 'Chờ trả/hủy' },
-              { key: 'REJECTED', label: 'Từ chối' },
-              { key: 'STORED', label: 'Đã lưu kho' },
+              { key: 'REJECTED', label: 'Từ chối / Cách ly' },
               { key: 'COMPLETED', label: 'Hoàn tất' },
             ].map(tab => (
               <button

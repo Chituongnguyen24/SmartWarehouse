@@ -1156,15 +1156,15 @@ const OutboundOrders: React.FC = () => {
 
   const cancelAndRelease = async (order:OutboundOrder) => {
     const picked = order.items.some(i => i.pickedQuantity > 0);
-    const question = picked && !order.orderCode.startsWith('ECOMM-')
-      ? 'Xác nhận đã trả đủ hàng về đúng kệ trước khi hủy ' + order.orderCode + '?'
+    const question = picked
+      ? 'Hủy ' + order.orderCode + '? Đơn đã có hàng soạn sẽ hiển thị yêu cầu trả lại hàng về kệ ở giao diện soạn hàng trước khi hoàn tạm giữ.'
       : 'Hủy ' + order.orderCode + ' và hoàn giữ hàng theo lô?';
     if (!window.confirm(question)) return;
     setBusyOrder(order.id);
     try {
       const res = await fetch(API_BASE + '/outbound-orders/' + order.id + '/cancel',{
         method:'PUT',headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},
-        body:JSON.stringify({returnedToShelf:picked && !order.orderCode.startsWith('ECOMM-')}),
+        body:JSON.stringify({returnedToShelf:false}),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Chưa thể hủy phiếu.');
@@ -1176,8 +1176,9 @@ const OutboundOrders: React.FC = () => {
           payload: { id: order.id, orderCode: order.orderCode, status: 'CANCELLED' },
         }),
       }).catch(() => {});
-      if (data.restockStatus === 'WAITING_PUTAWAY') showToast('Đã hủy. Xác nhận trả kệ ở đơn bán sau khi đưa hàng về đúng lô.', 'info');
-      else if (data.restockStatus === 'PENDING_RELEASE') showToast('Đã dừng soạn. Hệ thống đang thử lại bước hoàn giữ hàng.', 'info');
+      if (data.restockStatus === 'WAITING_PUTAWAY' || String(data.notes || '').includes('[PUTAWAY]')) {
+        showToast('Đã hủy. Giao diện soạn hàng sẽ yêu cầu nhân viên trả hàng về kệ trước khi hoàn tạm giữ.', 'info');
+      } else if (data.restockStatus === 'PENDING_RELEASE') showToast('Đã dừng soạn. Hệ thống đang thử lại bước hoàn giữ hàng.', 'info');
       else showToast('Đã hủy phiếu và hoàn giữ hàng theo lô.');
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Lỗi khi hủy phiếu.', 'error');
@@ -2681,37 +2682,40 @@ const OutboundOrders: React.FC = () => {
             {/* Stepper Action Buttons */}
             <div style={{ marginTop: '2rem', display: 'flex', flexDirection: 'column', gap: '1rem', borderTop: '2px solid #e2e8f0', paddingTop: '1.5rem' }}>
               {canOperateWarehouse && (
-                activeLocks[selectedOrder.id] && activeLocks[selectedOrder.id].userId !== user?.id ? (
-                  <div style={{ padding: '16px', borderRadius: '12px', background: '#fffbeb', border: '1px solid #fde68a', color: '#92400e', textAlign: 'center', fontWeight: 700, fontSize: '0.9rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
-                    <Lock size={20} color="#d97706" /> 
-                    <span>Đơn hàng đang được nhân viên <b>{activeLocks[selectedOrder.id].userName}</b> thao tác trực tiếp dưới kho. Vui lòng chờ nhân viên hoàn tất trên thiết bị di động.</span>
-                  </div>
-                ) : (
-                  <>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                      {!selectedOrder.holdCommand && !isEditingOrder &&
-                        !selectedOrder.orderCode.startsWith('TRF-EXP-') && ['PENDING','PICKING','PACKING','PACKED','READY_FOR_DELIVERY','WAITING_TRANSFER'].includes(selectedOrder.status) && (
-                          <button
-                            type="button"
-                            className="btn"
-                            style={{ color: '#b42318', border: '1px solid #fecaca', background: '#fff5f5', padding: '9px 18px', borderRadius: '8px', fontWeight: 700 }}
-                            disabled={!!busyOrder}
-                            onClick={() => cancelAndRelease(selectedOrder)}
-                          >
-                            Hủy phiếu và hoàn giữ hàng
-                          </button>
-                      )}
-                      {selectedOrder.status === 'PENDING' && (
+                <>
+                  {!selectedOrder.holdCommand && !isEditingOrder &&
+                    !selectedOrder.orderCode.startsWith('TRF-EXP-') && ['PENDING','PICKING','PACKING','PACKED','READY_FOR_DELIVERY','WAITING_TRANSFER'].includes(selectedOrder.status) && (
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                         <button
                           type="button"
-                          className="btn btn-primary"
-                          style={{ padding: '9px 20px', borderRadius: '8px', fontWeight: 700 }}
-                          onClick={() => handleApproveOrder(selectedOrder.id)}
+                          className="btn"
+                          style={{ color: '#b42318', border: '1px solid #fecaca', background: '#fff5f5', padding: '9px 18px', borderRadius: '8px', fontWeight: 700 }}
+                          disabled={!!busyOrder}
+                          onClick={() => cancelAndRelease(selectedOrder)}
                         >
-                          Tiếp nhận phiếu
+                          Hủy phiếu và hoàn giữ hàng
                         </button>
-                      )}
+                      </div>
+                  )}
+                  {activeLocks[selectedOrder.id] && activeLocks[selectedOrder.id].userId !== user?.id ? (
+                    <div style={{ padding: '16px', borderRadius: '12px', background: '#fffbeb', border: '1px solid #fde68a', color: '#92400e', textAlign: 'center', fontWeight: 700, fontSize: '0.9rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
+                      <Lock size={20} color="#d97706" /> 
+                      <span>Đơn hàng đang được nhân viên <b>{activeLocks[selectedOrder.id].userName}</b> thao tác trực tiếp dưới kho. Vui lòng chờ nhân viên hoàn tất trên thiết bị di động.</span>
                     </div>
+                  ) : (
+                    <>
+                      {selectedOrder.status === 'PENDING' && (
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            style={{ padding: '9px 20px', borderRadius: '8px', fontWeight: 700 }}
+                            onClick={() => handleApproveOrder(selectedOrder.id)}
+                          >
+                            Tiếp nhận phiếu
+                          </button>
+                        </div>
+                      )}
                     {needsAllocation && (
                       <div role="alert" style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',border:'1px solid #fed7aa',color:'#9a3412',background:'#fff7ed',padding:12,borderRadius:10}}>
                         <strong>Thiếu mã lô</strong>
@@ -2754,7 +2758,8 @@ const OutboundOrders: React.FC = () => {
                       </button>
                     )}
                   </>
-                )
+                )}
+                </>
               )}
 
               {(selectedOrder.status === 'CONFIRMED' || selectedOrder.status === 'SHIPPED' || selectedOrder.status === 'READY_FOR_DELIVERY') && (

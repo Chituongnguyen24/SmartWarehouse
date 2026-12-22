@@ -264,15 +264,21 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
   const qc = status === 'QUALITY_CHECK';
   const storing = status === 'STORING';
   const crossDock = order.orderCode.startsWith('TRF-IMP-');
+  const defaultReturnReason = (() => {
+    const src = String(order.packingNote || order.notes || '');
+    const m = src.match(/Lý do:\s*(.+)$/i);
+    return m ? m[1].trim() : '';
+  })();
   const [rows, setRows] = useState(() =>
     order.items.map((i) => ({
       ...i,
+      batchNumber: i.batchNumber || i.lotCode || '',
       measuredTemperature: String(i.measuredTemperature ?? ''),
-      manufacturedDate: i.manufacturedDate || '',
+      manufacturedDate: i.manufacturedDate ? String(i.manufacturedDate).slice(0, 10) : '',
       packageCondition: i.packageCondition || '',
       qcReason: i.qcReason || '',
       returnCondition: i.returnCondition || '',
-      returnReason: i.returnReason || '',
+      returnReason: i.returnReason || (isReturn ? defaultReturnReason : ''),
       shortageAction: i.shortageAction || '',
       receivedQuantity: i.receivedQuantity == null ? '' : String(i.receivedQuantity),
       acceptedQuantity:
@@ -280,7 +286,52 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
       expiryDate: i.expiryDate?.slice(0, 10) || '',
     })),
   );
+
+  // Tự động điền Số lô, Hạn sử dụng, Ngày sản xuất cho phiếu nhập hàng hoàn (RET-...) từ lô gốc
+  useEffect(() => {
+    if (!isReturn || !inventoryUrl) return;
+    const needsAutoFill = rows.some((r) => !r.batchNumber || !r.expiryDate);
+    if (!needsAutoFill) return;
+
+    let cancelled = false;
+    const noteLots = (() => {
+      const m = String(order.packingNote || '').match(/Lô xuất:\s*([^·\n]+)/i);
+      return m ? m[1].split(',').map((s) => s.trim()).filter(Boolean) : [];
+    })();
+
+    fetch(`${inventoryUrl}/inventory/lots?limit=2000&warehouseCode=${encodeURIComponent(warehouseCode || 'WH-006')}`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (cancelled) return;
+        const lots: any[] = Array.isArray(data) ? data : (data?.items || data?.data || []);
+        if (!lots.length) return;
+        setRows((prev) =>
+          prev.map((row, idx) => {
+            if (row.batchNumber && row.expiryDate) return row;
+            const targetLotCode = row.batchNumber || row.lotCode || noteLots[idx] || '';
+            const matched =
+              (targetLotCode && lots.find((l) => String(l.lotCode || '').toUpperCase() === targetLotCode.toUpperCase())) ||
+              lots.find((l) => String(l.sku || '').toUpperCase() === String(row.sku || '').toUpperCase());
+            if (!matched && !targetLotCode) return row;
+            const exp = row.expiryDate || (matched?.expiryDate ? String(matched.expiryDate).slice(0, 10) : '');
+            const mfg = row.manufacturedDate || (matched?.manufacturedDate ? String(matched.manufacturedDate).slice(0, 10) : '');
+            return {
+              ...row,
+              batchNumber: row.batchNumber || matched?.lotCode || targetLotCode || '',
+              expiryDate: exp,
+              manufacturedDate: mfg,
+            };
+          }),
+        );
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isReturn, inventoryUrl, warehouseCode, order.packingNote]);
   const [slots, setSlots] = useState<Slot[]>([]);
+  const [originalSlotByItem, setOriginalSlotByItem] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(storing);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
@@ -336,14 +387,69 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
     const abort = new AbortController();
     setLoading(true);
     setError('');
-    fetch(
-      `${inventoryUrl}/inventory/receiving-slots?warehouseCode=${encodeURIComponent(warehouseCode || '')}`,
-      { signal: abort.signal },
-    )
-      .then(async (r) => {
+    Promise.all([
+      fetch(
+        `${inventoryUrl}/inventory/receiving-slots?warehouseCode=${encodeURIComponent(warehouseCode || '')}`,
+        { signal: abort.signal },
+      ),
+      isReturn
+        ? fetch(
+            `${inventoryUrl}/inventory/lots?limit=2000&warehouseCode=${encodeURIComponent(warehouseCode || '')}`,
+            { signal: abort.signal },
+          ).catch(() => null)
+        : Promise.resolve(null),
+    ])
+      .then(async ([r, lotsRes]) => {
         if (!r.ok) throw Error('Không tải được ô trống. Vui lòng tải lại.');
         const list = await r.json();
-        if (!abort.signal.aborted) setSlots(list);
+        if (abort.signal.aborted) return;
+
+        let nextSlots: Slot[] = Array.isArray(list) ? list : [];
+        const origMap: Record<string, string> = {};
+
+        if (isReturn && lotsRes && lotsRes.ok) {
+          const lotsData = await lotsRes.json().catch(() => []);
+          const lots: any[] = Array.isArray(lotsData) ? lotsData : (lotsData?.items || lotsData?.data || []);
+          rows.forEach((row) => {
+            const targetBatch = String(row.batchNumber || row.lotCode || '').trim().toUpperCase();
+            if (!targetBatch) return;
+            const matchedLot = lots.find(
+              (l) =>
+                String(l.lotCode || '').toUpperCase() === targetBatch ||
+                String(l.batchNumber || '').toUpperCase() === targetBatch,
+            );
+            if (!matchedLot?.location) return;
+            const loc = String(matchedLot.location);
+            const occupiedByOther = lots.some(
+              (l) =>
+                l.id !== matchedLot.id &&
+                String(l.location || '').toUpperCase() === loc.toUpperCase() &&
+                (Number(l.remainingQty || 0) > 0 || Number(l.reservedQty || 0) > 0),
+            );
+            if (!occupiedByOther) {
+              origMap[row.id] = loc;
+              if (!nextSlots.some((s) => s.code.toUpperCase() === loc.toUpperCase())) {
+                const binMatch = /^WH-\d+_(CL|FR|DR)-([A-Z])-\d+$/i.exec(loc);
+                const shortRack = binMatch
+                  ? `${({ CL: 'A', FR: 'B', DR: 'C' } as Record<string, string>)[binMatch[1].toUpperCase()] || ''}${binMatch[2].toUpperCase().charCodeAt(0) - 64}`
+                  : loc;
+                nextSlots = [
+                  {
+                    code: loc,
+                    zone: matchedLot.zone === 'COOL' ? 'COLD' : (matchedLot.zone || row.storageType || 'DRY'),
+                    availableKg: 500,
+                    rackCode: shortRack,
+                    shelfName: `Ô lô gốc (${matchedLot.lotCode})`,
+                  },
+                  ...nextSlots,
+                ];
+              }
+            }
+          });
+        }
+
+        setOriginalSlotByItem(origMap);
+        setSlots(nextSlots);
       })
       .catch((e) => {
         if (!abort.signal.aborted) setError(e.message);
@@ -352,7 +458,7 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
         if (!abort.signal.aborted) setLoading(false);
       });
     return () => abort.abort();
-  }, [warehouseCode, inventoryUrl, storing, refresh]);
+  }, [warehouseCode, inventoryUrl, storing, refresh, isReturn]);
 
   useEffect(() => {
     if (!storing || loading || !slots.length) return;
@@ -362,16 +468,25 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
       let changed = false;
       const next = prev.map((i) => {
         if (!Number(i.acceptedQuantity) || i.assignedSlotId) return i;
-        const slot = slots.find((s) => !used.has(s.code) && fits(s, i));
+        const origLoc = originalSlotByItem[i.id];
+        const origSlot = origLoc ? slots.find((s) => s.code.toUpperCase() === origLoc.toUpperCase() && !used.has(s.code)) : undefined;
+        const slot = origSlot || slots.find((s) => !used.has(s.code) && fits(s, i));
         if (!slot) return i;
         used.add(slot.code);
         changed = true;
         return { ...i, assignedSlotId: slot.code };
       });
-      if (changed) setInfo('Đã tự động gợi ý ô kệ theo phân khu và sức chứa. Kiểm tra vị trí thực tế trước khi ghi sổ.');
+      if (changed) {
+        const hasOrig = Object.keys(originalSlotByItem).length > 0;
+        setInfo(
+          hasOrig
+            ? 'Đã ưu tiên gợi ý lại đúng ô của lô xuất gốc (nếu lô gốc không còn sẽ chuyển sang ô phù hợp khác).'
+            : 'Đã tự động gợi ý ô kệ theo phân khu và sức chứa. Kiểm tra vị trí thực tế trước khi ghi sổ.',
+        );
+      }
       return changed ? next : prev;
     });
-  }, [storing, loading, slots]);
+  }, [storing, loading, slots, originalSlotByItem]);
 
   const edit = (id: string, changes: Partial<(typeof rows)[number]>) => {
     setRows((prev) => prev.map((i) => (i.id === id ? { ...i, ...changes } : i)));
@@ -537,7 +652,7 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
         const held = +row.receivedQuantity - good;
         const step = /^(kg|g|l|ml|lít|lit)$/i.test(row.unit || '') ? '0.001' : '1';
         const options = slots.filter(
-          (s) => fits(s, row) && !rows.some((i) => i.id !== row.id && i.assignedSlotId === s.code),
+          (s) => (fits(s, row) || originalSlotByItem[row.id]?.toUpperCase() === s.code.toUpperCase()) && !rows.some((i) => i.id !== row.id && i.assignedSlotId === s.code),
         );
         const slot = row.assignedSlotId || '';
         const lamp = demoShelf(warehouseCode, slot);
@@ -622,51 +737,72 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
                   </label>
                 )}
                 {+row.receivedQuantity > 0 && (
-                  <>
-                    <label>
-                      Số lô nhà sản xuất *
-                      <input
-                        placeholder="VD: LOT-CP-01"
-                        style={row.batchNumber && !/^[A-Za-z0-9][A-Za-z0-9\-_/]{0,38}[A-Za-z0-9]$/.test(row.batchNumber.trim()) ? { borderColor: '#dc2626' } : undefined}
-                        value={row.batchNumber || ''}
-                        onChange={(e) => edit(row.id, { batchNumber: e.target.value.replace(/\s+/g, '') })}
-                      />
-                      {!row.batchNumber?.trim() ? (
-                        <small style={{ color: '#dc2626' }}>Bắt buộc nhập</small>
-                      ) : !/^[A-Za-z0-9][A-Za-z0-9\-_/]{0,38}[A-Za-z0-9]$/.test(row.batchNumber.trim()) ? (
-                        <small style={{ color: '#dc2626' }}>2–40 ký tự (chữ, số, -, _, /)</small>
-                      ) : null}
-                    </label>
-                    <label>
-                      Ngày sản xuất (nếu có)
-                      <input
-                        type="date"
-                        min={minMfgDate}
-                        max={today}
-                        style={mfgError(row.manufacturedDate, row.expiryDate) ? { borderColor: '#dc2626' } : undefined}
-                        value={row.manufacturedDate}
-                        onChange={e => edit(row.id, { manufacturedDate: e.target.value })}
-                      />
-                      {mfgError(row.manufacturedDate, row.expiryDate) && (
-                        <small style={{ color: '#dc2626' }}>{mfgError(row.manufacturedDate, row.expiryDate)}</small>
-                      )}
-                    </label>
-                    <label>
-                      Hạn sử dụng *
-                      <input
-                        type="date"
-                        min={today}
-                        style={row.expiryDate && row.expiryDate <= today ? { borderColor: '#dc2626' } : undefined}
-                        value={row.expiryDate}
-                        onChange={(e) => edit(row.id, { expiryDate: e.target.value })}
-                      />
-                      {!row.expiryDate ? (
-                        <small style={{ color: '#dc2626' }}>Bắt buộc nhập</small>
-                      ) : row.expiryDate <= today ? (
-                        <small style={{ color: '#dc2626' }}>HSD phải sau hôm nay</small>
-                      ) : null}
-                    </label>
-                  </>
+                  isReturn && row.batchNumber && row.expiryDate ? (
+                    <div
+                      style={{
+                        gridColumn: '1 / -1',
+                        backgroundColor: '#f0fdf4',
+                        border: '1px solid #bbf7d0',
+                        borderRadius: '8px',
+                        padding: '8px 10px',
+                        fontSize: '12px',
+                        color: '#166534',
+                        lineHeight: 1.45,
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, marginBottom: '2px' }}>Thông tin lô gốc (tự động điền):</div>
+                      <div>
+                        Số lô: <b>{row.batchNumber}</b> · HSD: <b>{row.expiryDate}</b>
+                        {row.manufacturedDate ? ` · NSX: ${row.manufacturedDate}` : ''}
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <label>
+                        Số lô nhà sản xuất *
+                        <input
+                          placeholder="VD: LOT-CP-01"
+                          style={row.batchNumber && !/^[A-Za-z0-9][A-Za-z0-9\-_/]{0,38}[A-Za-z0-9]$/.test(row.batchNumber.trim()) ? { borderColor: '#dc2626' } : undefined}
+                          value={row.batchNumber || ''}
+                          onChange={(e) => edit(row.id, { batchNumber: e.target.value.replace(/\s+/g, '') })}
+                        />
+                        {!row.batchNumber?.trim() ? (
+                          <small style={{ color: '#dc2626' }}>Bắt buộc nhập</small>
+                        ) : !/^[A-Za-z0-9][A-Za-z0-9\-_/]{0,38}[A-Za-z0-9]$/.test(row.batchNumber.trim()) ? (
+                          <small style={{ color: '#dc2626' }}>2–40 ký tự (chữ, số, -, _, /)</small>
+                        ) : null}
+                      </label>
+                      <label>
+                        Ngày sản xuất (nếu có)
+                        <input
+                          type="date"
+                          min={minMfgDate}
+                          max={today}
+                          style={mfgError(row.manufacturedDate, row.expiryDate) ? { borderColor: '#dc2626' } : undefined}
+                          value={row.manufacturedDate}
+                          onChange={e => edit(row.id, { manufacturedDate: e.target.value })}
+                        />
+                        {mfgError(row.manufacturedDate, row.expiryDate) && (
+                          <small style={{ color: '#dc2626' }}>{mfgError(row.manufacturedDate, row.expiryDate)}</small>
+                        )}
+                      </label>
+                      <label>
+                        Hạn sử dụng *
+                        <input
+                          type="date"
+                          min={today}
+                          style={row.expiryDate && row.expiryDate <= today ? { borderColor: '#dc2626' } : undefined}
+                          value={row.expiryDate}
+                          onChange={(e) => edit(row.id, { expiryDate: e.target.value })}
+                        />
+                        {!row.expiryDate ? (
+                          <small style={{ color: '#dc2626' }}>Bắt buộc nhập</small>
+                        ) : row.expiryDate <= today ? (
+                          <small style={{ color: '#dc2626' }}>HSD phải sau hôm nay</small>
+                        ) : null}
+                      </label>
+                    </>
+                  )
                 )}
               </div>
             )}
@@ -1037,20 +1173,42 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
         {(storing || status === 'POSTING') && (
           <button
             className="rc-primary"
-            disabled={
-              busy ||
-              (order.transactionType==='KIEM_KE_THUA' && !['WAREHOUSE_MANAGER','ADMIN'].includes(role || '')) ||
-              (storing &&
-                (!confirmed ||
-                  loading ||
-                  rows.some(
-                    (i) =>
-                      Number(i.acceptedQuantity) > 0 &&
-                      (!verified[i.id] || verified[i.id].toUpperCase() !== i.assignedSlotId?.toUpperCase() ||
-                        !slots.some((s) => s.code === i.assignedSlotId && fits(s, i))),
-                  )))
-            }
-            onClick={() => submit('COMPLETED')}
+            disabled={busy || loading}
+            onClick={() => {
+              if (order.transactionType === 'KIEM_KE_THUA' && !['WAREHOUSE_MANAGER', 'ADMIN'].includes(role || '')) {
+                setError('Chỉ Quản lý kho hoặc Admin mới được hoàn tất ghi tồn kiểm kê thừa.');
+                return;
+              }
+              if (storing) {
+                const unverifiedRow = rows.find(
+                  (i) =>
+                    Number(i.acceptedQuantity) > 0 &&
+                    (!verified[i.id] || verified[i.id].toUpperCase() !== i.assignedSlotId?.toUpperCase()),
+                );
+                if (unverifiedRow) {
+                  setError(`Vui lòng quét mã QR xác nhận tại ô kệ (${unverifiedRow.assignedSlotId || 'chưa chọn ô'}) cho ${unverifiedRow.productName || unverifiedRow.sku}.`);
+                  return;
+                }
+                const invalidSlotRow = rows.find(
+                  (i) =>
+                    Number(i.acceptedQuantity) > 0 &&
+                    !slots.some(
+                      (s) =>
+                        s.code.toUpperCase() === i.assignedSlotId?.toUpperCase() &&
+                        (fits(s, i) || originalSlotByItem[i.id]?.toUpperCase() === s.code.toUpperCase()),
+                    ),
+                );
+                if (invalidSlotRow) {
+                  setError(`Ô kệ ${invalidSlotRow.assignedSlotId} cho ${invalidSlotRow.productName || invalidSlotRow.sku} không hợp lệ hoặc không đủ sức chứa.`);
+                  return;
+                }
+                if (!confirmed) {
+                  setError('Vui lòng tích chọn ô xác nhận đã đặt hàng đúng vị trí trước khi ghi tồn.');
+                  return;
+                }
+              }
+              submit('COMPLETED');
+            }}
           >
             {busy ? 'Đang ghi…' : storing ? 'Hoàn tất và ghi tồn' : 'Thử lại ghi tồn'}
           </button>

@@ -512,11 +512,49 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           return;
         }
 
+        // Loại bỏ các đơn đã hoàn tất & tài xế đã bấm "Đã về tới kho" chốt chuyến trước đó
+        const activeMatchedOrders = matchedOrders.filter((o: any) => {
+          const isServerDelivered = o.status === 'COMPLETED' || o.status === 'DELIVERED';
+          const isServerFailed = o.status === 'FAILED_DELIVERY' || o.status === 'RETURN_TO_WAREHOUSE';
+          const isAlreadyFailed = isServerFailed || failedTaskIds.has(o.id) || failedTaskIds.has(o.orderCode);
+          const isAlreadyDelivered = !isAlreadyFailed && (isServerDelivered || completedTaskIds.has(o.id) || completedTaskIds.has(o.orderCode));
+          const isAcknowledgedPastTrip =
+            (isAlreadyDelivered || isAlreadyFailed) &&
+            (acknowledgedTripSet.has(o.id) || acknowledgedTripSet.has(o.orderCode));
+          return !isAcknowledgedPastTrip;
+        });
+
+        // Xác định route chính (Chuyến hiện tại) nếu tài xế được phân bổ nhiều route (VD: ROUTE-01 & ROUTE-02)
+        const distinctRouteIds = Array.from(
+          new Set(
+            activeMatchedOrders
+              .map((o: any) => String(o.routeId || '').trim())
+              .filter(Boolean)
+          )
+        ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+
+        let primaryRouteId: string | null = distinctRouteIds[0] || null;
+        const activeRouteOrder = activeMatchedOrders.find((o: any) => {
+          const rId = String(o.routeId || '').trim();
+          if (!rId) return false;
+          const isServerInTransit = o.status === 'DELIVERING' || o.status === 'SHIPPED' || o.status === 'IN_TRANSIT';
+          const isServerDelivered = o.status === 'COMPLETED' || o.status === 'DELIVERED';
+          const isServerFailed = o.status === 'FAILED_DELIVERY' || o.status === 'RETURN_TO_WAREHOUSE';
+          const isCurrentTripLocked = currentTripLockedIds.has(o.id) || currentTripLockedIds.has(o.orderCode);
+          const isInTransit = isServerInTransit || inTransitTaskIds.has(o.id) || inTransitTaskIds.has(o.orderCode);
+          const isDelivered = isServerDelivered || completedTaskIds.has(o.id) || completedTaskIds.has(o.orderCode);
+          const isFailed = isServerFailed || failedTaskIds.has(o.id) || failedTaskIds.has(o.orderCode);
+          return isInTransit || isDelivered || isFailed || isCurrentTripLocked;
+        });
+        if (activeRouteOrder?.routeId) {
+          primaryRouteId = String(activeRouteOrder.routeId).trim();
+        }
+
         const currentBatchOrders: any[] = [];
         const nextWaveOrders: any[] = [];
 
         // Check if there are any active deliveries actually running right now
-        const hasActiveDeliveriesRunning = matchedOrders.some((o: any) => {
+        const hasActiveDeliveriesRunning = activeMatchedOrders.some((o: any) => {
           const isServerInTransit = o.status === 'DELIVERING' || o.status === 'SHIPPED' || o.status === 'IN_TRANSIT';
           const isClientInTransit = inTransitTaskIds.has(o.id) || inTransitTaskIds.has(o.orderCode);
           return isServerInTransit || isClientInTransit;
@@ -524,12 +562,12 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
         // If driver has in-transit deliveries OR has confirmed departure, current batch is strictly locked in flight
         let effectiveBatchDeparted = (isBatchDeparted || hasActiveDeliveriesRunning);
-        if (!hasActiveDeliveriesRunning && isBatchDeparted && matchedOrders.every(o => o.status === 'COMPLETED' || o.status === 'DELIVERED')) {
+        if (!hasActiveDeliveriesRunning && isBatchDeparted && activeMatchedOrders.every(o => o.status === 'COMPLETED' || o.status === 'DELIVERED')) {
           // All orders in current trip have completed -> prompt return to hub
           effectiveBatchDeparted = true;
         }
 
-        matchedOrders.forEach((o: any) => {
+        activeMatchedOrders.forEach((o: any) => {
           const isServerDelivered = o.status === 'COMPLETED' || o.status === 'DELIVERED';
           const isServerInTransit = o.status === 'DELIVERING' || o.status === 'SHIPPED' || o.status === 'IN_TRANSIT';
           const isServerAssigned = o.status === 'READY_FOR_DELIVERY' || o.status === 'CONFIRMED' || o.status === 'PACKED' || o.status === 'ASSIGNED';
@@ -546,30 +584,27 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             const syncKey = o.orderCode || o.id;
             if (syncKey && !syncedDeliveredSet.has(syncKey)) {
               syncedDeliveredSet.add(syncKey);
-              driverApi.syncOutboundStatus(syncKey, 'DELIVERED').then((ok) => {
-                if (!ok) syncedDeliveredSet.delete(syncKey);
-              }).catch(() => {
-                syncedDeliveredSet.delete(syncKey);
-              });
+              driverApi.syncOutboundStatus(syncKey, 'DELIVERED').catch(() => {});
             }
           } else if (isServerAssigned && isAlreadyInTransit) {
             const syncKey = o.orderCode || o.id;
             if (syncKey && !syncedInTransitSet.has(syncKey)) {
               syncedInTransitSet.add(syncKey);
-              driverApi.syncOutboundStatus(syncKey, 'IN_TRANSIT').then((ok) => {
-                if (!ok) syncedInTransitSet.delete(syncKey);
-              }).catch(() => {
-                syncedInTransitSet.delete(syncKey);
-              });
+              driverApi.syncOutboundStatus(syncKey, 'IN_TRANSIT').catch(() => {});
             }
           }
 
           // QUY TẮC PHÂN CHUYẾN CHUẨN TMS:
-          // Nếu chuyến hiện tại đã xuất bến/đang lăn bánh giao hàng (effectiveBatchDeparted):
-          // Bất kỳ đơn hàng mới nào được phân bổ (chưa xuất bến, chưa giao, không thuộc locked ban đầu)
-          // VÀ không cùng khách hàng/địa chỉ với đơn đang có trong chuyến hiện tại
-          // -> BẮT BUỘC CHUYỂN VÀO CHUYẾN KẾ TIẾP (nextWaveOrders) để không làm xáo trộn lộ trình đang giao!
+          // 1. Nếu tài xế được phân bổ nhiều route (VD: ROUTE-01 & ROUTE-02), mỗi route tách riêng thành 1 chuyến:
+          //    route chính -> Chuyến đang giao/Chờ nhận; các route còn lại -> Chuyến chờ giao (nextWaveOrders).
+          // 2. Nếu chuyến hiện tại đã xuất bến/đang lăn bánh giao hàng (effectiveBatchDeparted):
+          //    đơn phát sinh mới không cùng khách hàng/địa chỉ -> Chuyến chờ giao (nextWaveOrders).
           // Đơn hàng sự cố/hàng hoàn (isAlreadyFailed) luôn giữ ở chuyến hiện tại!
+          const orderRouteId = String(o.routeId || '').trim();
+          const isDifferentRouteFromPrimary = Boolean(
+            distinctRouteIds.length > 1 && primaryRouteId && orderRouteId && orderRouteId !== primaryRouteId
+          );
+
           const isSameCustomerWithCurrentTrip = currentBatchOrders.some(curr => {
             const currPhone = (curr.customerPhone || '').replace(/\D/g, '');
             const thisPhone = (o.customerPhone || '').replace(/\D/g, '');
@@ -580,15 +615,13 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             return isSamePhone || isSameAddr;
           });
 
-          // Bỏ qua các đơn đã hoàn tất & tài xế đã bấm "Đã về tới kho" chốt chuyến trước đó
-          const isAcknowledgedPastTrip =
-            (isAlreadyDelivered || isAlreadyFailed) &&
-            (acknowledgedTripSet.has(o.id) || acknowledgedTripSet.has(o.orderCode));
-          if (isAcknowledgedPastTrip) {
-            return;
-          }
-
-          if (effectiveBatchDeparted && !isAlreadyFailed && !isAlreadyInTransit && !isAlreadyDelivered && !isSameCustomerWithCurrentTrip && (!isCurrentTripLocked || nextWaveOrders.length > 0)) {
+          if (
+            !isAlreadyFailed &&
+            !isAlreadyInTransit &&
+            !isAlreadyDelivered &&
+            (isDifferentRouteFromPrimary ||
+              (effectiveBatchDeparted && !isSameCustomerWithCurrentTrip && (!isCurrentTripLocked || nextWaveOrders.length > 0)))
+          ) {
             nextWaveOrders.push(o);
           } else {
             currentBatchOrders.push(o);
@@ -597,8 +630,14 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
         // Sort strictly by deliverySequence (from route optimizer / manager adjustment)
         const bySeq = (a: any, b: any) => Number(a.deliverySequence ?? 9999) - Number(b.deliverySequence ?? 9999);
+        const byRouteThenSeq = (a: any, b: any) => {
+          const rA = String(a.routeId || '');
+          const rB = String(b.routeId || '');
+          const routeCmp = rA.localeCompare(rB, undefined, { numeric: true, sensitivity: 'base' });
+          return routeCmp !== 0 ? routeCmp : bySeq(a, b);
+        };
         const finalCurrentOrders = [...currentBatchOrders].sort(bySeq);
-        const finalNextOrders = [...nextWaveOrders].sort(bySeq);
+        const finalNextOrders = [...nextWaveOrders].sort(byRouteThenSeq);
 
         // 1. Map Current Batch Tasks (Chuyến hiện tại)
         const mappedCurrentTasks: DeliveryTask[] = finalCurrentOrders.map((o: any, idx: number) => {
@@ -1063,7 +1102,6 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       console.warn('Lỗi lưu phiên đăng nhập:', e);
     }
 
-    setTimeout(fetchLiveAssignedOrders, 100);
     return { success: true };
   };
 
