@@ -77,7 +77,7 @@ export interface ComprehensiveUser {
 
 const WAREHOUSE_OPTIONS = [
   { code: 'ALL', name: 'Tất Cả Các Kho' },
-  { code: 'WH-006', name: 'WH-006 - Tổng Kho Gò Vấp (350 Quang Trung)' },
+  { code: 'WH-006', name: 'WH-006 - Kho Gò Vấp (350 Quang Trung)' },
   { code: 'WH-001', name: 'WH-001 - Kho Bình Thạnh (123 Lê Quang Định)' },
   { code: 'WH-002', name: 'WH-002 - Kho Tân Bình (45 Cộng Hòa)' },
   { code: 'WH-003', name: 'WH-003 - Kho Lạnh Cát Lái (Cụm CN Cát Lái)' },

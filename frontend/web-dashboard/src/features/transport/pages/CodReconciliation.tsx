@@ -1291,7 +1291,7 @@ export const CodReconciliation: React.FC = () => {
                       <td style={{ padding: '10px 14px', color: '#475569' }}>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                           <Building2 size={12} color="#64748b" />
-                          <span>{d.warehouseName}</span>
+                          <span>{d.warehouseName?.includes('Gò Vấp') ? 'Kho Gò Vấp' : d.warehouseName}</span>
                         </span>
                       </td>
 

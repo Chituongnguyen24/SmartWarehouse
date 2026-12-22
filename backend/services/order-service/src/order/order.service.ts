@@ -425,7 +425,7 @@ export class OrderService {
       codSettledStatus: isPaid ? 'SETTLED' : 'UNSETTLED',
       assignedWarehouseId: assignedWarehouseId || 'WH-006',
       assignedWarehouseCode: assignedWarehouseCode || 'WH-006',
-      assignedWarehouseName: assignedWarehouseName || 'Kho Hàng Gò Vấp (Trung Tâm)',
+      assignedWarehouseName: assignedWarehouseName || 'Kho Gò Vấp',
       shippingLat,
       shippingLng,
       items: orderItems,

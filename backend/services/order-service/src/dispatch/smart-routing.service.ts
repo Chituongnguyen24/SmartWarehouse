@@ -59,7 +59,7 @@ export const WAREHOUSE_NETWORK: WarehouseLocation[] = [
   {
     id: 'WH-006',
     code: 'WH-006',
-    name: 'Kho Hàng Gò Vấp (Trung Tâm)',
+    name: 'Kho Gò Vấp',
     address: '350 Quang Trung, Phường 10, Quận Gò Vấp, TP.HCM',
     latitude: 10.8252,
     longitude: 106.6631,

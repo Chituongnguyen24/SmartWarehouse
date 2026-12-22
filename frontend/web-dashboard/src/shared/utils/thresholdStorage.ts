@@ -20,7 +20,7 @@ export interface WarehouseThresholds {
 const DEFAULT_THRESHOLDS: Record<string, WarehouseThresholds> = {
   'WH-006': {
     warehouseCode: 'WH-006',
-    warehouseName: 'Kho Hàng Gò Vấp (Trung Tâm Phân Phối & IoT)',
+    warehouseName: 'Kho Gò Vấp',
     coolZone: { minTemp: 0.0, maxTemp: 4.0, minHumidity: 60.0, maxHumidity: 85.0 },
     frozenZone: { minTemp: -22.0, maxTemp: -18.0, minHumidity: 50.0, maxHumidity: 75.0 },
     dryZone: { minTemp: 20.0, maxTemp: 25.0, minHumidity: 45.0, maxHumidity: 65.0 },

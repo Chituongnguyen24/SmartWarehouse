@@ -55,7 +55,7 @@ export class WarehouseService implements OnModuleInit {
       },
       {
         code: 'WH-006',
-        name: 'Kho Hàng Gò Vấp (HCM Northwest)',
+        name: 'Kho Gò Vấp',
         address: '350 Quang Trung, Phường 10, Gò Vấp, TP. Hồ Chí Minh',
         latitude: 10.8252,
         longitude: 106.6631,

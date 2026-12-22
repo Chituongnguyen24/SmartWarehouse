@@ -60,7 +60,7 @@ export const DEFAULT_PROFILE: DriverProfile = {
   licensePlate: '',
   vehicleType: 'Xe Giao Hàng',
   warehouseCode: 'WH-006',
-  warehouseName: 'Tổng Kho Gò Vấp (350 Quang Trung)',
+  warehouseName: 'Kho Gò Vấp (350 Quang Trung)',
   isOnline: false,
   currentTemp: 3.2,
   targetTempMin: 0.0,
@@ -1204,7 +1204,7 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       ? 'Kho Thủ Đức (WH-002)'
       : warehouseCode === 'WH-005'
       ? 'Kho Bình Thạnh (WH-005)'
-      : 'Tổng Kho Gò Vấp (350 Quang Trung)';
+      : 'Kho Gò Vấp (350 Quang Trung)';
 
     // Parse vehicle info from assignedZone if licensePlate / vehicleType are null in DB, stripping emojis
     const cleanZone = String(remoteUser?.assignedZone || '')

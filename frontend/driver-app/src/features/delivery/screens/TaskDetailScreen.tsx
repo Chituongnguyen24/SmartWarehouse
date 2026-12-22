@@ -173,7 +173,7 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({ task: initia
           <View style={styles.routeTimeline}>
             <View style={styles.routePoint}>
               <View style={[styles.pointDot, { backgroundColor: '#0f766e' }]} />
-              <Text style={styles.pointLabel}>Điểm xuất phát: <Text style={styles.bold}>Kho Hàng Gò Vấp (350 Quang Trung)</Text></Text>
+              <Text style={styles.pointLabel}>Điểm xuất phát: <Text style={styles.bold}>Kho Gò Vấp (350 Quang Trung)</Text></Text>
             </View>
             <View style={styles.routeLine} />
             <View style={styles.routePoint}>

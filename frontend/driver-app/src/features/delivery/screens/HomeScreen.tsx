@@ -455,7 +455,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ mode, onSwitchMode, onSe
   // Handler: Dẫn đường quay về Kho Gò Vấp
   const handleNavigateToHub = () => {
     openSingleGoogleMapsNavigation(
-      'Kho Hàng Gò Vấp (350 Quang Trung, P.10, Gò Vấp)',
+      'Kho Gò Vấp (350 Quang Trung, P.10, Gò Vấp)',
       10.8354,
       106.6668
     );

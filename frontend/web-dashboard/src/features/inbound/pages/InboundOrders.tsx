@@ -814,7 +814,7 @@ const InboundOrders: React.FC = () => {
                           fontWeight: 600, border: `1px solid ${isGoVap ? '#99f6e4' : '#e2e8f0'}`,
                           whiteSpace: 'nowrap'
                         }}>
-                          {o.warehouseCode === 'WH-006' ? 'Kho Gò Vấp (WH-006)' : o.warehouseCode || 'Kho Hàng Gò Vấp'}
+                          {o.warehouseCode === 'WH-006' ? 'Kho Gò Vấp (WH-006)' : o.warehouseCode || 'Kho Gò Vấp'}
                         </span>
                       </td>
 

@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict QlRtItbYg5A7RGXLIRAydXfXOapC1TxXUeqrKfbbzfenhgAjAWlaGwVHX80e85o
+\restrict tOHz17Jqet9MotETdF8zvlCZaY0EXf4nuK1i4cS9blwxSci9HRitcutd5Jcuurz
 
 -- Dumped from database version 15.20 (Debian 15.20-1.pgdg13+1)
 -- Dumped by pg_dump version 15.20 (Debian 15.20-1.pgdg13+1)
@@ -6115,7 +6115,6 @@ COPY public.warehouses (id, code, name, address, latitude, longitude, is_active,
 eeb408df-a633-4c03-8f07-a65fc9cc7d19	WH-003	Kho Hàng Bình Chánh (HCM West)	Tỉnh lộ 10, Phường Tân Tạo, Thành phố Hồ Chí Minh	10.6868	106.5932	t	2026-08-25 11:52:06.846503	2026-08-25 11:52:06.846503	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
 305b5569-124f-4664-b3df-bae7cef790ce	WH-004	Kho Hàng Quận 7 (HCM South)	1025 Nguyễn Văn Linh, Phường Tân Phong, Thành phố Hồ Chí Minh	10.7324	106.7214	t	2026-08-25 11:52:06.876	2026-08-25 11:52:06.876	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
 61bc2f8b-f5f3-4950-b14e-923b404f6b52	WH-005	Kho Hàng Bình Thạnh (HCM Center-East)	150 Điện Biên Phủ, Phường 25, Thành phố Hồ Chí Minh	10.8016	106.7135	t	2026-08-25 11:52:06.920811	2026-08-25 11:52:06.920811	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
-7f7b0af8-abef-42ed-baf2-f02570c2e708	WH-006	Kho Hàng Gò Vấp (HCM Northwest)	350 Quang Trung, Phường 10, Thành phố Hồ Chí Minh	10.8252	106.6631	t	2026-08-25 11:52:07.024376	2026-08-25 11:52:07.024376	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
 42cb5a78-af26-4218-8b5d-3ba6af7daf9d	WH-007	Kho Hàng Quận 1 (HCM Center)	85 Lê Lợi, Phường Bến Nghé, Thành phố Hồ Chí Minh	10.7769	106.7009	t	2026-08-25 11:52:07.096872	2026-08-25 11:52:07.096872	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
 f5c7fdca-223a-4516-8a6a-3269c3b91022	WH-008	Kho Hàng Quận 5 (HCM South-West)	105 An Dương Vương, Phường 9, Thành phố Hồ Chí Minh	10.7574	106.6635	t	2026-08-25 11:52:07.152318	2026-08-25 11:52:07.152318	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
 64ce5431-2e6a-4428-a5c4-bdd4cd63db3d	WH-009	Kho Hàng Tân Bình (HCM West-Center)	20 Trường Chinh, Phường 15, Thành phố Hồ Chí Minh	10.7938	106.6509	t	2026-08-25 11:52:07.208848	2026-08-25 11:52:07.208848	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
@@ -6131,10 +6130,11 @@ ca27bc7f-fbf5-44db-a37e-4e09afff5669	TD	Kho Hàng Thủ Đức (HCM East)	1 Võ 
 b327131e-8d95-46a7-9c98-1c9d4354b619	BC	Kho Hàng Bình Chánh (HCM West)	Tỉnh lộ 10, Tân Tạo, Bình Chánh, TP. Hồ Chí Minh	10.6868	106.5932	t	2026-09-02 04:45:19.75395	2026-09-02 04:45:19.75395	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
 d4c75c16-04c3-4693-9bba-f09f52c8cbe9	Q7	Kho Hàng Quận 7 (HCM South)	1025 Nguyễn Văn Linh, Tân Phong, Quận 7, TP. Hồ Chí Minh	10.7324	106.7214	t	2026-09-02 04:45:19.7614	2026-09-02 04:45:19.7614	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
 8ab39a5e-6e1b-4146-88d8-9585f5d14c73	BThanh	Kho Hàng Bình Thạnh (HCM Center-East)	150 Điện Biên Phủ, Phường 25, Bình Thạnh, TP. Hồ Chí Minh	10.8016	106.7135	t	2026-09-02 04:45:19.768124	2026-09-02 04:45:19.768124	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
-1e097709-f37c-40e6-9b1f-5a45967da652	GV	Kho Hàng Gò Vấp (HCM Northwest)	350 Quang Trung, Phường 10, Gò Vấp, TP. Hồ Chí Minh	10.8252	106.6631	t	2026-09-02 04:45:19.774867	2026-09-02 04:45:19.774867	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
 8b482495-1ec4-4159-8bbc-44c3d4318284	Q1	Kho Hàng Quận 1 (HCM Center)	85 Lê Lợi, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh	10.7769	106.7009	t	2026-09-02 04:45:19.783184	2026-09-02 04:45:19.783184	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
 43fe9435-89b6-4e00-b50b-a85b47a6c5f3	Q5	Kho Hàng Quận 5 (HCM South-West)	105 An Dương Vương, Phường 9, Quận 5, TP. Hồ Chí Minh	10.7574	106.6635	t	2026-09-02 04:45:19.79096	2026-09-02 04:45:19.79096	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
 a16ebf55-c5ac-4f1b-8423-7b2a59c1cfca	TB	Kho Hàng Tân Bình (HCM West-Center)	20 Trường Chinh, Phường 15, Tân Bình, TP. Hồ Chí Minh	10.7938	106.6509	t	2026-09-02 04:45:19.798955	2026-09-02 04:45:19.798955	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
+7f7b0af8-abef-42ed-baf2-f02570c2e708	WH-006	Kho Gò Vấp	350 Quang Trung, Phường 10, Thành phố Hồ Chí Minh	10.8252	106.6631	t	2026-08-25 11:52:07.024376	2026-08-25 11:52:07.024376	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
+1e097709-f37c-40e6-9b1f-5a45967da652	GV	Kho Gò Vấp	350 Quang Trung, Phường 10, Gò Vấp, TP. Hồ Chí Minh	10.8252	106.6631	t	2026-09-02 04:45:19.774867	2026-09-02 04:45:19.774867	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
 29320d51-9337-4bbc-a813-1d76db58bff7	BTan	Kho Hàng Bình Tân (HCM Deep-West)	88 Kinh Dương Vương, An Lạc, Bình Tân, TP. Hồ Chí Minh	10.7492	106.6025	t	2026-09-02 04:45:19.806364	2026-09-02 04:45:19.806364	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
 2a0fe5b9-1121-4ad9-9c2a-0f8c34d13f73	HM	Kho Hàng Hóc Môn (HCM Far-North)	14 Nguyễn Ảnh Thủ, Bà Điểm, Hóc Môn, TP. Hồ Chí Minh	10.8833	106.5931	t	2026-09-02 04:45:19.816244	2026-09-02 04:45:19.816244	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
 86e777c8-7311-433d-a23b-a0e0d877408d	NB	Kho Hàng Nhà Bè (HCM Far-South)	500 Huỳnh Tấn Phát, Phú Xuân, Nhà Bè, TP. Hồ Chí Minh	10.6953	106.7231	t	2026-09-02 04:45:19.82277	2026-09-02 04:45:19.82277	\N	\N	\N	0	4	-22	-18	18	28	350	6	12
@@ -6344,5 +6344,5 @@ ALTER TABLE ONLY public.shelves
 -- PostgreSQL database dump complete
 --
 
-\unrestrict QlRtItbYg5A7RGXLIRAydXfXOapC1TxXUeqrKfbbzfenhgAjAWlaGwVHX80e85o
+\unrestrict tOHz17Jqet9MotETdF8zvlCZaY0EXf4nuK1i4cS9blwxSci9HRitcutd5Jcuurz
 

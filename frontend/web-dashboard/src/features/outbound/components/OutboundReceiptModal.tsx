@@ -375,7 +375,7 @@ export const OutboundReceiptModal: React.FC<OutboundReceiptModalProps> = ({ orde
               <div>
                 <p style={{ margin: 0, fontWeight: 'bold', fontSize: '14px' }}>Đơn vị: C.T Mart - C.T Group</p>
                 <p style={{ margin: '2px 0 0 0', fontWeight: 'bold', fontSize: '13px' }}>
-                  Bộ phận: {order.warehouseCode === 'WH-006' ? 'Kho Hàng Gò Vấp (WH-006)' : order.warehouseCode ? `Kho Hàng (${order.warehouseCode})` : 'Kho Trung Tâm'}
+                  Bộ phận: {order.warehouseCode === 'WH-006' ? 'Kho Gò Vấp (WH-006)' : order.warehouseCode ? `Kho Hàng (${order.warehouseCode})` : 'Kho Trung Tâm'}
                 </p>
               </div>
 

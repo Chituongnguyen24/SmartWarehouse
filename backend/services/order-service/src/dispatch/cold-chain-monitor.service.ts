@@ -109,7 +109,7 @@ export class ColdChainMonitorService {
         durationMinutes: Math.round(highTempSamples.length * 1.0),
         severity: temp > 7.0 ? 'CRITICAL' : 'WARNING',
         recommendedWarehouseId: 'WH-006',
-        recommendedWarehouseName: 'Kho Hàng Gò Vấp (Trung Tâm)',
+        recommendedWarehouseName: 'Kho Gò Vấp',
         message: `🚨 CẢNH BÁO LẠNH: Nhiệt độ thùng xe tài xế ${data.driverName} đã lên ${temp}°C (Vượt ngưỡng an toàn 5°C). Yêu cầu tài xế ghé Kho Gò Vấp đổi gel đá / lô hàng tươi mới!`,
         timestamp: new Date().toISOString(),
       };

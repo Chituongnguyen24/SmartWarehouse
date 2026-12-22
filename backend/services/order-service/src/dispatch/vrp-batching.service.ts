@@ -190,7 +190,7 @@ export class VrpBatchingService {
     warehouseLat = 10.8354,
     warehouseLng = 106.6668,
     warehouseCode = 'WH-006',
-    warehouseName = 'Kho Hàng Gò Vấp (Trung Tâm)',
+    warehouseName = 'Kho Gò Vấp',
   ): VrpBatchRoute[] {
     if (!orders || orders.length === 0) return [];
 

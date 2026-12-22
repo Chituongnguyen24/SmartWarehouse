@@ -23,6 +23,9 @@ sudo docker exec -i "${CONTAINER_NAME}" psql -U postgres -d sfwms_warehouse < sc
 echo ">> [2/4] Đồng bộ Nhân viên & Tài xế Kho Gò Vấp (sfwms_auth.users)..."
 sudo docker exec -i "${CONTAINER_NAME}" psql -U postgres -d sfwms_auth < scripts/data/sync_users.sql
 
+echo ">> [2b/4] Chuẩn hóa tên Kho Gò Vấp trên đơn hàng (sfwms_order.orders)..."
+sudo docker exec -i "${CONTAINER_NAME}" psql -U postgres -d sfwms_order -c 'UPDATE orders SET "assignedWarehouseName" = '\''Kho Gò Vấp'\'' WHERE "assignedWarehouseCode" = '\''WH-006'\'' OR "assignedWarehouseName" ~* '\''Gò Vấp'\'';' || true
+
 if [ -f "scripts/normalize-lot-locations.js" ]; then
     echo ">> [3/4] Chuẩn hóa vị trí kệ cho các lô tồn kho (sfwms_inventory.lots)..."
     node scripts/normalize-lot-locations.js || true

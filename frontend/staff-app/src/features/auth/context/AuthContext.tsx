@@ -112,7 +112,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   ): Promise<{ success: boolean; message?: string }> => {
     try {
       const warehouseNames: Record<string, string> = {
-        'WH-006': 'Kho Hàng Gò Vấp (WH-006)',
+        'WH-006': 'Kho Gò Vấp (WH-006)',
         'WH-001': 'Kho Hàng Quận 12 (WH-001)',
         'WH-002': 'Kho Hàng Thủ Đức (WH-002)',
         'WH-003': 'Kho Hàng Bình Chánh (WH-003)',

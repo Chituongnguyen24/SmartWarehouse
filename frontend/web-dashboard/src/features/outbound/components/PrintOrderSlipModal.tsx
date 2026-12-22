@@ -413,7 +413,7 @@ export const PrintOrderSlipModal: React.FC<Props> = ({ order: rawOrder, onClose 
                 C.T MART SUPERMARKET & LOGISTICS
               </div>
               <div style={{ fontSize: '11px', color: '#475569', marginTop: '2px' }}>
-                Kho xuất phát: <b>Kho Trung Tâm Gò Vấp (WH-006)</b> - 350 Quang Trung, Gò Vấp, TP.HCM
+                Kho xuất phát: <b>Kho Gò Vấp (WH-006)</b> - 350 Quang Trung, Gò Vấp, TP.HCM
               </div>
               <div style={{ fontSize: '11px', color: '#475569' }}>
                 Hotline Điều Vận: 1900 6868 | Website: ctmart.vn
