@@ -42,7 +42,11 @@ export class TransportService {
 
   constructor(private readonly productService: ProductService) {}
 
-  // 1. Internal optimization: Suggest warehouse zone and location based on REAL product specs
+  /**
+   * 1. Gợi ý phân vùng lưu trữ (Zone Placement) khi nhập kho:
+   * - Đọc thông số bảo quản (`storageType`, `minTemp`, `maxTemp`, `maxHumidity`) từ danh mục sản phẩm.
+   * - Phân tuyến tự động về khu Khô (`DRY`), khu Mát (`COLD`) hoặc khu Đông lạnh (`FROZEN`).
+   */
   async suggestZonePlacement(sku: string): Promise<any> {
     const product = await this.productService.findOneBySku(sku);
 
@@ -79,7 +83,11 @@ export class TransportService {
     };
   }
 
-  // 2. Inbound dock scheduling: returns optimized slots avoiding overlaps
+  /**
+   * 2. Lập lịch cửa nhập hàng (Inbound Dock Scheduling - Greedy Interval Scheduling):
+   * - Kiểm tra xung đột thời gian chiếm dụng theo từng cửa nhập (`dock 1`, `dock 2`).
+   * - Nếu cửa ưu tiên đang bận tại thời điểm đến, tự động chuyển sang cửa còn trống hoặc dời giờ sớm nhất tiếp theo.
+   */
   getInboundSchedule(): any[] {
     const bookings = [
       { id: '1', supplier: 'Dalat Organic Farms', time: '08:00', durationMin: 60, status: 'Scheduled', dock: 1 },
@@ -125,7 +133,11 @@ export class TransportService {
     return resolved;
   }
 
-  // 3. Supermarket Outbound Grouping: group items by floor department for picking efficiency
+  /**
+   * 3. Gom nhóm lô hàng xuất kho theo khu vực kệ (Zone/Department Grouping):
+   * - Phân loại các lô cần xuất vào 4 nhóm: Tươi sống, Đông lạnh, Bách hóa khô, Hóa phẩm & Gia dụng
+   *   để nhân viên soạn hàng đi một lượt theo từng phân khu, giảm quãng đường di chuyển trong kho.
+   */
   groupOutboundLots(lots: any[]): any {
     const departments: Record<string, any[]> = {
       'Tươi Sống (Fresh)': [],
@@ -150,6 +162,16 @@ export class TransportService {
     return departments;
   }
 
+  /**
+   * Thuật toán Clarke-Wright Savings + 2-opt (CVRP Heuristic):
+   * - Bước 1 (Khởi tạo): Mỗi điểm giao là một tuyến độc lập `Depot -> Stop_i -> Depot`.
+   * - Bước 2 (Tính Savings): Với mỗi cặp `(i, j)`, tính quãng đường tiết kiệm được khi gộp 2 tuyến:
+   *   `S(i, j) = d(Depot, i) + d(Depot, j) - d(i, j)`, sắp xếp giảm dần theo `S(i, j)`.
+   * - Bước 3 (Gộp tuyến có ràng buộc): Chỉ gộp khi `i` là điểm cuối tuyến 1, `j` là điểm đầu tuyến 2,
+   *   không vượt tải trọng (`vehicleCapacity` kg) và thể tích thùng (`vehicleVolumeCapacity` lít),
+   *   đồng thời tôn trọng tài xế được ghim (`pinnedDriverId`) và ngưỡng bán kính 6.5 km.
+   * - Bước 4 (2-opt Local Search): Đảo đoạn con trong từng tuyến để loại bỏ các chặng cắt chéo.
+   */
   private runClarkeWrightSavings(
     stops: Stop[],
     vehicleCapacity: number,
@@ -258,6 +280,11 @@ export class TransportService {
     });
   }
 
+  /**
+   * Ước lượng trọng lượng (kg) và thể tích (lít) cho 1 đơn vị sản phẩm bằng luật heuristic:
+   * - Phân tích tên sản phẩm và đơn vị tính (`thùng`, `két`, `bao`, `kg`, `g`, `lốc`, `chai/hộp/vỉ`)
+   *   khi chưa có cấu hình kích thước chi tiết hoặc làm phương án dự phòng nếu Gemini AI không phản hồi.
+   */
   private estimateSingleUnitHeuristic(productName: string, unit: string): { weightKg: number; volumeLiters: number } {
     const name = (productName || '').toLowerCase();
     const u = (unit || '').toLowerCase();
@@ -284,6 +311,13 @@ export class TransportService {
     return { weightKg: 0.6, volumeLiters: 1.0 };
   }
 
+  /**
+   * Ước lượng tổng khối lượng & thể tích chiếm chỗ của từng đơn hàng (kết hợp Gemini AI + Cache + Heuristic):
+   * - Gom các cặp `(sku, unit)` chưa có trong `specCache`, gọi Gemini `gemini-flash-lite-latest` (JSON mode)
+   *   để ước lượng `weightKg` và `volumeLiters` cho 1 đơn vị.
+   * - Nếu thiếu API key hoặc timeout, tự động chuyển sang `estimateSingleUnitHeuristic`.
+   * - Cộng thêm phụ tải bao bì/thùng giữ nhiệt (`+0.3 kg`, `+2.5 lít`) cho mỗi đơn hàng.
+   */
   private async estimateOrderLoadsWithGemini(stops: Stop[]): Promise<'GEMINI_AI' | 'UNIT_HEURISTIC'> {
     const toAsk = new Map<string, { key: string; sku: string; productName: string; unit: string }>();
 
@@ -378,6 +412,12 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
     return usedGemini ? 'GEMINI_AI' : 'UNIT_HEURISTIC';
   }
 
+  /**
+   * Giải bài toán TSP (Traveling Salesman Problem) trên ma trận khoảng cách thực tế:
+   * - Với số điểm `k <= 12`: Dùng quy hoạch động Held-Karp (`O(k^2 * 2^k)`) để tìm thứ tự tối ưu toàn cục.
+   * - Với `k > 12`: Khởi tạo tham lam + tối ưu cục bộ bằng **2-opt** (đảo đoạn) và **Or-opt** (dời 1 điểm sang vị trí tốt hơn).
+   * - Xét thêm điều kiện đảo chiều tuyến nếu điểm đầu gần kho hơn mà tổng quãng đường chênh lệch <= 3%.
+   */
   private solveTspOrderOnMatrix(distMat: number[][], k: number): number[] {
     let order = Array.from({ length: k }, (_, idx) => idx + 1);
     const tourCost = (seq: number[]) => {
@@ -484,6 +524,12 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
     return order;
   }
 
+  /**
+   * Tối ưu thứ tự giao hàng bằng Goong Distance Matrix API (khoảng cách & thời gian đường bộ thực tế):
+   * - Chia batch ma trận `origins x destinations <= 100` theo giới hạn API Goong (tối đa 25 điểm/tuyến).
+   * - Chạy `solveTspOrderOnMatrix` trên ma trận mét thực tế để chọn lộ trình ngắn nhất,
+   *   tính tổng `distanceKm` và `durationMinutes` (cộng 8 phút/điểm dừng giao hàng).
+   */
   private async optimizeRouteWithGoong2Opt(
     depot: { lat: number; lng: number },
     routeStops: Stop[],
@@ -562,7 +608,16 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
     }
   }
 
-  // 4. VRP Solver (Clarke-Wright Savings + 2-opt + One-way Ambient-on-Cold Consolidation + Goong Road Distance + Gemini Load Estimate)
+  /**
+   * 4. Bộ giải VRP chính (Vehicle Routing Problem - Phiên bản Chuỗi Lạnh + Hợp nhất Một Chiều):
+   * - Tách đơn thành 2 nhóm theo yêu cầu bảo quản: `coldStops` (Hàng lạnh/đông) và `ambientStops` (Hàng khô).
+   * - Giải riêng `coldStops` trên đội xe lạnh (`Xe Máy Lạnh` / `Xe Tải Lạnh`) bằng `runClarkeWrightSavings`.
+   * - Nếu `allowAmbientOnCold = true`: cho phép ghép thêm đơn khô vào xe lạnh còn dư tải/thể tích
+   *   khi chi phí rẽ nhánh (`minDetour`) nhỏ hơn `85%` quãng đường chạy riêng một chuyến mới (hợp nhất một chiều;
+   *   không bao giờ đẩy hàng lạnh sang xe thường).
+   * - Giải phần `ambientStops` còn lại trên đội xe thường, gán tài xế theo tải trọng & thứ tự tuyến,
+   *   sau đó tinh chỉnh thứ tự dừng từng tuyến bằng `optimizeRouteWithGoong2Opt` (fallback Haversine nếu Goong lỗi).
+   */
   async solveVrp(
     stops: Stop[],
     vehicleCapacity: number = 30,
@@ -762,7 +817,10 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
     };
   }
 
-  // ── Helper: Haversine distance in KM ──
+  /**
+   * Tính khoảng cách ước lượng đường bộ giữa 2 tọa độ GPS theo công thức Haversine (km):
+   * - Nhân hệ số uốn lượn đường đô thị `1.35x` để sát thực tế mạng lưới giao thông TP.HCM.
+   */
   private calculateHaversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
     const R = 6371; // Earth's radius in km
     const dLat = ((lat2 - lat1) * Math.PI) / 180;
@@ -778,7 +836,10 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
     return R * c * 1.35;
   }
 
-  // 5. Gom đơn xuất kho thành các chuyến xe (Routes) tính toán khoảng cách GPS thực tế
+  /**
+   * 5. Gom nhóm nhanh đơn xuất kho theo từng kho (Batch Grouping):
+   * - Nhóm đơn theo `warehouseCode`, cắt mỗi chuyến tối đa 5 đơn và tính tổng quãng đường GPS khép kín từ kho -> các điểm -> kho.
+   */
   async optimizeBatch(orders: any[]): Promise<any[]> {
     if (!orders || orders.length === 0) return [];
 
@@ -832,31 +893,31 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
   }
 
   // 6. Báo giá đối tác vận chuyển 3PL (GHN / Ahamove)
-  async get3plQuote(routeInfo: any): Promise<any[]> {
-    const distance = parseFloat(routeInfo.totalDistanceKm || '10');
-    const orderCount = routeInfo.orders?.length || 1;
+  // async get3plQuote(routeInfo: any): Promise<any[]> {
+  //   const distance = parseFloat(routeInfo.totalDistanceKm || '10');
+  //   const orderCount = routeInfo.orders?.length || 1;
 
-    // GHN: Giao tiêu chuẩn
-    const ghnPrice = 15000 + distance * 4000 + orderCount * 5000;
+  //   // GHN: Giao tiêu chuẩn
+  //   const ghnPrice = 15000 + distance * 4000 + orderCount * 5000;
 
-    // Ahamove: Giao siêu tốc bảo quản nhiệt độ
-    const ahamovePrice = 25000 + distance * 6000 + orderCount * 5000;
+  //   // Ahamove: Giao siêu tốc bảo quản nhiệt độ
+  //   const ahamovePrice = 25000 + distance * 6000 + orderCount * 5000;
 
-    return [
-      {
-        provider: 'GHN',
-        name: 'Giao Hàng Nhanh',
-        serviceType: 'Chuẩn (1-2 ngày)',
-        price: Math.round(ghnPrice),
-        estimatedTime: '24-48 giờ',
-      },
-      {
-        provider: 'AHAMOVE',
-        name: 'Ahamove',
-        serviceType: 'Siêu Tốc (2-4 giờ)',
-        price: Math.round(ahamovePrice),
-        estimatedTime: '2-4 giờ',
-      },
-    ];
-  }
+  //   return [
+  //     {
+  //       provider: 'GHN',
+  //       name: 'Giao Hàng Nhanh',
+  //       serviceType: 'Chuẩn (1-2 ngày)',
+  //       price: Math.round(ghnPrice),
+  //       estimatedTime: '24-48 giờ',
+  //     },
+  //     {
+  //       provider: 'AHAMOVE',
+  //       name: 'Ahamove',
+  //       serviceType: 'Siêu Tốc (2-4 giờ)',
+  //       price: Math.round(ahamovePrice),
+  //       estimatedTime: '2-4 giờ',
+  //     },
+  //   ];
+  // }
 }
