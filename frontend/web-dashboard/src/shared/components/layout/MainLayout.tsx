@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Header from './Header';
+import { GlobalClimateAlarmBanner } from './GlobalClimateAlarmBanner';
 import { useAuth } from '@/features/auth';
 import { useNotifications } from '@/shared';
 import { AICoPilotAssistant } from '@/features/reports';
@@ -157,6 +158,7 @@ const MainLayout = () => {
           title={title}
           onToggleMobileMenu={() => setIsMobileSidebarOpen(prev => !prev)}
         />
+        <GlobalClimateAlarmBanner />
         <div className="page-content animate-fade-in">
           <Outlet />
         </div>
