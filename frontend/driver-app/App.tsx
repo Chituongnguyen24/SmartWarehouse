@@ -16,7 +16,7 @@ type ActiveTab = 'ACTIVE' | 'PENDING' | 'EARNINGS';
 const DriverMainAppContent: React.FC = () => {
   const insets = useSafeAreaInsets();
   const { inTransitTasks, assignedTasks, tasks } = useDriverTask();
-  const [currentTab, setCurrentTab] = useState<ActiveTab>(inTransitTasks.length > 0 ? 'ACTIVE' : 'PENDING');
+  const [currentTab, setCurrentTab] = useState<ActiveTab>('ACTIVE');
   const [selectedTask, setSelectedTask] = useState<DeliveryTask | null>(null);
   const [inPOD, setInPOD] = useState(false);
 

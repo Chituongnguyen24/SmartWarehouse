@@ -79,9 +79,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ mode, onSwitchMode, onSe
   // Chế độ xem: Đợt đang chất lên xe (Chuyến hiện tại) HOẶC Đợt tiếp theo (Chuyến kế tiếp)
   const [waveMode, setWaveMode] = useState<'CURRENT_BATCH' | 'NEXT_WAVE'>('CURRENT_BATCH');
 
-  // Mặc định: nếu có đơn đang giao thì ưu tiên tab Đang Giao, ngược lại chọn Chờ Nhận
+  // Mặc định khi vào app luôn hiển thị tab Đang giao (ACTIVE)
   const [activeTab, setActiveTab] = useState<'ACTIVE' | 'PENDING' | 'DONE' | 'FAILED'>(
-    mode || (inTransitTasks.length > 0 ? 'ACTIVE' : 'PENDING')
+    mode || 'ACTIVE'
   );
 
   useEffect(() => {
@@ -471,20 +471,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ mode, onSwitchMode, onSe
 
   // Đơn hàng điều phối phân công cần ship đi trong chuyến hiện tại (chưa giao xong, loại trừ đơn đã giao và đơn hàng hoàn/sự cố):
   const tasksToShip = tasks.filter(t => t.status !== 'DELIVERED' && t.status !== 'FAILED');
-  const displayShipOrdersCount = tasksToShip.length > 0 ? tasksToShip.length : tasks.length;
-  const displayShipBoxesCount = tasksToShip.length > 0
-    ? tasksToShip.reduce((sum, t) => sum + (t.packageCount || 1), 0)
-    : totalTripBoxes;
-  const displayShipItemsCount = tasksToShip.length > 0
-    ? tasksToShip.reduce((sum, t) => sum + (t.items?.reduce((s, it) => s + (it.quantity || 1), 0) || 1), 0)
-    : totalTripItems;
-  const displayShipWeightKg = Number((tasksToShip.length > 0
-    ? tasksToShip.reduce((sum, t) => {
+  const displayShipOrdersCount = tasksToShip.length;
+  const displayShipBoxesCount = tasksToShip.reduce((sum, t) => sum + (t.packageCount || 1), 0);
+  const displayShipItemsCount = tasksToShip.reduce(
+    (sum, t) => sum + (t.items?.reduce((s, it) => s + (it.quantity || 1), 0) || 1),
+    0,
+  );
+  const displayShipWeightKg = Number(
+    tasksToShip
+      .reduce((sum, t) => {
         const itCount = (t.items || []).reduce((qSum, i) => qSum + (i.quantity || 1), 0);
         return sum + Math.max(1.5, itCount * 1.2);
       }, 0)
-    : totalCurrentTripWeightKg
-  ).toFixed(1));
+      .toFixed(1),
+  );
 
   // Group pending/in-transit orders that share the exact same location (e.g. 5 orders at Đa Phước)
   const pendingOrActiveTasks = tasksToShip;
@@ -616,8 +616,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ mode, onSwitchMode, onSe
           <View style={styles.mapExpandWrapper}>
             <GoongDriverLiveMap
               driverLocation={currentDriverLocation}
-              tasks={tasks}
-              currentTask={tasks.find(t => t.status === 'IN_TRANSIT') || null}
+              tasks={tasksToShip}
+              currentTask={tasksToShip.find(t => t.status === 'IN_TRANSIT') || null}
               driverName={driverProfile?.name || 'Tài xế'}
               vehicleType={(driverProfile?.vehicleType as any) || 'TRUCK'}
               isBatchDeparted={tripStatus === 'IN_TRANSIT'}
