@@ -13,8 +13,6 @@ import {
   Barcode, 
   CheckCircle2, 
   Image as ImageIcon, 
-  Percent, 
-  Zap, 
   Check, 
   Tag, 
   RefreshCw,
@@ -61,10 +59,7 @@ interface Product {
   maxHumidity: number;
   unit: string;
   price?: number;
-  originalPrice?: number;
   imageUrl?: string;
-  isFlashSale?: boolean;
-  discountPercent?: number;
   description?: string;
   stock?: number;
 }
@@ -118,10 +113,7 @@ const Products = () => {
     maxHumidity: number;
     unit: string;
     price: number;
-    originalPrice: number;
     imageUrl: string;
-    isFlashSale: boolean;
-    discountPercent: number;
     description: string;
   }>({
     sku: '',
@@ -133,10 +125,7 @@ const Products = () => {
     maxHumidity: 85,
     unit: 'Kg',
     price: 0,
-    originalPrice: 0,
     imageUrl: '',
-    isFlashSale: false,
-    discountPercent: 0,
     description: '',
   });
 
@@ -327,10 +316,7 @@ const Products = () => {
         maxHumidity: product.maxHumidity ?? 70,
         unit: product.unit || 'Kg',
         price: product.price || 0,
-        originalPrice: product.originalPrice || product.price || 0,
         imageUrl: product.imageUrl || '',
-        isFlashSale: !!product.isFlashSale,
-        discountPercent: product.discountPercent || 0,
         description: product.description || '',
       });
       setEditingId(product.id);
@@ -345,10 +331,7 @@ const Products = () => {
         maxHumidity: 85,
         unit: 'Kg',
         price: 0,
-        originalPrice: 0,
         imageUrl: '',
-        isFlashSale: false,
-        discountPercent: 0,
         description: '',
       });
       setEditingId(null);
@@ -629,7 +612,7 @@ const Products = () => {
       </div>
 
       {/* Thẻ chỉ số tổng quan */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem' }}>
         <div className="card" style={{ padding: '1.25rem', backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
             <span style={{ fontSize: '0.85rem', color: '#64748b', fontWeight: 500 }}>Tổng số mặt hàng</span>
@@ -652,19 +635,6 @@ const Products = () => {
             {products.filter(p => !!p.imageUrl).length}
           </div>
           <div style={{ fontSize: '0.75rem', color: '#0284c7', marginTop: '4px' }}>Hiển thị sắc nét trên website</div>
-        </div>
-
-        <div className="card" style={{ padding: '1.25rem', backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-            <span style={{ fontSize: '0.85rem', color: '#64748b', fontWeight: 500 }}>Chương trình Flash Sale</span>
-            <div style={{ width: '32px', height: '32px', borderRadius: '6px', backgroundColor: '#fef2f2', color: '#dc2626', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Zap size={18} />
-            </div>
-          </div>
-          <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#0f172a' }}>
-            {products.filter(p => p.isFlashSale).length}
-          </div>
-          <div style={{ fontSize: '0.75rem', color: '#dc2626', marginTop: '4px' }}>Giá sốc thu hút người mua</div>
         </div>
 
         <div className="card" style={{ padding: '1.25rem', backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
@@ -897,15 +867,14 @@ const Products = () => {
                 <th style={{ padding: '10px 14px', textAlign: 'right' }}>Giá bán</th>
                 <th style={{ padding: '10px 14px', textAlign: 'right' }}>Tồn kho</th>
                 <th style={{ padding: '10px 14px' }}>Đơn vị</th>
-                <th style={{ padding: '10px 14px', textAlign: 'center' }}>Chương trình</th>
                 {canManage && <th style={{ padding: '10px 14px', textAlign: 'right' }}>Thao tác</th>}
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={10} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>Đang tải danh sách sản phẩm...</td></tr>
+                <tr><td colSpan={9} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>Đang tải danh sách sản phẩm...</td></tr>
               ) : displayedProducts.length === 0 ? (
-                <tr><td colSpan={10} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>Không tìm thấy sản phẩm nào phù hợp.</td></tr>
+                <tr><td colSpan={9} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>Không tìm thấy sản phẩm nào phù hợp.</td></tr>
               ) : (
                 displayedProducts.map((p) => {
                   return (
@@ -972,15 +941,6 @@ const Products = () => {
                         )}
                       </td>
                       <td style={{ padding: '10px 14px', color: '#475569' }}>{p.unit}</td>
-                      <td style={{ padding: '10px 14px', textAlign: 'center' }}>
-                        {p.isFlashSale ? (
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '2px 8px', borderRadius: '4px', backgroundColor: '#fef2f2', color: '#991b1b', border: '1px solid #fecaca', fontSize: '0.72rem', fontWeight: 600 }}>
-                            <Zap size={11} /> Flash Sale {p.discountPercent ? `-${p.discountPercent}%` : ''}
-                          </span>
-                        ) : (
-                          <span style={{ color: '#94a3b8', fontSize: '0.75rem' }}>Giá tiêu chuẩn</span>
-                        )}
-                      </td>
                       {canManage && (
                         <td style={{ padding: '10px 14px', textAlign: 'right' }}>
                           <div style={{ display: 'flex', gap: '0.4rem', justifyContent: 'flex-end' }}>
@@ -1222,56 +1182,17 @@ const Products = () => {
                 />
               </div>
 
-              {/* Giá cả & Khuyến mãi */}
-              <div style={{ padding: '0.85rem', backgroundColor: '#fffbeb', border: '1px solid #fef3c7', borderRadius: '8px', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#92400e', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <Percent size={14} /> Chính sách Giá & Khuyến mãi Bán hàng
-                  </span>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', fontWeight: 600, color: '#b45309', cursor: 'pointer' }}>
-                    <input 
-                      type="checkbox" 
-                      checked={formData.isFlashSale} 
-                      onChange={e => setFormData({ ...formData, isFlashSale: e.target.checked })} 
-                    />
-                    Bật tham gia Flash Sale Giờ Vàng
-                  </label>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.75rem' }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#78350f' }}>Giá bán thực tế (VNĐ) *</label>
-                    <input 
-                      required 
-                      type="number" 
-                      min="0" 
-                      value={formData.price} 
-                      onChange={e => setFormData({...formData, price: parseFloat(e.target.value) || 0})} 
-                      style={{ padding: '0.45rem', borderRadius: '6px', border: '1px solid #fde68a', fontSize: '0.85rem' }} 
-                    />
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#78350f' }}>Giá niêm yết cũ (nếu có)</label>
-                    <input 
-                      type="number" 
-                      min="0" 
-                      value={formData.originalPrice} 
-                      onChange={e => setFormData({...formData, originalPrice: parseFloat(e.target.value) || 0})} 
-                      style={{ padding: '0.45rem', borderRadius: '6px', border: '1px solid #fde68a', fontSize: '0.85rem' }} 
-                    />
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#78350f' }}>% Giảm giá hiển thị</label>
-                    <input 
-                      type="number" 
-                      min="0" 
-                      max="99" 
-                      value={formData.discountPercent} 
-                      onChange={e => setFormData({...formData, discountPercent: parseInt(e.target.value) || 0})} 
-                      style={{ padding: '0.45rem', borderRadius: '6px', border: '1px solid #fde68a', fontSize: '0.85rem' }} 
-                    />
-                  </div>
-                </div>
+              {/* Giá bán tiêu chuẩn */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#334155' }}>Giá bán tiêu chuẩn (VNĐ) *</label>
+                <input
+                  required
+                  type="number"
+                  min="0"
+                  value={formData.price}
+                  onChange={e => setFormData({ ...formData, price: parseFloat(e.target.value) || 0 })}
+                  style={{ padding: '0.5rem', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.875rem' }}
+                />
               </div>
 
               {/* Điều kiện bảo quản & Nhiệt độ */}

@@ -262,15 +262,104 @@ export class InventoryService implements OnModuleInit {
     };
   }
 
+  private validateSupplierInput(dto: Partial<Supplier>, isCreate: boolean): void {
+    if (isCreate || dto.code !== undefined) {
+      const code = (dto.code || '').trim().toUpperCase();
+      if (!code || !/^[A-Z0-9_-]{3,20}$/.test(code)) {
+        throw new BadRequestException('Mã nhà cung cấp phải từ 3–20 ký tự (chữ in hoa, số, "-" hoặc "_").');
+      }
+      dto.code = code;
+    }
+
+    if (isCreate || dto.name !== undefined) {
+      const name = (dto.name || '').trim();
+      if (name.length < 3 || name.length > 200 || /^\d+$/.test(name)) {
+        throw new BadRequestException('Tên nhà cung cấp phải từ 3–200 ký tự và không được chỉ gồm chữ số.');
+      }
+      dto.name = name;
+    }
+
+    if (dto.shortName !== undefined && dto.shortName !== null && dto.shortName.trim() !== '') {
+      const shortName = dto.shortName.trim();
+      if (shortName.length < 2 || shortName.length > 60) {
+        throw new BadRequestException('Tên thương hiệu viết tắt phải từ 2–60 ký tự.');
+      }
+      dto.shortName = shortName;
+    }
+
+    if (isCreate || dto.contact !== undefined) {
+      const contact = (dto.contact || '').trim();
+      if (contact.length < 2 || contact.length > 100 || /^\d+$/.test(contact)) {
+        throw new BadRequestException('Tên người liên hệ phải từ 2–100 ký tự và không được chỉ gồm chữ số.');
+      }
+      dto.contact = contact;
+    }
+
+    if (isCreate || dto.phone !== undefined) {
+      const rawPhone = (dto.phone || '').replace(/[\s.-]/g, '');
+      if (!rawPhone || !/^(0|\+84)[0-9]{8,10}$/.test(rawPhone)) {
+        throw new BadRequestException('Số điện thoại liên hệ không hợp lệ (bắt đầu bằng 0 hoặc +84, 10–11 chữ số).');
+      }
+      dto.phone = rawPhone;
+    }
+
+    if (dto.email !== undefined && dto.email !== null && dto.email.trim() !== '') {
+      const email = dto.email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+        throw new BadRequestException('Email nhà cung cấp không đúng định dạng.');
+      }
+      dto.email = email;
+    }
+
+    if (dto.taxCode !== undefined && dto.taxCode !== null && dto.taxCode.trim() !== '') {
+      const taxCode = dto.taxCode.trim();
+      if (!/^\d{10}(-\d{3})?$/.test(taxCode)) {
+        throw new BadRequestException('Mã số thuế phải gồm 10 chữ số hoặc định dạng 10-3 (VD: 0300588569 hoặc 0300588569-001).');
+      }
+      dto.taxCode = taxCode;
+    }
+
+    if (isCreate || dto.address !== undefined) {
+      const address = (dto.address || '').trim();
+      if (address.length < 5 || address.length > 255) {
+        throw new BadRequestException('Địa chỉ nhà cung cấp phải từ 5–255 ký tự.');
+      }
+      dto.address = address;
+    }
+
+    if (dto.leadTimeDays !== undefined) {
+      const days = Number(dto.leadTimeDays);
+      if (!Number.isInteger(days) || days < 1 || days > 60) {
+        throw new BadRequestException('Thời gian giao hàng phải là số nguyên từ 1 đến 60 ngày.');
+      }
+      dto.leadTimeDays = days;
+    }
+
+    if (dto.rating !== undefined) {
+      const rating = Number(dto.rating);
+      if (Number.isNaN(rating) || rating < 1 || rating > 5) {
+        throw new BadRequestException('Đánh giá chất lượng phải nằm trong khoảng 1.0 đến 5.0.');
+      }
+      dto.rating = rating;
+    }
+  }
+
   async createSupplier(dto: Partial<Supplier>): Promise<Supplier> {
     if (!dto.code || !dto.code.trim()) {
       const count = await this.supplierRepository.count();
       dto.code = `SUP-${String(count + 1).padStart(3, '0')}`;
-    } else {
-      dto.code = dto.code.trim().toUpperCase();
-      const existing = await this.supplierRepository.findOneBy({ code: dto.code });
-      if (existing) {
-        throw new BadRequestException(`Mã nhà cung cấp "${dto.code}" đã tồn tại trong hệ thống.`);
+    }
+    this.validateSupplierInput(dto, true);
+
+    const existing = await this.supplierRepository.findOneBy({ code: dto.code });
+    if (existing) {
+      throw new BadRequestException(`Mã nhà cung cấp "${dto.code}" đã tồn tại trong hệ thống.`);
+    }
+
+    if (dto.taxCode) {
+      const dupTax = await this.supplierRepository.findOneBy({ taxCode: dto.taxCode });
+      if (dupTax) {
+        throw new BadRequestException(`Mã số thuế "${dto.taxCode}" đã được đăng ký cho NCC "${dupTax.code}".`);
       }
     }
 
@@ -290,12 +379,20 @@ export class InventoryService implements OnModuleInit {
       throw new NotFoundException(`Supplier with ID ${id} not found`);
     }
 
-    if (dto.code && dto.code.trim().toUpperCase() !== existing.code) {
-      const codeCheck = await this.supplierRepository.findOneBy({ code: dto.code.trim().toUpperCase() });
+    this.validateSupplierInput(dto, false);
+
+    if (dto.code && dto.code !== existing.code) {
+      const codeCheck = await this.supplierRepository.findOneBy({ code: dto.code });
       if (codeCheck && codeCheck.id !== id) {
         throw new BadRequestException(`Mã nhà cung cấp "${dto.code}" đã được sử dụng.`);
       }
-      dto.code = dto.code.trim().toUpperCase();
+    }
+
+    if (dto.taxCode && dto.taxCode !== existing.taxCode) {
+      const taxCheck = await this.supplierRepository.findOneBy({ taxCode: dto.taxCode });
+      if (taxCheck && taxCheck.id !== id) {
+        throw new BadRequestException(`Mã số thuế "${dto.taxCode}" đã được sử dụng cho NCC "${taxCheck.code}".`);
+      }
     }
 
     await this.supplierRepository.update(id, {

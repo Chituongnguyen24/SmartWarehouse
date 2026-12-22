@@ -42,6 +42,7 @@ interface Supermarket3DSceneProps {
   onSelectBox?: (item: ShelfItem3D, rack: Rack3DData, level: number) => void;
   onUpdateRackPosition?: (rackId: string, newPos: [number, number, number]) => void;
   searchQuery?: string;
+  onFallback25D?: () => void;
 }
 
 // Module-level Singleton Renderer to prevent WebGL Context Leak during Hot-Reload
@@ -55,6 +56,7 @@ export const Supermarket3DScene: React.FC<Supermarket3DSceneProps> = ({
   onSelectBox,
   onUpdateRackPosition,
   searchQuery = '',
+  onFallback25D,
 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
   const [viewMode, setViewMode] = useState<'ISOMETRIC' | 'RACK_FRONT' | 'RACK_BACK' | 'TOP_DOWN' | 'AISLE'>('ISOMETRIC');
@@ -1102,6 +1104,26 @@ export const Supermarket3DScene: React.FC<Supermarket3DSceneProps> = ({
           </p>
 
           <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center' }}>
+            {onFallback25D && (
+              <button
+                onClick={onFallback25D}
+                style={{
+                  backgroundColor: '#0f766e',
+                  color: '#ffffff',
+                  border: 'none',
+                  padding: '10px 20px',
+                  borderRadius: '8px',
+                  fontWeight: 600,
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6
+                }}
+              >
+                <Layers size={14} /> Chuyển Sang Sơ Đồ Kệ 2.5D
+              </button>
+            )}
             <button
               onClick={() => {
                 globalSharedRenderer = null;

@@ -156,6 +156,84 @@ const SupplierManagement: React.FC = () => {
     notes: '',
     status: 'ACTIVE' as 'ACTIVE' | 'INACTIVE',
   });
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  const validateField = (field: string, value: any, currentForm = formData): string => {
+    const str = String(value ?? '').trim();
+    switch (field) {
+      case 'code': {
+        const up = str.toUpperCase();
+        if (!up) return 'Vui lòng nhập mã nhà cung cấp.';
+        if (!/^[A-Z0-9_-]{3,20}$/.test(up)) return 'Mã NCC gồm 3–20 ký tự chữ in hoa, số, "-" hoặc "_".';
+        const dup = suppliers.find(s => s.code?.toUpperCase() === up && s.id !== editingSupplier?.id);
+        if (dup) return `Mã "${up}" đã tồn tại (${dup.shortName || dup.name}).`;
+        return '';
+      }
+      case 'name': {
+        if (!str) return 'Vui lòng nhập tên đầy đủ công ty.';
+        if (str.length < 3 || str.length > 200) return 'Tên công ty phải từ 3 đến 200 ký tự.';
+        if (/^\d+$/.test(str)) return 'Tên công ty không được chỉ gồm chữ số.';
+        return '';
+      }
+      case 'shortName': {
+        if (str && (str.length < 2 || str.length > 60)) return 'Tên viết tắt phải từ 2 đến 60 ký tự.';
+        return '';
+      }
+      case 'contact': {
+        if (!str) return 'Vui lòng nhập tên người liên hệ.';
+        if (str.length < 2 || str.length > 100) return 'Tên người liên hệ phải từ 2 đến 100 ký tự.';
+        if (/^\d+$/.test(str)) return 'Tên người liên hệ không được chỉ gồm chữ số.';
+        return '';
+      }
+      case 'taxCode': {
+        if (str) {
+          if (!/^\d{10}(-\d{3})?$/.test(str)) return 'MST phải gồm 10 số hoặc định dạng 10-3 (VD: 0300588569).';
+          const dup = suppliers.find(s => (s.taxCode || '').trim() === str && s.id !== editingSupplier?.id);
+          if (dup) return `MST "${str}" đã thuộc về NCC ${dup.code}.`;
+        }
+        return '';
+      }
+      case 'phone': {
+        const cleaned = str.replace(/[\s.-]/g, '');
+        if (!cleaned) return 'Vui lòng nhập số điện thoại liên hệ.';
+        if (!/^(0|\+84)[0-9]{8,10}$/.test(cleaned)) return 'SĐT không hợp lệ (bắt đầu bằng 0 hoặc +84, 10–11 số).';
+        return '';
+      }
+      case 'email': {
+        if (str && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(str)) return 'Email không đúng định dạng (VD: sales@company.vn).';
+        return '';
+      }
+      case 'address': {
+        if (!str) return 'Vui lòng nhập địa chỉ trụ sở / kho xuất hàng.';
+        if (str.length < 5 || str.length > 255) return 'Địa chỉ phải từ 5 đến 255 ký tự.';
+        return '';
+      }
+      case 'leadTimeDays': {
+        const n = Number(value);
+        if (!Number.isInteger(n) || n < 1 || n > 30) return 'Thời gian giao phải là số nguyên từ 1 đến 30 ngày.';
+        return '';
+      }
+      case 'rating': {
+        const n = Number(value);
+        if (Number.isNaN(n) || n < 1 || n > 5) return 'Đánh giá phải từ 1.0 đến 5.0.';
+        return '';
+      }
+      default:
+        return '';
+    }
+  };
+
+  const updateField = (field: keyof typeof formData, value: any) => {
+    const next = { ...formData, [field]: value };
+    setFormData(next);
+    const err = validateField(field, value, next);
+    setFieldErrors(prev => {
+      const copy = { ...prev };
+      if (err) copy[field] = err;
+      else delete copy[field];
+      return copy;
+    });
+  };
 
   const fetchSuppliers = async () => {
     try {
@@ -215,6 +293,7 @@ const SupplierManagement: React.FC = () => {
       notes: '',
       status: 'ACTIVE',
     });
+    setFieldErrors({});
     setEditingSupplier(null);
     setShowModal(true);
   };
@@ -237,24 +316,38 @@ const SupplierManagement: React.FC = () => {
       notes: sup.notes || '',
       status: sup.status || 'ACTIVE',
     });
+    setFieldErrors({});
     setEditingSupplier(sup);
     setShowModal(true);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name.trim()) {
-      showToast('Vui lòng nhập tên nhà cung cấp!', 'error');
+    const fieldsToCheck: Array<keyof typeof formData> = [
+      'code', 'name', 'shortName', 'contact', 'taxCode', 'phone', 'email', 'address', 'leadTimeDays', 'rating'
+    ];
+    const nextErrors: Record<string, string> = {};
+    for (const f of fieldsToCheck) {
+      const msg = validateField(f, formData[f]);
+      if (msg) nextErrors[f] = msg;
+    }
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      showToast(Object.values(nextErrors)[0], 'error');
       return;
     }
-    if (!formData.contact.trim()) {
-      showToast('Vui lòng nhập thông tin người liên hệ!', 'error');
-      return;
-    }
-    if (!formData.address.trim()) {
-      showToast('Vui lòng nhập địa chỉ nhà cung cấp!', 'error');
-      return;
-    }
+
+    const payload = {
+      ...formData,
+      code: formData.code.trim().toUpperCase(),
+      name: formData.name.trim(),
+      shortName: formData.shortName.trim(),
+      contact: formData.contact.trim(),
+      phone: formData.phone.replace(/[\s.-]/g, '').trim(),
+      email: formData.email.trim().toLowerCase(),
+      taxCode: formData.taxCode.trim(),
+      address: formData.address.trim(),
+    };
 
     try {
       setIsSubmitting(true);
@@ -266,7 +359,7 @@ const SupplierManagement: React.FC = () => {
       const res = await fetch(url, {
         method,
         headers,
-        body: JSON.stringify(formData),
+        body: JSON.stringify(payload),
       });
 
       if (res.ok) {
@@ -967,10 +1060,11 @@ const SupplierManagement: React.FC = () => {
                       type="text"
                       required
                       value={formData.code}
-                      onChange={e => setFormData({ ...formData, code: e.target.value.toUpperCase() })}
+                      onChange={e => updateField('code', e.target.value.toUpperCase())}
                       placeholder="VD: SUP-011"
-                      style={formInputStyle}
+                      style={{ ...formInputStyle, borderColor: fieldErrors.code ? '#ef4444' : '#cbd5e1' }}
                     />
+                    {fieldErrors.code && <div style={{ color: '#dc2626', fontSize: '0.72rem', marginTop: 3 }}>{fieldErrors.code}</div>}
                   </div>
                   <div>
                     <label style={formLabelStyle}>Nhóm ngành hàng *</label>
@@ -997,20 +1091,22 @@ const SupplierManagement: React.FC = () => {
                       type="text"
                       required
                       value={formData.name}
-                      onChange={e => setFormData({ ...formData, name: e.target.value })}
+                      onChange={e => updateField('name', e.target.value)}
                       placeholder="VD: Công ty Cổ phần Sữa Việt Nam (Vinamilk)"
-                      style={formInputStyle}
+                      style={{ ...formInputStyle, borderColor: fieldErrors.name ? '#ef4444' : '#cbd5e1' }}
                     />
+                    {fieldErrors.name && <div style={{ color: '#dc2626', fontSize: '0.72rem', marginTop: 3 }}>{fieldErrors.name}</div>}
                   </div>
                   <div>
                     <label style={formLabelStyle}>Tên thương hiệu viết tắt</label>
                     <input
                       type="text"
                       value={formData.shortName}
-                      onChange={e => setFormData({ ...formData, shortName: e.target.value })}
+                      onChange={e => updateField('shortName', e.target.value)}
                       placeholder="VD: Vinamilk"
-                      style={formInputStyle}
+                      style={{ ...formInputStyle, borderColor: fieldErrors.shortName ? '#ef4444' : '#cbd5e1' }}
                     />
+                    {fieldErrors.shortName && <div style={{ color: '#dc2626', fontSize: '0.72rem', marginTop: 3 }}>{fieldErrors.shortName}</div>}
                   </div>
                 </div>
 
@@ -1022,44 +1118,49 @@ const SupplierManagement: React.FC = () => {
                       type="text"
                       required
                       value={formData.contact}
-                      onChange={e => setFormData({ ...formData, contact: e.target.value })}
+                      onChange={e => updateField('contact', e.target.value)}
                       placeholder="Họ tên người phụ trách kinh doanh"
-                      style={formInputStyle}
+                      style={{ ...formInputStyle, borderColor: fieldErrors.contact ? '#ef4444' : '#cbd5e1' }}
                     />
+                    {fieldErrors.contact && <div style={{ color: '#dc2626', fontSize: '0.72rem', marginTop: 3 }}>{fieldErrors.contact}</div>}
                   </div>
                   <div>
                     <label style={formLabelStyle}>Mã số thuế (MST)</label>
                     <input
                       type="text"
                       value={formData.taxCode}
-                      onChange={e => setFormData({ ...formData, taxCode: e.target.value })}
+                      onChange={e => updateField('taxCode', e.target.value)}
                       placeholder="VD: 0300588569"
-                      style={formInputStyle}
+                      style={{ ...formInputStyle, borderColor: fieldErrors.taxCode ? '#ef4444' : '#cbd5e1' }}
                     />
+                    {fieldErrors.taxCode && <div style={{ color: '#dc2626', fontSize: '0.72rem', marginTop: 3 }}>{fieldErrors.taxCode}</div>}
                   </div>
                 </div>
 
                 {/* Row 4: Phone & Email */}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                   <div>
-                    <label style={formLabelStyle}>Số điện thoại liên hệ</label>
+                    <label style={formLabelStyle}>Số điện thoại liên hệ *</label>
                     <input
                       type="text"
+                      required
                       value={formData.phone}
-                      onChange={e => setFormData({ ...formData, phone: e.target.value })}
-                      placeholder="028 1234 5678 hoặc 090..."
-                      style={formInputStyle}
+                      onChange={e => updateField('phone', e.target.value)}
+                      placeholder="0901234567 hoặc 02812345678"
+                      style={{ ...formInputStyle, borderColor: fieldErrors.phone ? '#ef4444' : '#cbd5e1' }}
                     />
+                    {fieldErrors.phone && <div style={{ color: '#dc2626', fontSize: '0.72rem', marginTop: 3 }}>{fieldErrors.phone}</div>}
                   </div>
                   <div>
                     <label style={formLabelStyle}>Email nhận đơn / Hóa đơn điện tử</label>
                     <input
                       type="email"
                       value={formData.email}
-                      onChange={e => setFormData({ ...formData, email: e.target.value })}
+                      onChange={e => updateField('email', e.target.value)}
                       placeholder="sales@company.com.vn"
-                      style={formInputStyle}
+                      style={{ ...formInputStyle, borderColor: fieldErrors.email ? '#ef4444' : '#cbd5e1' }}
                     />
+                    {fieldErrors.email && <div style={{ color: '#dc2626', fontSize: '0.72rem', marginTop: 3 }}>{fieldErrors.email}</div>}
                   </div>
                 </div>
 
@@ -1070,10 +1171,11 @@ const SupplierManagement: React.FC = () => {
                     type="text"
                     required
                     value={formData.address}
-                    onChange={e => setFormData({ ...formData, address: e.target.value })}
+                    onChange={e => updateField('address', e.target.value)}
                     placeholder="Số nhà, tên đường, KCN, quận/huyện, tỉnh/thành phố"
-                    style={formInputStyle}
+                    style={{ ...formInputStyle, borderColor: fieldErrors.address ? '#ef4444' : '#cbd5e1' }}
                   />
+                  {fieldErrors.address && <div style={{ color: '#dc2626', fontSize: '0.72rem', marginTop: 3 }}>{fieldErrors.address}</div>}
                 </div>
 
                 {/* Row 6: Payment Terms & Lead Time */}
@@ -1099,9 +1201,10 @@ const SupplierManagement: React.FC = () => {
                       min={1}
                       max={30}
                       value={formData.leadTimeDays}
-                      onChange={e => setFormData({ ...formData, leadTimeDays: Number(e.target.value) })}
-                      style={formInputStyle}
+                      onChange={e => updateField('leadTimeDays', Number(e.target.value))}
+                      style={{ ...formInputStyle, borderColor: fieldErrors.leadTimeDays ? '#ef4444' : '#cbd5e1' }}
                     />
+                    {fieldErrors.leadTimeDays && <div style={{ color: '#dc2626', fontSize: '0.72rem', marginTop: 3 }}>{fieldErrors.leadTimeDays}</div>}
                   </div>
                 </div>
 
@@ -1115,9 +1218,10 @@ const SupplierManagement: React.FC = () => {
                       min="1.0"
                       max="5.0"
                       value={formData.rating}
-                      onChange={e => setFormData({ ...formData, rating: parseFloat(e.target.value) || 4.8 })}
-                      style={formInputStyle}
+                      onChange={e => updateField('rating', parseFloat(e.target.value))}
+                      style={{ ...formInputStyle, borderColor: fieldErrors.rating ? '#ef4444' : '#cbd5e1' }}
                     />
+                    {fieldErrors.rating && <div style={{ color: '#dc2626', fontSize: '0.72rem', marginTop: 3 }}>{fieldErrors.rating}</div>}
                   </div>
                   <div>
                     <label style={formLabelStyle}>Chứng chỉ ATVSTP (HACCP, ISO, VietGAP...)</label>

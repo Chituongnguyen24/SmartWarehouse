@@ -19,6 +19,7 @@ const run = (cmd, args, cwd) => {
     cwd,
     stdio: 'inherit',
     shell: true,
+    env: { ...process.env, EXPO_NO_METRO_WORKSPACE_ROOT: '1' },
   });
   if (result.status !== 0) {
     console.error(`\n[ERROR] Command failed with exit code ${result.status}: ${executable} ${args.join(' ')}`);

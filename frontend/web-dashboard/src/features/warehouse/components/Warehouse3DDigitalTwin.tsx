@@ -1931,6 +1931,7 @@ export const Warehouse3DDigitalTwin: React.FC<{ warehouseCode?: string }> = ({ w
             zoneFilter={zoneFilter}
             onUpdateRackPosition={handleUpdateRackPosition}
             searchQuery={debouncedSearchQuery}
+            onFallback25D={() => setDisplayMode('ISOMETRIC')}
           />
         ) : (
           /* Display Mode: Isometric 2.5D Grid */

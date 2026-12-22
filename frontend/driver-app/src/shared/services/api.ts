@@ -1,13 +1,19 @@
 import { Platform } from 'react-native';
 
 // Dynamic host detection for Expo Web, iOS/Android Simulators, and Physical Devices
-export const DEPLOYED_HOST = 'smartwarehouse-kltn.duckdns.org';
+export const DEPLOYED_HOST = 'ctmart.click';
 export const DEFAULT_LAN_IP = DEPLOYED_HOST;
 
 const getResolvedHost = (): string => {
   if (typeof window !== 'undefined' && window.localStorage) {
     const saved = window.localStorage.getItem('sfwms_driver_host');
-    if (saved && saved.trim() !== '') return saved.trim();
+    if (saved && saved.trim() !== '') {
+      if (saved.trim() === 'smartwarehouse-kltn.duckdns.org') {
+        window.localStorage.setItem('sfwms_driver_host', DEPLOYED_HOST);
+        return DEPLOYED_HOST;
+      }
+      return saved.trim();
+    }
   }
 
   if (typeof window !== 'undefined' && window.location && window.location.hostname) {
@@ -26,11 +32,14 @@ const getResolvedHost = (): string => {
 
 export const getDriverServiceUrl = (port: number): string => {
   const host = getResolvedHost();
-  if (host.includes('duckdns.org') || host.includes('amazonaws.com') || host.includes('.com') || host.includes('.vn')) {
-    const clean = host.replace(/^https?:\/\//, '').replace(/\/$/, '');
-    return `https://${clean}`;
-  }
   const cleanHost = host.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  const isIpOrLocal =
+    cleanHost === 'localhost' ||
+    cleanHost === '127.0.0.1' ||
+    /^(\d{1,3}\.){3}\d{1,3}$/.test(cleanHost);
+  if (!isIpOrLocal) {
+    return `https://${cleanHost}`;
+  }
   return `http://${cleanHost}:${port}`;
 };
 
