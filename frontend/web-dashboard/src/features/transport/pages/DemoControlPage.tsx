@@ -114,6 +114,33 @@ const shuffleArray = <T,>(arr: T[]): T[] => {
   return copy;
 };
 
+const safeParseJson = async (res: Response): Promise<any> => {
+  const text = await res.text().catch(() => '');
+  if (!text) return null;
+  const trimmed = text.trim();
+  if (trimmed.startsWith('<')) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+};
+
+const fetchWithRetry = async (url: string, init?: RequestInit, retries = 2): Promise<Response> => {
+  let lastRes: Response | null = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const res = await fetch(url, init);
+    lastRes = res;
+    if (res.status !== 502 && res.status !== 503 && res.status !== 504 && res.status !== 429) {
+      return res;
+    }
+    if (attempt < retries) {
+      await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+    }
+  }
+  return lastRes!;
+};
+
 export const DemoControlPage: React.FC = () => {
   const { token, user } = useAuth();
   const { selectedWarehouseCode } = useWarehouse();
@@ -281,6 +308,9 @@ export const DemoControlPage: React.FC = () => {
       let dryIdx = 0;
 
       for (let i = 0; i < stopsToCreate.length; i++) {
+        if (i > 0) {
+          await new Promise((r) => setTimeout(r, 250));
+        }
         const stop = stopsToCreate[i];
         const custName = randomCustomerName();
         const custPhone = randomPhone();
@@ -294,7 +324,7 @@ export const DemoControlPage: React.FC = () => {
         const totalAmount = qty * prod.price;
         const isCod = Math.random() > 0.35;
 
-        const createRes = await fetch(`${getApiHost(3004)}/orders`, {
+        const createRes = await fetchWithRetry(`${getApiHost(3004)}/orders`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({
@@ -322,20 +352,20 @@ export const DemoControlPage: React.FC = () => {
             ],
           }),
         });
-        const created = await createRes.json();
-        if (!createRes.ok || !created?.id) throw new Error(created?.message || 'Tạo đơn E-Commerce thất bại');
+        const created = await safeParseJson(createRes);
+        if (!createRes.ok || !created?.id) throw new Error(created?.message || `Tạo đơn E-Commerce thất bại (HTTP ${createRes.status})`);
 
         const ecomCode = `ECOMM-${created.id.slice(0, 8).toUpperCase()}`;
 
         // Chờ ngắn để order-service đồng bộ lệnh xuất kho sang outbound-service (:3007)
         let obOrder: any = null;
-        for (let attempt = 0; attempt < 5; attempt++) {
+        for (let attempt = 0; attempt < 6; attempt++) {
           const checkRes = await fetch(`${getApiHost(3007)}/outbound-orders/${encodeURIComponent(ecomCode)}`);
           if (checkRes.ok) {
-            obOrder = await checkRes.json().catch(() => null);
+            obOrder = await safeParseJson(checkRes);
             if (obOrder?.id) break;
           }
-          await new Promise((r) => setTimeout(r, 250));
+          await new Promise((r) => setTimeout(r, 300));
         }
         if (!obOrder?.id) {
           throw new Error(`Không tìm thấy phiếu xuất kho ${ecomCode} sau khi tạo đơn E-Commerce`);
@@ -352,22 +382,14 @@ export const DemoControlPage: React.FC = () => {
         }
 
         // 2. Mark all items picked & transition PICKING -> PACKING / PACKED
-        let confirmPickRes = await fetch(`${getApiHost(3007)}/outbound-orders/${obOrder.id}/confirm-picking`, {
+        const confirmPickRes = await fetchWithRetry(`${getApiHost(3007)}/outbound-orders/${obOrder.id}/confirm-picking`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         });
-        if (confirmPickRes.status === 503 || confirmPickRes.status === 429) {
-          await new Promise((r) => setTimeout(r, 600));
-          confirmPickRes = await fetch(`${getApiHost(3007)}/outbound-orders/${obOrder.id}/confirm-picking`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          });
-        }
+        const confirmedOrder = await safeParseJson(confirmPickRes);
         if (!confirmPickRes.ok) {
-          const err = await confirmPickRes.json().catch(() => ({}));
-          throw new Error(err?.message || `Không xác nhận soạn xong được (HTTP ${confirmPickRes.status})`);
+          throw new Error(confirmedOrder?.message || `Không xác nhận soạn xong được (HTTP ${confirmPickRes.status})`);
         }
-        const confirmedOrder = await confirmPickRes.json().catch(() => null);
 
         // 3. Ensure PACKED if confirm-picking stopped at PACKING
         if (confirmedOrder?.status !== 'PACKED') {
