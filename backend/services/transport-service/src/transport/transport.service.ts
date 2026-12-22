@@ -163,7 +163,7 @@ export class TransportService {
 
     const depotDist = stops.map((s) => dist(depot, s));
 
-    // Initialize 1 route per stop
+    // Khởi tạo mỗi điểm dừng là 1 tuyến riêng biệt
     type CwRoute = { indices: number[]; demand: number; volume: number; pinnedDriverId?: string | null };
     const routes = new Map<number, CwRoute>();
     const routeOfStop = new Array<number>(stops.length);
@@ -177,7 +177,7 @@ export class TransportService {
       routeOfStop[i] = i;
     }
 
-    // Compute Clarke-Wright savings: S(i, j) = d(0, i) + d(0, j) - d(i, j)
+    // Tính độ tiết kiệm Clarke-Wright: S(i, j) = d(0, i) + d(0, j) - d(i, j)
     const savings: Array<{ i: number; j: number; s: number }> = [];
     for (let i = 0; i < stops.length; i++) {
       for (let j = 0; j < stops.length; j++) {
@@ -188,7 +188,7 @@ export class TransportService {
     }
     savings.sort((a, b) => b.s - a.s);
 
-    // Merge route ending at i with route starting at j if weight & volume capacity allow
+    // Gộp tuyến kết thúc ở i với tuyến bắt đầu ở j nếu thỏa tải trọng & thể tích
     for (const { i, j } of savings) {
       const r1Id = routeOfStop[i];
       const r2Id = routeOfStop[j];
@@ -215,7 +215,7 @@ export class TransportService {
 
     return Array.from(routes.values()).map((r) => {
       const routeStops = r.indices.map((idx) => stops[idx]);
-      // 2-opt local search refinement (Haversine fallback)
+      // Tinh chỉnh cục bộ bằng 2-opt (tính theo Haversine dự phòng)
       if (routeStops.length >= 2) {
         const calcTour = (arr: Stop[]) => {
           let total = dist(depot, arr[0]);
@@ -347,7 +347,7 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
           }
         }
       } catch {
-        // Fallback silently to unit heuristic
+        // Chuyển sang ước lượng theo luật đơn vị nếu gọi AI thất bại
       }
     }
 
@@ -391,7 +391,7 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
     };
 
     if (k >= 2 && k <= 12) {
-      // Exact Global Optimal TSP via Held-Karp DP (O(k^2 * 2^k), <5ms for k<=12)
+      // Tìm thứ tự TSP tối ưu toàn cục bằng quy hoạch động Held-Karp (O(k^2 * 2^k), <5ms với k <= 12)
       const numMasks = 1 << k;
       const dp = new Float64Array(numMasks * k).fill(Infinity);
       const parent = new Int8Array(numMasks * k).fill(-1);
@@ -476,7 +476,7 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
       }
     }
 
-    // Prefer outward sweep (deliver closest to warehouse first) when reversed orientation is within 3%
+    // Ưu tiên chiều đi từ điểm gần kho trước nếu tổng quãng đường đảo chiều chênh lệch <= 3%
     if (order.length >= 2) {
       const revOrder = [...order].reverse();
       const fwdDist = tourCost(order);
@@ -506,7 +506,7 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
 
     const n = points.length;
     const destCoords = points.map((p) => `${p.lat},${p.lng}`).join('|');
-    // Batch origins so origins_chunk * destinations <= 100 (Goong Distance Matrix element limit)
+    // Chia batch điểm xuất phát để origins_chunk * destinations <= 100 (giới hạn phần tử của Goong Distance Matrix)
     const maxOriginsPerReq = Math.max(1, Math.floor(100 / n));
 
     try {
@@ -607,12 +607,12 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
     const routes: any[] = [];
     let routeSeq = 1;
 
-    // 1. Solve Cold-Chain routes first
+    // 1. Giải các tuyến chuỗi lạnh trước tiên
     const coldSolved = this.runClarkeWrightSavings(coldStops, vehicleCapacity, depot, vehicleVolumeCapacity).map(
       (r) => ({ ...r, mergedAmbientStopsCount: 0 }),
     );
 
-    // 2. One-way Cold-Chain Compatibility: merge ambient stops into under-utilized refrigerated routes along the same corridor
+    // 2. Hợp nhất một chiều: ghép đơn khô vào xe lạnh còn dư tải trên cùng hành lang đường đi
     let remainingAmbientStops = [...ambientStops];
     if (allowAmbientOnCold && coldSolved.length > 0 && remainingAmbientStops.length > 0) {
       const distKm = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) =>
@@ -629,7 +629,7 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
           if (cr.totalDemandKg + aStop.demand > vehicleCapacity) return;
           if (cr.totalVolumeLiters + aVol > vehicleVolumeCapacity) return;
 
-          // Find cheapest insertion edge in this cold route
+          // Tìm cạnh chèn có chi phí phát sinh nhỏ nhất trong tuyến lạnh này
           const chain = [depot, ...cr.stops, depot];
           let minDetour = Infinity;
           for (let e = 0; e < chain.length - 1; e++) {
@@ -779,7 +779,7 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
         Math.sin(dLon / 2) *
         Math.sin(dLon / 2);
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    // 1.35x road winding multiplier for realistic urban road network in HCMC
+    // Nhân hệ số uốn lượn 1.35x để sát khoảng cách đường bộ đô thị TP.HCM
     return R * c * 1.35;
   }
 
