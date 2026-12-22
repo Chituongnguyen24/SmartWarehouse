@@ -16,6 +16,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDriverTask } from '@/features/delivery';
 import { COLORS } from '@/shared';
+import { API_CONFIG } from '@/shared/services/api';
+import { io } from 'socket.io-client';
 import {
   Coins,
   Receipt,
@@ -115,7 +117,36 @@ export const EarningsScreen: React.FC = () => {
     const timer = setInterval(() => {
       loadSummary();
     }, 5000);
-    return () => clearInterval(timer);
+
+    let socket: any = null;
+    try {
+      socket = io(API_CONFIG.ORDER_SERVICE, {
+        transports: ['websocket', 'polling'],
+        reconnectionAttempts: 10,
+        reconnectionDelay: 1000,
+      });
+      socket.on('cod_settled', (payload: any) => {
+        const myId = (driverProfile?.id || '').toUpperCase();
+        const evtId = String(payload?.driverId || '').toUpperCase();
+        if (!evtId || !myId || evtId === myId) {
+          loadSummary();
+        }
+      });
+      socket.on('order_status_updated', () => {
+        loadSummary();
+      });
+    } catch {
+      // Fallback to 5s polling
+    }
+
+    return () => {
+      clearInterval(timer);
+      if (socket) {
+        try {
+          socket.disconnect();
+        } catch {}
+      }
+    };
   }, [driverProfile?.id, selectedDateFilter, deliveredTasks.length]);
 
   const totalCollected = useMemo(() => {

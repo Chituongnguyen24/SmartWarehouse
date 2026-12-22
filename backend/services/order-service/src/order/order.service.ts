@@ -1281,10 +1281,12 @@ export class OrderService {
         existingPending.notes = dto.notes || existingPending.notes;
         const confirmed = await this.codSettlementRepository.save(existingPending);
         try {
+          const summaryForMark = await this.getDriverCodSummary(dto.driverId, shiftDate);
+          const matchedIds = new Set((summaryForMark.orders || []).map((o: any) => o.id));
           const allOrders = await this.orderRepository.find();
           for (const order of allOrders) {
             if (
-              order.assignedDriverId === dto.driverId &&
+              (order.assignedDriverId === dto.driverId || matchedIds.has(order.id)) &&
               order.status === OrderStatus.COMPLETED &&
               order.codSettledStatus !== 'SETTLED'
             ) {
@@ -1294,6 +1296,13 @@ export class OrderService {
             }
           }
         } catch (e) {}
+        this.orderGateway.broadcastEvent('cod_settled', {
+          driverId: dto.driverId,
+          shiftDate,
+          status: 'CONFIRMED',
+          settledAmount: settleAmount,
+          settlementCode: confirmed.settlementCode,
+        });
         return { success: true, settlement: confirmed };
       }
     }
@@ -1324,10 +1333,11 @@ export class OrderService {
     // Only mark orders settled once cashier confirms
     if (targetStatus === 'CONFIRMED') {
       try {
+        const matchedIds = new Set((summary.orders || []).map((o: any) => o.id));
         const allOrders = await this.orderRepository.find();
         for (const order of allOrders) {
           if (
-            order.assignedDriverId === dto.driverId &&
+            (order.assignedDriverId === dto.driverId || matchedIds.has(order.id)) &&
             order.status === OrderStatus.COMPLETED &&
             order.codSettledStatus !== 'SETTLED'
           ) {
@@ -1338,6 +1348,14 @@ export class OrderService {
         }
       } catch (e) {}
     }
+
+    this.orderGateway.broadcastEvent('cod_settled', {
+      driverId: dto.driverId,
+      shiftDate,
+      status: targetStatus,
+      settledAmount: settleAmount,
+      settlementCode: saved.settlementCode,
+    });
 
     return saved;
   }
