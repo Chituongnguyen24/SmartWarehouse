@@ -116,6 +116,156 @@ const normalizeDriverVehicle = (raw?: string): string => {
   return 'Xe Máy Thường';
 };
 
+const haversineKm = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 1.35;
+};
+
+// Tự động chạy lại thuật toán tìm đường ngắn nhất (Held-Karp DP / 2-opt) cho các đơn chưa giao
+const reoptimizeTasksOrder = (
+  list: DeliveryTask[],
+  origin: { lat: number; lng: number },
+  depot: { lat: number; lng: number },
+): DeliveryTask[] => {
+  const remaining = list.filter(t => t.status === 'ASSIGNED' || t.status === 'IN_TRANSIT');
+  const finished = list.filter(t => t.status !== 'ASSIGNED' && t.status !== 'IN_TRANSIT');
+  if (remaining.length <= 1) {
+    return [
+      ...remaining.map((t, idx) => ({ ...t, sequenceOrder: idx + 1 })),
+      ...finished,
+    ];
+  }
+
+  // Gom các đơn trùng tọa độ GPS để giữ giao chung cùng 1 điểm dừng
+  const groupMap = new Map<string, DeliveryTask[]>();
+  for (const t of remaining) {
+    const key = `${Number(t.lat).toFixed(5)},${Number(t.lng).toFixed(5)}`;
+    const arr = groupMap.get(key) || [];
+    arr.push(t);
+    groupMap.set(key, arr);
+  }
+  const groups = Array.from(groupMap.values());
+  const k = groups.length;
+  if (k <= 1) {
+    return [
+      ...remaining.map((t, idx) => ({ ...t, sequenceOrder: idx + 1 })),
+      ...finished,
+    ];
+  }
+
+  const RETURN_WEIGHT = 0.45;
+  const reps = groups.map(g => g[0]);
+  const distFromOrigin = reps.map(r => haversineKm(origin.lat, origin.lng, r.lat, r.lng));
+  const distToDepot = reps.map(r => haversineKm(r.lat, r.lng, depot.lat, depot.lng));
+  const pairDist: number[][] = Array.from({ length: k }, (_, i) =>
+    Array.from({ length: k }, (__, j) =>
+      i === j ? 0 : haversineKm(reps[i].lat, reps[i].lng, reps[j].lat, reps[j].lng),
+    ),
+  );
+
+  let order: number[] = Array.from({ length: k }, (_, i) => i);
+
+  if (k <= 12) {
+    const numMasks = 1 << k;
+    const dp = new Float64Array(numMasks * k).fill(Infinity);
+    const parent = new Int8Array(numMasks * k).fill(-1);
+    for (let i = 0; i < k; i++) {
+      dp[(1 << i) * k + i] = distFromOrigin[i];
+    }
+    for (let mask = 1; mask < numMasks; mask++) {
+      for (let last = 0; last < k; last++) {
+        if ((mask & (1 << last)) === 0) continue;
+        const curCost = dp[mask * k + last];
+        if (!Number.isFinite(curCost)) continue;
+        for (let nxt = 0; nxt < k; nxt++) {
+          if ((mask & (1 << nxt)) !== 0) continue;
+          const nextMask = mask | (1 << nxt);
+          const idx = nextMask * k + nxt;
+          const cand = curCost + pairDist[last][nxt];
+          if (cand < dp[idx]) {
+            dp[idx] = cand;
+            parent[idx] = last;
+          }
+        }
+      }
+    }
+    const fullMask = numMasks - 1;
+    let bestEnd = 0;
+    let bestTotal = Infinity;
+    for (let last = 0; last < k; last++) {
+      const cand = dp[fullMask * k + last] + distToDepot[last] * RETURN_WEIGHT;
+      if (cand < bestTotal) {
+        bestTotal = cand;
+        bestEnd = last;
+      }
+    }
+    const seq: number[] = [];
+    let curMask = fullMask;
+    let curLast = bestEnd;
+    while (curLast !== -1) {
+      seq.push(curLast);
+      const prev = parent[curMask * k + curLast];
+      curMask ^= 1 << curLast;
+      curLast = prev;
+    }
+    order = seq.reverse();
+  } else {
+    // Nearest-neighbor + 2-opt fallback cho k > 12
+    const unvisited = new Set(order);
+    order = [];
+    let curIdx = -1;
+    while (unvisited.size > 0) {
+      let best = -1;
+      let bestD = Infinity;
+      unvisited.forEach(idx => {
+        const d = curIdx === -1 ? distFromOrigin[idx] : pairDist[curIdx][idx];
+        if (d < bestD) {
+          bestD = d;
+          best = idx;
+        }
+      });
+      order.push(best);
+      unvisited.delete(best);
+      curIdx = best;
+    }
+    const calc = (seq: number[]) => {
+      let s = distFromOrigin[seq[0]];
+      for (let t = 1; t < seq.length; t++) s += pairDist[seq[t - 1]][seq[t]];
+      return s + distToDepot[seq[seq.length - 1]] * RETURN_WEIGHT;
+    };
+    let bestCost = calc(order);
+    let improved = true;
+    while (improved) {
+      improved = false;
+      for (let i = 0; i < order.length - 1; i++) {
+        for (let j = i + 1; j < order.length; j++) {
+          const cand = [...order.slice(0, i), ...order.slice(i, j + 1).reverse(), ...order.slice(j + 1)];
+          const c = calc(cand);
+          if (c + 1e-6 < bestCost) {
+            bestCost = c;
+            order = cand;
+            improved = true;
+          }
+        }
+      }
+    }
+  }
+
+  const reorderedRemaining = order.flatMap(gIdx => groups[gIdx]).map((t, idx) => ({
+    ...t,
+    sequenceOrder: idx + 1,
+  }));
+  return [...reorderedRemaining, ...finished];
+};
+
 export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isSessionChecking, setIsSessionChecking] = useState<boolean>(true);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
@@ -821,22 +971,29 @@ export const DriverTaskProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           };
         });
 
-        setTasks(mappedCurrentTasks);
+        const depotCoord = { lat: 10.8354, lng: 106.6668 };
+        const isInTransitNow = mappedCurrentTasks.some(t => t.status === 'IN_TRANSIT');
+        const startOrigin = isInTransitNow && driverLocationRef.current
+          ? driverLocationRef.current
+          : depotCoord;
+        const optimizedCurrentTasks = reoptimizeTasksOrder(mappedCurrentTasks, startOrigin, depotCoord);
+
+        setTasks(optimizedCurrentTasks);
         setNextWaveTasks(mappedNextTasks);
         setNextBatchQueueCount(mappedNextTasks.length);
 
         // Cập nhật tripStatus nhất quán theo danh sách đơn hiện tại
-        if (mappedCurrentTasks.length === 0) {
+        if (optimizedCurrentTasks.length === 0) {
           setTripStatus('WAITING_ACCEPT');
-        } else if (mappedCurrentTasks.every(t => t.status === 'DELIVERED' || t.status === 'FAILED')) {
+        } else if (optimizedCurrentTasks.every(t => t.status === 'DELIVERED' || t.status === 'FAILED')) {
           setTripStatus('RETURNING_TO_HUB');
-        } else if (mappedCurrentTasks.some(t => t.status === 'IN_TRANSIT')) {
+        } else if (optimizedCurrentTasks.some(t => t.status === 'IN_TRANSIT')) {
           setTripStatus('IN_TRANSIT');
         } else {
           setTripStatus('WAITING_ACCEPT');
         }
 
-        const currentActive = mappedCurrentTasks.find(t => t.status === 'IN_TRANSIT');
+        const currentActive = optimizedCurrentTasks.find(t => t.status === 'IN_TRANSIT');
         setActiveTask(currentActive || null);
       } else {
         // Tài xế chưa được phân bổ đơn: hiển thị danh sách trống sạch sẽ, tuyệt đối không chèn đơn giả / đơn người khác
