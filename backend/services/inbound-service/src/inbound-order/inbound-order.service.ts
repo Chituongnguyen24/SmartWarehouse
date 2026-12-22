@@ -214,8 +214,12 @@ export class InboundOrderService {
         throw new BadRequestException('Phải khớp SKU và số lượng trên phiếu xuất. Ghi nhận thiếu khi kiểm đếm.');
       returnKey = createHash('sha256').update('TRANSFER:' + source.id).digest('hex');
     }
+    const invoiceNumClean = textValue(dto.invoiceNumber);
+    if (!purchase && transactionType === 'NHAP_MUA_NCC' && invoiceNumClean) {
+      await this.ensureUniqueSupplierInvoice(this.orderRepo, supplierId, invoiceNumClean);
+    }
     const documentKey =
-      !purchase && transactionType === 'NHAP_MUA_NCC' && textValue(dto.invoiceNumber)
+      !purchase && transactionType === 'NHAP_MUA_NCC' && invoiceNumClean
         ? createHash('sha256')
             .update(
               JSON.stringify([
@@ -311,6 +315,27 @@ export class InboundOrderService {
     });
   }
 
+  private async ensureUniqueSupplierInvoice(
+    repo: Repository<InboundOrder>,
+    supplierId: string,
+    invoiceNumber: string,
+  ): Promise<void> {
+    const cleanInvoice = invoiceNumber.trim();
+    if (!supplierId || !cleanInvoice) return;
+    const existing = await repo
+      .createQueryBuilder('o')
+      .where('o.supplierId = :supplierId', { supplierId })
+      .andWhere('o.transactionType = :txType', { txType: 'NHAP_MUA_NCC' })
+      .andWhere('LOWER(TRIM(o.invoiceNumber)) = LOWER(:inv)', { inv: cleanInvoice })
+      .andWhere('o.status NOT IN (:...ignored)', { ignored: ['CANCELLED', 'REJECTED'] })
+      .getOne();
+    if (existing) {
+      throw new ConflictException(
+        `Số hóa đơn "${cleanInvoice}" của nhà cung cấp này đã tồn tại trên phiếu ${existing.orderCode}.`,
+      );
+    }
+  }
+
   private async delivery(id: string, input: any, actor: Awaited<ReturnType<InboundOrderService['operator']>>) {
     return this.orderRepo.manager.transaction(async manager => {
       const repo = manager.getRepository(InboundOrder);
@@ -323,6 +348,9 @@ export class InboundOrderService {
       if (!deliveryNote) throw new BadRequestException('Nhập mã phiếu giao của đợt này.');
       const balance = this.balance(po, deliveries);
       const invoiceNumber = textValue(input.invoiceNumber);
+      if (invoiceNumber) {
+        await this.ensureUniqueSupplierInvoice(repo, po.supplierId, invoiceNumber);
+      }
       const invoiceDate = day(input.invoiceDate);
       const delivererName = textValue(input.delivererName);
       const documentKey = createHash('sha256').update(JSON.stringify([po.warehouseCode, po.supplierId,
