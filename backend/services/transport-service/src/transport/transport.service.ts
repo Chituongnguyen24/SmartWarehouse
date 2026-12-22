@@ -384,10 +384,12 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
   // Giải TSP trên ma trận khoảng cách: Held-Karp DP tối ưu toàn cục khi k <= 12, và 2-opt + Or-opt khi k > 12
   private solveTspOrderOnMatrix(distMat: number[][], k: number): number[] {
     let order = Array.from({ length: k }, (_, idx) => idx + 1);
+    // Giảm trọng số chặng về kho rỗng (0.45) để ưu tiên thứ tự giao xuôi chiều từ kho gần -> xa như Google Maps
+    const RETURN_WEIGHT = 0.45;
     const tourCost = (seq: number[]) => {
       let total = distMat[0][seq[0]];
       for (let t = 1; t < seq.length; t++) total += distMat[seq[t - 1]][seq[t]];
-      return total + distMat[seq[seq.length - 1]][0];
+      return total + distMat[seq[seq.length - 1]][0] * RETURN_WEIGHT;
     };
 
     if (k >= 2 && k <= 12) {
@@ -422,7 +424,7 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
       let bestEnd = 0;
       let bestTotal = Infinity;
       for (let last = 0; last < k; last++) {
-        const cand = dp[fullMask * k + last] + distMat[last + 1][0];
+        const cand = dp[fullMask * k + last] + distMat[last + 1][0] * RETURN_WEIGHT;
         if (cand < bestTotal) {
           bestTotal = cand;
           bestEnd = last;
@@ -500,8 +502,19 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
     distanceSource: 'GOONG_DISTANCE_MATRIX';
   } | null> {
     if (routeStops.length === 0) return null;
+    // Gom các đơn trùng tọa độ GPS (cùng địa chỉ) thành 1 điểm dừng duy nhất trước khi gọi Goong & giải TSP
+    const groupMap = new Map<string, Stop[]>();
+    for (const s of routeStops) {
+      const key = `${Number(s.lat).toFixed(5)},${Number(s.lng).toFixed(5)}`;
+      const arr = groupMap.get(key) || [];
+      arr.push(s);
+      groupMap.set(key, arr);
+    }
+    const uniqueGroups = Array.from(groupMap.values());
+    const uniqueReps = uniqueGroups.map((g) => g[0]);
+
     const apiKey = process.env.GOONG_API_KEY || '9ZLtEkemS6YgqbCVlt5yfFCl0VdvJIN57mCXRge6';
-    const points = [depot, ...routeStops];
+    const points = [depot, ...uniqueReps];
     if (points.length > 25) return null;
 
     const n = points.length;
@@ -545,7 +558,7 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
         }
       }
 
-      const order = this.solveTspOrderOnMatrix(distMat, routeStops.length);
+      const order = this.solveTspOrderOnMatrix(distMat, uniqueReps.length);
 
       let totalMeters = distMat[0][order[0]];
       let totalSeconds = durMat[0][order[0]];
@@ -557,7 +570,7 @@ ${JSON.stringify(catalogList.map((c) => ({ key: c.key, productName: c.productNam
       totalSeconds += durMat[order[order.length - 1]][0];
 
       return {
-        optimizedStops: order.map((ptIdx) => routeStops[ptIdx - 1]),
+        optimizedStops: order.flatMap((ptIdx) => uniqueGroups[ptIdx - 1]),
         distanceKm: Math.round((totalMeters / 1000) * 10) / 10,
         durationMinutes: Math.max(5, Math.round(totalSeconds / 60 + routeStops.length * 8)),
         distanceSource: 'GOONG_DISTANCE_MATRIX',
