@@ -442,7 +442,10 @@ export const driverApi = {
   /**
    * Lấy báo cáo thống kê đối soát COD ca làm việc của tài xế theo ngày
    */
-  async getDriverCodSummary(driverId: string, date?: string): Promise<{
+  async getDriverCodSummary(
+    driverId: string,
+    dateOrRange?: string | { date?: string; startDate?: string; endDate?: string },
+  ): Promise<{
     driverId: string;
     shiftDate: string;
     totalOrders: number;
@@ -463,12 +466,24 @@ export const driverApi = {
       isCodSettled: boolean;
       deliveredAt?: string;
     }>;
+    failedOrders?: Array<any>;
   } | null> {
     try {
+      const toVnDateStr = (d: Date | string) =>
+        new Date(new Date(d).getTime() + 7 * 3600000).toISOString().slice(0, 10);
+      const todayVn = toVnDateStr(new Date());
+      const dateParam = typeof dateOrRange === 'string' ? dateOrRange : dateOrRange?.date;
+      const startDateParam = typeof dateOrRange === 'object' ? dateOrRange?.startDate : undefined;
+      const endDateParam = typeof dateOrRange === 'object' ? dateOrRange?.endDate : undefined;
+      const rangeStart = startDateParam || dateParam || todayVn;
+      const rangeEnd = endDateParam || dateParam || todayVn;
+
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 8000);
       const q = new URLSearchParams({ driverId });
-      if (date) q.append('date', date);
+      if (dateParam) q.append('date', dateParam);
+      if (startDateParam) q.append('startDate', startDateParam);
+      if (endDateParam) q.append('endDate', endDateParam);
 
       const [response, obResponse] = await Promise.all([
         fetch(`${API_CONFIG.ORDER_SERVICE}/orders/driver-cod/summary?${q.toString()}`, {
@@ -489,7 +504,7 @@ export const driverApi = {
           ? await response.json()
           : {
               driverId,
-              shiftDate: date || new Date().toISOString().split('T')[0],
+              shiftDate: rangeEnd,
               totalOrders: 0,
               deliveredCount: 0,
               pendingCount: 0,
@@ -499,10 +514,12 @@ export const driverApi = {
               totalCodSettled: 0,
               pendingCodAmount: 0,
               orders: [],
+              failedOrders: [],
               settlements: [],
             };
 
       if (!Array.isArray(baseSummary.orders)) baseSummary.orders = [];
+      if (!Array.isArray(baseSummary.failedOrders)) baseSummary.failedOrders = [];
 
       if (obResponse && obResponse.ok) {
         const obRaw = await obResponse.json().catch(() => []);
@@ -510,18 +527,38 @@ export const driverApi = {
         const existingCodes = new Set(
           baseSummary.orders.flatMap((o: any) => [o.orderCode, o.id, o.orderId].filter(Boolean).map((s: string) => String(s).toUpperCase()))
         );
+        const existingFailedCodes = new Set(
+          baseSummary.failedOrders.flatMap((o: any) => [o.orderCode, o.id, o.orderId].filter(Boolean).map((s: string) => String(s).toUpperCase()))
+        );
         const cleanDrvId = String(driverId || '').toUpperCase().trim();
 
         obList.forEach((ob: any) => {
           const obDrvId = String(ob.assignedDriverId || '').toUpperCase().trim();
           if (!cleanDrvId || obDrvId !== cleanDrvId) return;
-          if (ob.status !== 'DELIVERED' && ob.status !== 'COMPLETED') return;
 
-          const obDate = String(ob.updatedAt || ob.createdAt || '').slice(0, 10);
-          if (date && obDate && obDate < date) return;
+          const rawTime = ob.updatedAt || ob.createdAt;
+          const obDate = rawTime ? toVnDateStr(rawTime) : '';
+          if (obDate && (obDate < rangeStart || obDate > rangeEnd)) return;
 
           const codeKey = String(ob.orderCode || '').toUpperCase();
           const idKey = String(ob.id || '').toUpperCase();
+
+          if (ob.status === 'FAILED_DELIVERY' || ob.status === 'RETURN_TO_WAREHOUSE') {
+            if ((codeKey && existingFailedCodes.has(codeKey)) || (idKey && existingFailedCodes.has(idKey))) return;
+            existingFailedCodes.add(codeKey || idKey);
+            baseSummary.failedOrders.push({
+              id: ob.id,
+              orderId: ob.id,
+              orderCode: ob.orderCode || idKey,
+              customerName: ob.requesterName || 'Khách Hàng',
+              customerAddress: ob.destination || '',
+              failureReason: ob.failureReason || ob.notes || 'Khách không nhận / Hẹn lại',
+              completedAt: rawTime,
+            });
+            return;
+          }
+
+          if (ob.status !== 'DELIVERED' && ob.status !== 'COMPLETED') return;
           if ((codeKey && existingCodes.has(codeKey)) || (idKey && existingCodes.has(idKey))) return;
 
           const isCod = String(ob.paymentMethod || 'cod').toLowerCase() === 'cod' && ob.paymentStatus !== 'PAID';
@@ -541,7 +578,7 @@ export const driverApi = {
             paymentMethod: isCod ? 'cod' : 'online',
             status: 'DELIVERED',
             codSettledStatus: 'PENDING',
-            completedAt: ob.updatedAt || ob.createdAt,
+            completedAt: rawTime,
           });
           baseSummary.totalOrders = (baseSummary.totalOrders || 0) + 1;
           baseSummary.deliveredCount = (baseSummary.deliveredCount || 0) + 1;

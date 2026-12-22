@@ -71,19 +71,33 @@ export const EarningsScreen: React.FC = () => {
   // ── Date Filter State ──
   const [selectedDateFilter, setSelectedDateFilter] = useState<'TODAY' | 'YESTERDAY' | 'LAST_7_DAYS'>('TODAY');
 
-  const todayStr = useMemo(() => {
-    const d = new Date();
-    return d.toISOString().split('T')[0];
-  }, []);
+  // ── Pagination State (5 items/page) ──
+  const PAGE_SIZE = 5;
+  const [settlementsPage, setSettlementsPage] = useState<number>(1);
+  const [ordersPage, setOrdersPage] = useState<number>(1);
+  const [historyPage, setHistoryPage] = useState<number>(1);
 
-  const targetDateStr = useMemo(() => {
-    const d = new Date();
+  const toVnDateStr = (d: Date) =>
+    new Date(d.getTime() + 7 * 3600000).toISOString().slice(0, 10);
+
+  const todayStr = useMemo(() => toVnDateStr(new Date()), []);
+
+  const dateRange = useMemo(() => {
+    const now = new Date();
+    const vnNow = new Date(now.getTime() + 7 * 3600000);
+    const today = vnNow.toISOString().slice(0, 10);
     if (selectedDateFilter === 'YESTERDAY') {
-      d.setDate(d.getDate() - 1);
-    } else if (selectedDateFilter === 'LAST_7_DAYS') {
-      d.setDate(d.getDate() - 7);
+      const y = new Date(vnNow);
+      y.setUTCDate(y.getUTCDate() - 1);
+      const yStr = y.toISOString().slice(0, 10);
+      return { date: yStr, startDate: yStr, endDate: yStr };
     }
-    return d.toISOString().split('T')[0];
+    if (selectedDateFilter === 'LAST_7_DAYS') {
+      const s = new Date(vnNow);
+      s.setUTCDate(s.getUTCDate() - 6);
+      return { startDate: s.toISOString().slice(0, 10), endDate: today };
+    }
+    return { date: today, startDate: today, endDate: today };
   }, [selectedDateFilter]);
 
   const targetDateDisplay = useMemo(() => {
@@ -96,12 +110,22 @@ export const EarningsScreen: React.FC = () => {
     return d.toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
   }, [selectedDateFilter]);
 
+  useEffect(() => {
+    setSettlementsPage(1);
+    setOrdersPage(1);
+    setHistoryPage(1);
+  }, [selectedDateFilter]);
+
+  useEffect(() => {
+    setHistoryPage(1);
+  }, [historyTab]);
+
   // Fetch summary from backend
   const loadSummary = async () => {
     if (!driverProfile?.id) return;
     setIsLoading(true);
     try {
-      const data = await driverApi.getDriverCodSummary(driverProfile.id, targetDateStr);
+      const data = await driverApi.getDriverCodSummary(driverProfile.id, dateRange);
       if (data) {
         setServerSummary(data);
       }
@@ -178,23 +202,36 @@ export const EarningsScreen: React.FC = () => {
   }, [serverSummary]);
 
   const ordersList: any[] = useMemo(() => {
-    if (serverSummary && Array.isArray(serverSummary.orders) && serverSummary.orders.length > 0) {
-      return serverSummary.orders.map((o: any) => {
-        const isCodMethod = (o.paymentMethod || '').toLowerCase() === 'cod';
-        const codVal = isCodMethod ? Number(o.codCollectedAmount || o.totalAmount || 0) : 0;
-        return {
-          ...o,
-          orderId: o.id,
-          orderCode: o.orderCode || `ECOMM-${(o.id || '').slice(0, 8).toUpperCase()}`,
-          customerName: o.customerName || 'Khách Hàng',
-          deliveryAddress: o.customerAddress || '',
-          codAmount: codVal,
-          paymentMethod: isCodMethod ? 'COD' : 'ONLINE',
-          isCodSettled: o.codSettledStatus === 'SETTLED' || (totalSettled >= totalCollected && totalCollected > 0),
-          deliveredAt: o.completedAt ? 'Hôm nay' : 'Đang xử lý',
-        };
-      });
+    const formatCompletedTime = (iso?: string) => {
+      if (!iso) return selectedDateFilter === 'YESTERDAY' ? 'Hôm qua' : 'Hôm nay';
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return 'Hôm nay';
+      const dateStr = toVnDateStr(d);
+      const timeStr = d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+      if (dateStr === todayStr) return `${timeStr} • Hôm nay`;
+      return `${timeStr} • ${d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}`;
+    };
+
+    if (serverSummary && Array.isArray(serverSummary.orders)) {
+      if (serverSummary.orders.length > 0 || selectedDateFilter !== 'TODAY') {
+        return serverSummary.orders.map((o: any) => {
+          const isCodMethod = (o.paymentMethod || '').toLowerCase() === 'cod';
+          const codVal = isCodMethod ? Number(o.codCollectedAmount || o.totalAmount || 0) : 0;
+          return {
+            ...o,
+            orderId: o.id,
+            orderCode: o.orderCode || `ECOMM-${(o.id || '').slice(0, 8).toUpperCase()}`,
+            customerName: o.customerName || 'Khách Hàng',
+            deliveryAddress: o.customerAddress || o.deliveryAddress || '',
+            codAmount: codVal,
+            paymentMethod: isCodMethod ? 'COD' : 'ONLINE',
+            isCodSettled: o.codSettledStatus === 'SETTLED' || (totalSettled >= totalCollected && totalCollected > 0),
+            deliveredAt: formatCompletedTime(o.completedAt),
+          };
+        });
+      }
     }
+    if (selectedDateFilter !== 'TODAY') return [];
     return (deliveredTasks || []).map(t => ({
       orderId: t.id,
       orderCode: t.orderCode,
@@ -206,7 +243,65 @@ export const EarningsScreen: React.FC = () => {
       isCodSettled: totalSettled >= totalCollected && totalCollected > 0,
       deliveredAt: t.deliveredAt || 'Hôm nay',
     }));
-  }, [serverSummary, deliveredTasks, totalSettled, totalCollected]);
+  }, [serverSummary, deliveredTasks, totalSettled, totalCollected, selectedDateFilter, todayStr]);
+
+  const filteredFailedList: any[] = useMemo(() => {
+    if (serverSummary && Array.isArray(serverSummary.failedOrders)) {
+      if (serverSummary.failedOrders.length > 0 || selectedDateFilter !== 'TODAY') {
+        return serverSummary.failedOrders.map((o: any) => ({
+          id: o.id || o.orderId,
+          orderCode: o.orderCode || `ECOMM-${(o.id || '').slice(0, 8).toUpperCase()}`,
+          customerName: o.customerName || 'Khách Hàng',
+          deliveryAddress: o.customerAddress || o.deliveryAddress || '',
+          failureReason: o.failureReason || o.notes || 'Khách không nhận / Hẹn lại',
+        }));
+      }
+    }
+    if (selectedDateFilter !== 'TODAY') return [];
+    return failedTasks || [];
+  }, [serverSummary, failedTasks, selectedDateFilter]);
+
+  const paginatedSettlements = useMemo(
+    () => settlementsList.slice((settlementsPage - 1) * PAGE_SIZE, settlementsPage * PAGE_SIZE),
+    [settlementsList, settlementsPage],
+  );
+  const paginatedOrders = useMemo(
+    () => ordersList.slice((ordersPage - 1) * PAGE_SIZE, ordersPage * PAGE_SIZE),
+    [ordersList, ordersPage],
+  );
+  const historySourceList = historyTab === 'DELIVERED' ? ordersList : filteredFailedList;
+  const paginatedHistory = useMemo(
+    () => historySourceList.slice((historyPage - 1) * PAGE_SIZE, historyPage * PAGE_SIZE),
+    [historySourceList, historyPage],
+  );
+
+  const renderPagination = (page: number, totalItems: number, onChange: (next: number) => void) => {
+    const totalPages = Math.ceil(totalItems / PAGE_SIZE);
+    if (totalPages <= 1) return null;
+    return (
+      <View style={styles.paginationRow}>
+        <TouchableOpacity
+          style={[styles.pageBtn, page <= 1 && styles.pageBtnDisabled]}
+          disabled={page <= 1}
+          onPress={() => onChange(Math.max(1, page - 1))}
+          activeOpacity={0.75}
+        >
+          <Text style={[styles.pageBtnText, page <= 1 && styles.pageBtnTextDisabled]}>‹ Trước</Text>
+        </TouchableOpacity>
+        <Text style={styles.pageInfoText}>
+          Trang {page} / {totalPages} ({totalItems} mục)
+        </Text>
+        <TouchableOpacity
+          style={[styles.pageBtn, page >= totalPages && styles.pageBtnDisabled]}
+          disabled={page >= totalPages}
+          onPress={() => onChange(Math.min(totalPages, page + 1))}
+          activeOpacity={0.75}
+        >
+          <Text style={[styles.pageBtnText, page >= totalPages && styles.pageBtnTextDisabled]}>Sau ›</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  };
 
   // Handler: Settle COD via Cash
   const handleCashHandover = async () => {
@@ -349,7 +444,13 @@ export const EarningsScreen: React.FC = () => {
           {/* Card 1: Tổng COD Đã Thu */}
           <View style={styles.kpiCard}>
             <View style={styles.kpiHeaderRow}>
-              <Text style={styles.kpiLabel}>COD đã thu trong ngày</Text>
+              <Text style={styles.kpiLabel}>
+                {selectedDateFilter === 'TODAY'
+                  ? 'COD đã thu hôm nay'
+                  : selectedDateFilter === 'YESTERDAY'
+                  ? 'COD đã thu hôm qua'
+                  : 'COD đã thu 7 ngày qua'}
+              </Text>
               <Coins size={14} color="#0284c7" />
             </View>
             <Text style={[styles.kpiVal, { color: '#0f172a' }]}>{formatPrice(totalCollected)}</Text>
@@ -428,7 +529,7 @@ export const EarningsScreen: React.FC = () => {
             </View>
 
             <View style={styles.settlementList}>
-              {settlementsList.map((st, idx) => (
+              {paginatedSettlements.map((st, idx) => (
                 <View key={st.id || idx} style={styles.settlementCard}>
                   <View style={styles.settlementTopRow}>
                     <Text style={styles.settlementCodeText}>#{st.settlementCode}</Text>
@@ -452,6 +553,7 @@ export const EarningsScreen: React.FC = () => {
                   </Text>
                 </View>
               ))}
+              {renderPagination(settlementsPage, settlementsList.length, setSettlementsPage)}
             </View>
           </View>
         )}
@@ -460,18 +562,24 @@ export const EarningsScreen: React.FC = () => {
         <View style={styles.sectionContainer}>
           <View style={styles.sectionHeaderRow}>
             <Receipt size={16} color="#0f766e" />
-            <Text style={styles.sectionTitle}>Chi tiết đơn hàng trong ngày ({ordersList.length} đơn)</Text>
+            <Text style={styles.sectionTitle}>
+              {selectedDateFilter === 'TODAY'
+                ? `Chi tiết đơn hàng hôm nay (${ordersList.length} đơn)`
+                : selectedDateFilter === 'YESTERDAY'
+                ? `Chi tiết đơn hàng hôm qua (${ordersList.length} đơn)`
+                : `Chi tiết đơn hàng 7 ngày qua (${ordersList.length} đơn)`}
+            </Text>
           </View>
 
           {ordersList.length === 0 ? (
             <View style={styles.emptyOrdersCard}>
               <PackageCheck size={36} color="#94a3b8" />
               <Text style={styles.emptyOrdersTitle}>Chưa có đơn hàng hoàn thành</Text>
-              <Text style={styles.emptyOrdersSub}>Các đơn giao thành công sẽ hiển thị đối soát tại đây.</Text>
+              <Text style={styles.emptyOrdersSub}>Các đơn giao thành công trong khoảng thời gian này sẽ hiển thị đối soát tại đây.</Text>
             </View>
           ) : (
             <View style={styles.ordersList}>
-              {ordersList.map((ord, idx) => {
+              {paginatedOrders.map((ord, idx) => {
                 const codNum = Number(ord.codAmount || 0);
                 const isZeroCod = codNum === 0;
                 return (
@@ -511,6 +619,7 @@ export const EarningsScreen: React.FC = () => {
                   </View>
                 );
               })}
+              {renderPagination(ordersPage, ordersList.length, setOrdersPage)}
             </View>
           )}
 
@@ -528,7 +637,7 @@ export const EarningsScreen: React.FC = () => {
                 }}
               >
                 <Text style={{ fontSize: 12, fontWeight: '700', color: historyTab === 'DELIVERED' ? '#0f766e' : '#64748b' }}>
-                  Đã giao ({deliveredTasks.length})
+                  Đã giao ({ordersList.length})
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -542,56 +651,62 @@ export const EarningsScreen: React.FC = () => {
                 }}
               >
                 <Text style={{ fontSize: 12, fontWeight: '700', color: historyTab === 'FAILED' ? '#b91c1c' : '#64748b' }}>
-                  Hàng hoàn ({failedTasks.length})
+                  Hàng hoàn ({filteredFailedList.length})
                 </Text>
               </TouchableOpacity>
             </View>
 
             {historyTab === 'DELIVERED' ? (
-              deliveredTasks.length === 0 ? (
+              ordersList.length === 0 ? (
                 <Text style={{ textAlign: 'center', fontSize: 12, color: '#64748b', paddingVertical: 14 }}>
-                  Chưa có đơn hàng nào đã giao trong phiên này.
+                  Chưa có đơn hàng nào đã giao trong khoảng thời gian này.
                 </Text>
               ) : (
-                deliveredTasks.map((t) => (
-                  <View key={t.id} style={styles.orderItemCard}>
+                <>
+                  {paginatedHistory.map((t: any, idx: number) => (
+                    <View key={t.orderId || t.id || idx} style={styles.orderItemCard}>
+                      <View style={styles.orderItemTopRow}>
+                        <Text style={styles.orderItemCode}>#{t.orderCode}</Text>
+                        <View style={[styles.orderSettledBadge, styles.badgeSettled]}>
+                          <Text style={[styles.orderSettledText, styles.textSettled]}>Đã giao</Text>
+                        </View>
+                      </View>
+                      <Text style={styles.orderCustomerName}>{t.customerName}</Text>
+                      <Text style={styles.orderAddress}>{t.deliveryAddress}</Text>
+                      <View style={styles.orderFooterRow}>
+                        <Text style={styles.orderTimeText}>{t.deliveredAt || 'Hôm nay'}</Text>
+                        <Text style={[styles.orderCodAmount, { color: t.codAmount > 0 ? '#991b1b' : '#166534' }]}>
+                          COD: {t.codAmount > 0 ? formatPrice(t.codAmount) : '0đ'}
+                        </Text>
+                      </View>
+                    </View>
+                  ))}
+                  {renderPagination(historyPage, ordersList.length, setHistoryPage)}
+                </>
+              )
+            ) : filteredFailedList.length === 0 ? (
+              <Text style={{ textAlign: 'center', fontSize: 12, color: '#64748b', paddingVertical: 14 }}>
+                Không có đơn hàng hoàn nào trong khoảng thời gian này.
+              </Text>
+            ) : (
+              <>
+                {paginatedHistory.map((t: any, idx: number) => (
+                  <View key={t.id || t.orderId || idx} style={[styles.orderItemCard, { borderColor: '#fecaca', backgroundColor: '#fef2f2' }]}>
                     <View style={styles.orderItemTopRow}>
                       <Text style={styles.orderItemCode}>#{t.orderCode}</Text>
-                      <View style={[styles.orderSettledBadge, styles.badgeSettled]}>
-                        <Text style={[styles.orderSettledText, styles.textSettled]}>Đã giao</Text>
+                      <View style={[styles.orderSettledBadge, { backgroundColor: '#fee2e2' }]}>
+                        <Text style={[styles.orderSettledText, { color: '#b91c1c' }]}>Hàng hoàn</Text>
                       </View>
                     </View>
                     <Text style={styles.orderCustomerName}>{t.customerName}</Text>
                     <Text style={styles.orderAddress}>{t.deliveryAddress}</Text>
-                    <View style={styles.orderFooterRow}>
-                      <Text style={styles.orderTimeText}>{t.deliveredAt || 'Hôm nay'}</Text>
-                      <Text style={[styles.orderCodAmount, { color: t.codAmount > 0 ? '#991b1b' : '#166534' }]}>
-                        COD: {t.codAmount > 0 ? formatPrice(t.codAmount) : '0đ'}
-                      </Text>
-                    </View>
+                    <Text style={{ fontSize: 11.5, color: '#991b1b', fontWeight: '600', marginTop: 4 }}>
+                      Lý do: {t.failureReason || t.notes || 'Khách không nhận / Hẹn lại'}
+                    </Text>
                   </View>
-                ))
-              )
-            ) : failedTasks.length === 0 ? (
-              <Text style={{ textAlign: 'center', fontSize: 12, color: '#64748b', paddingVertical: 14 }}>
-                Không có đơn hàng hoàn nào.
-              </Text>
-            ) : (
-              failedTasks.map((t) => (
-                <View key={t.id} style={[styles.orderItemCard, { borderColor: '#fecaca', backgroundColor: '#fef2f2' }]}>
-                  <View style={styles.orderItemTopRow}>
-                    <Text style={styles.orderItemCode}>#{t.orderCode}</Text>
-                    <View style={[styles.orderSettledBadge, { backgroundColor: '#fee2e2' }]}>
-                      <Text style={[styles.orderSettledText, { color: '#b91c1c' }]}>Hàng hoàn</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.orderCustomerName}>{t.customerName}</Text>
-                  <Text style={styles.orderAddress}>{t.deliveryAddress}</Text>
-                  <Text style={{ fontSize: 11.5, color: '#991b1b', fontWeight: '600', marginTop: 4 }}>
-                    Lý do: {t.failureReason || t.notes || 'Khách không nhận / Hẹn lại'}
-                  </Text>
-                </View>
-              ))
+                ))}
+                {renderPagination(historyPage, filteredFailedList.length, setHistoryPage)}
+              </>
             )}
           </View>
         </View>
@@ -1256,5 +1371,39 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     color: '#ffffff',
+  },
+  paginationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 8,
+    marginBottom: 4,
+    paddingHorizontal: 4,
+  },
+  pageBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 6,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+  },
+  pageBtnDisabled: {
+    backgroundColor: '#f1f5f9',
+    borderColor: '#e2e8f0',
+  },
+  pageBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#0f766e',
+  },
+  pageBtnTextDisabled: {
+    color: '#94a3b8',
+  },
+  pageInfoText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#475569',
+    fontVariant: ['tabular-nums'],
   },
 });

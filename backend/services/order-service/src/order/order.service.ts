@@ -1137,11 +1137,19 @@ export class OrderService {
   /**
    * ĐỐI SOÁT & COD THEO SESSION TÀI XẾ TRONG NGÀY
    */
-  async getDriverCodSummary(driverId: string, dateStr?: string) {
+  async getDriverCodSummary(
+    driverId: string,
+    dateStr?: string,
+    startDateStr?: string,
+    endDateStr?: string,
+  ) {
     const cleanDriverId = (driverId || '').trim();
     const toVnDateStr = (d: Date | string) =>
       new Date(new Date(d).getTime() + 7 * 3600000).toISOString().slice(0, 10);
-    const targetDate = dateStr || toVnDateStr(new Date());
+    const todayVn = toVnDateStr(new Date());
+    const rangeStart = startDateStr || dateStr || todayVn;
+    const rangeEnd = endDateStr || dateStr || todayVn;
+    const targetDate = rangeEnd;
 
     const allOrders = await this.orderRepository.find({
       order: { createdAt: 'DESC' },
@@ -1185,27 +1193,31 @@ export class OrderService {
     });
 
     const shiftOrders = driverOrders.filter(o => {
-      const orderDate = toVnDateStr(o.createdAt);
-      const updateDate = o.updatedAt ? toVnDateStr(o.updatedAt) : '';
-      return orderDate === targetDate || updateDate === targetDate || shiftOrdersLengthFallback(driverOrders.length);
+      const effectiveDate = toVnDateStr(o.updatedAt || o.createdAt);
+      const createDate = toVnDateStr(o.createdAt);
+      const inRange = (d: string) => d >= rangeStart && d <= rangeEnd;
+      // Đơn đã hoàn tất / thất bại xét theo ngày cập nhật hoàn tất; đơn khác xét theo ngày tạo hoặc cập nhật
+      if (
+        o.status === OrderStatus.COMPLETED ||
+        o.status === OrderStatus.FAILED_DELIVERY ||
+        o.status === OrderStatus.RETURN_TO_WAREHOUSE
+      ) {
+        return inRange(effectiveDate);
+      }
+      return inRange(effectiveDate) || inRange(createDate);
     });
 
-    // Helper: fallback to all recent orders of this driver if date matching has 0 results in dev test
-    function shiftOrdersLengthFallback(len: number) {
-      return len <= 10;
-    }
-
-    const effectiveOrders = shiftOrders.length > 0 ? shiftOrders : driverOrders;
-
-    const completedOrders = effectiveOrders.filter(o => o.status === OrderStatus.COMPLETED);
-    const failedOrders = effectiveOrders.filter(
+    const completedOrders = shiftOrders.filter(o => o.status === OrderStatus.COMPLETED);
+    const failedOrders = shiftOrders.filter(
       o => o.status === OrderStatus.FAILED_DELIVERY || o.status === OrderStatus.RETURN_TO_WAREHOUSE,
     );
-    const deliveringOrders = effectiveOrders.filter(
+    const deliveringOrders = shiftOrders.filter(
       o => o.status === OrderStatus.DELIVERING || o.status === OrderStatus.READY_FOR_DELIVERY,
     );
 
     const totalCodCollected = completedOrders.reduce((sum, o) => {
+      const isCod = String(o.paymentMethod || 'cod').toLowerCase() === 'cod';
+      if (!isCod) return sum;
       const amt = Number(o.codCollectedAmount || o.totalAmount || 0);
       return sum + amt;
     }, 0);
@@ -1215,16 +1227,37 @@ export class OrderService {
       order: { createdAt: 'DESC' },
     }).catch(() => [] as CodSettlement[]);
 
-    const settlements = allSettlements.filter((s) => s.shiftDate === targetDate);
+    const settlements = allSettlements.filter(
+      (s) => s.shiftDate >= rangeStart && s.shiftDate <= rangeEnd,
+    );
     const totalSettled = settlements
       .filter((s) => s.status !== 'PENDING_CASHIER')
       .reduce((sum, s) => sum + Number(s.settledAmount || 0), 0);
     const remainingCod = Math.max(0, totalCodCollected - totalSettled);
 
+    const mapOrderDto = (o: typeof allOrders[number]) => ({
+      id: o.id,
+      orderCode: `ECOMM-${o.id.slice(0, 8).toUpperCase()}`,
+      customerName: o.customerName || 'Khách Hàng',
+      customerPhone: o.customerPhone || '',
+      customerAddress: o.customerAddress || '',
+      totalAmount: Number(o.totalAmount || 0),
+      codCollectedAmount: Number(o.codCollectedAmount || 0),
+      paymentMethod: o.paymentMethod || 'COD',
+      status: o.status,
+      isPaid: Boolean(o.isPaid),
+      codSettledStatus: o.codSettledStatus || (o.isPaid ? 'UNSETTLED' : 'PENDING'),
+      podPhotoUrl: o.podPhotoUrl || null,
+      failureReason: (o as any).failureReason || (o as any).notes || '',
+      completedAt: o.updatedAt || o.createdAt,
+    });
+
     return {
       driverId: cleanDriverId,
       shiftDate: targetDate,
-      totalAssignedOrders: effectiveOrders.length,
+      startDate: rangeStart,
+      endDate: rangeEnd,
+      totalAssignedOrders: shiftOrders.length,
       completedOrdersCount: completedOrders.length,
       failedOrdersCount: failedOrders.length,
       deliveringOrdersCount: deliveringOrders.length,
@@ -1232,20 +1265,8 @@ export class OrderService {
       totalSettled,
       remainingCod,
       settlements,
-      orders: effectiveOrders.map(o => ({
-        id: o.id,
-        orderCode: `ECOMM-${o.id.slice(0, 8).toUpperCase()}`,
-        customerName: o.customerName || 'Khách Hàng',
-        customerPhone: o.customerPhone || '',
-        customerAddress: o.customerAddress || '',
-        totalAmount: Number(o.totalAmount || 0),
-        paymentMethod: o.paymentMethod || 'COD',
-        status: o.status,
-        isPaid: Boolean(o.isPaid),
-        codSettledStatus: o.codSettledStatus || (o.isPaid ? 'UNSETTLED' : 'PENDING'),
-        podPhotoUrl: o.podPhotoUrl || null,
-        completedAt: o.updatedAt || o.createdAt,
-      })),
+      orders: completedOrders.map(mapOrderDto),
+      failedOrders: failedOrders.map(mapOrderDto),
     };
   }
 

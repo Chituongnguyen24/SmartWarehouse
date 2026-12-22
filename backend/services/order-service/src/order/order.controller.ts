@@ -174,8 +174,10 @@ export class OrderController {
   getDriverCodSummary(
     @Query('driverId') driverId: string,
     @Query('date') date?: string,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
   ) {
-    return this.orderService.getDriverCodSummary(driverId, date);
+    return this.orderService.getDriverCodSummary(driverId, date, startDate, endDate);
   }
 
   @Get('cod-reconciliation')
