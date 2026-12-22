@@ -512,9 +512,16 @@ export class InventoryService implements OnModuleInit {
     const slots: ReceivingSlot[] = await result.json();
     const lots = await this.lotRepository.find({
       where: [{ warehouseCode, remainingQty: MoreThan(0) }, { warehouseCode, reservedQty: MoreThan(0) }],
-      select: ['location', 'zone', 'remainingQty', 'reservedQty'],
+      select: ['location', 'zone', 'remainingQty', 'reservedQty', 'productId'],
     });
     const occupied = new Set(lots.map(l => l.location));
+    const emptyZoneCount = new Map<string, number>();
+    for (const s of slots) {
+      if (s.warehouseCode === warehouseCode && s.availableKg > 0 && !occupied.has(s.code)) {
+        const z = (s.zone || 'DRY').toUpperCase();
+        emptyZoneCount.set(z, (emptyZoneCount.get(z) || 0) + 1);
+      }
+    }
     const resolveRack = (rawLoc?: string, zone?: string): string | null => {
       const raw = String(rawLoc || '').toUpperCase().trim();
       if (!raw) return null;
@@ -546,14 +553,26 @@ export class InventoryService implements OnModuleInit {
       rackUsed.set(rack, (rackUsed.get(rack) || 0) + qty);
     }
     return slots
-      .filter(s => s.warehouseCode === warehouseCode && s.availableKg > 0 && !occupied.has(s.code))
+      .filter(s => {
+        if (s.warehouseCode !== warehouseCode || s.availableKg <= 0) return false;
+        const z = (s.zone || 'DRY').toUpperCase();
+        const hasEmptyInZone = (emptyZoneCount.get(z) || 0) > 0;
+        return !occupied.has(s.code) || !hasEmptyInZone;
+      })
       .map(s => {
         const rackCode = resolveRack(s.code, s.zone) || undefined;
-        const rackMaxCapacity = s.zone === 'COLD' || s.zone === 'COOL' ? 600 : 500;
+        const rackMaxCapacity = s.zone === 'COLD' || s.zone === 'COOL' ? 1500 : s.zone === 'FROZEN' ? 1500 : 2000;
         const rackUsedQty = rackCode ? Math.round((rackUsed.get(rackCode) || 0) * 100) / 100 : 0;
-        return { ...s, rackCode, rackUsedQty, rackMaxCapacity };
+        const z = (s.zone || 'DRY').toUpperCase();
+        const allowSharedBin = (emptyZoneCount.get(z) || 0) === 0;
+        return { ...s, rackCode, rackUsedQty, rackMaxCapacity, allowSharedBin };
       })
-      .sort((a, b) => (a.rackUsedQty ?? 0) - (b.rackUsedQty ?? 0) || a.code.localeCompare(b.code));
+      .sort((a, b) => {
+        const aOcc = occupied.has(a.code) ? 1 : 0;
+        const bOcc = occupied.has(b.code) ? 1 : 0;
+        if (aOcc !== bOcc) return aOcc - bOcc;
+        return (a.rackUsedQty ?? 0) - (b.rackUsedQty ?? 0) || a.code.localeCompare(b.code);
+      });
   }
 
   async postReceipt(input: InventoryReceipt, operator: string) {
@@ -620,12 +639,14 @@ export class InventoryService implements OnModuleInit {
             { warehouseCode, location: line.location, reservedQty: MoreThan(0) },
           ],
         });
-        const occupiedByOther = occupyingLots.some((l) => l.id !== existingOriginalLot?.id);
+        const occupiedByDifferentProduct = occupyingLots.some(
+          (l) => l.id !== existingOriginalLot?.id && !productKeys.includes(l.productId),
+        );
 
         const slotInvalid = existingOriginalLot
           ? (slot ? (slot.zone !== p.storageType || weight > slot.availableKg || rackFull) : false)
           : (!slot || slot.zone !== p.storageType || weight > slot.availableKg || rackFull);
-        if (slotInvalid || occupiedByOther || (!existingOriginalLot && occupyingLots.length > 0))
+        if (slotInvalid || (!existingOriginalLot && occupyingLots.length > 0 && occupiedByDifferentProduct && !(slot as any)?.allowSharedBin))
           throw new BadRequestException(`Ô ${line.location} đã có hàng, sai vùng hoặc không đủ sức chứa.`);
         if (slot?.rackCode) {
           for (const s of slots) {
