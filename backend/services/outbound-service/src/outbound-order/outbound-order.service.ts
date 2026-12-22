@@ -673,7 +673,7 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  async stopFulfillment(code: string, returned: boolean) {
+  async stopFulfillment(code: string, returned: boolean, allowPackedCancel = false) {
     if (!/^ECOMM-[0-9A-F]{8}$/.test(code)) throw new BadRequestException('Mã đơn không hợp lệ.');
     const key = code.slice(6);
     const result = await this.orderRepository.manager.transaction(async manager => {
@@ -685,7 +685,9 @@ export class OutboundOrderService implements OnModuleInit, OnModuleDestroy {
       if (!primary) throw new NotFoundException('Chưa tìm thấy phiếu xuất của đơn hàng.');
       if (primary.status === 'CANCELLED') return { picked: primary.notes?.includes('[PUTAWAY]'), jobs };
       if (primary.holdCommand) throw new ConflictException('Đang cập nhật số lượng.');
+      const packedReady = ['PACKED', 'CONFIRMED', 'READY_FOR_DELIVERY'].includes(primary.status);
       const picked = ['PACKING','PICKED'].includes(primary.status) ||
+        (allowPackedCancel && packedReady) ||
         (primary.status === 'PICKING' && (await manager.findBy(OutboundOrderItem,{outboundOrderId:primary.id})).some(i => i.pickedQuantity > 0));
       if (returned) {
         primary.items = await manager.findBy(OutboundOrderItem, { outboundOrderId: primary.id });

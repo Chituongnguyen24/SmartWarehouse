@@ -724,7 +724,7 @@ export class OrderService {
 
   async cancelOrder(id: string, body?: { reason?: string; cancelledBy?: string }): Promise<Order> {
     const target = await this.findOne(id);
-    let cancelledBy = body?.cancelledBy === 'STAFF' ? 'STAFF' : 'CUSTOMER';
+    let cancelledBy = body?.cancelledBy && body.cancelledBy.toUpperCase() !== 'CUSTOMER' ? 'STAFF' : 'CUSTOMER';
     const previousStatus = target.status;
     await this.orderRepository.manager.transaction(async manager => {
       const order = await manager.findOne(Order, {
@@ -735,7 +735,10 @@ export class OrderService {
       const returned = [OrderStatus.FAILED_DELIVERY, OrderStatus.RETURN_TO_WAREHOUSE].includes(order.status);
       if (returned && cancelledBy !== 'STAFF')
         throw new BadRequestException('Đơn đang xử lý hàng hoàn tại kho.');
-      if (!returned && !['PENDING', 'PROCESSING', 'WAITING_TRANSFER', 'PICKING', 'PACKING'].includes(order.status))
+      const allowedStatuses = cancelledBy === 'STAFF'
+        ? ['PENDING', 'PROCESSING', 'WAITING_TRANSFER', 'PICKING', 'PACKING', 'PACKED', 'CONFIRMED', 'READY_FOR_DELIVERY']
+        : ['PENDING', 'PROCESSING', 'WAITING_TRANSFER', 'PICKING', 'PACKING'];
+      if (!returned && !allowedStatuses.includes(order.status))
         throw new BadRequestException('Đơn đã đóng gói hoặc đã bàn giao. Vui lòng liên hệ bộ phận hỗ trợ.');
       if (await manager.findOneBy(CheckoutJob,{id:order.id}))
         throw new ConflictException('Đang đồng bộ phiếu kho. Vui lòng thử lại sau.');
@@ -757,7 +760,7 @@ export class OrderService {
       const code = 'ECOMM-' + order.id.slice(0, 8).toUpperCase();
       const stop = await fetch(`http://localhost:3007/outbound-orders/${code}/stop-fulfillment`, {
         method: 'POST', headers: { 'x-warehouse-key': process.env.WAREHOUSE_INTERNAL_KEY || 'local-service', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ returned }), signal: AbortSignal.timeout(10000),
+        body: JSON.stringify({ returned, allowPackedCancel: cancelledBy === 'STAFF' }), signal: AbortSignal.timeout(10000),
       }).catch(() => null);
       if (!stop?.ok) {
         if (stop?.status === 409) {
@@ -767,7 +770,7 @@ export class OrderService {
         throw new ServiceUnavailableException('Chưa xác nhận được việc dừng xuất kho. Hãy thử lại.');
       }
       const { picked } = await stop.json();
-      const needsPutaway = picked || order.status === 'PACKING';
+      const needsPutaway = picked || ['PACKING', 'PACKED', 'CONFIRMED', 'READY_FOR_DELIVERY'].includes(order.status);
       order.restockStatus = returned ? 'RETURN_QC' : !order.reservationId ? 'REVIEW' :
         needsPutaway ? 'WAITING_PUTAWAY' : 'PENDING_RELEASE';
       order.cancelledAt = new Date();

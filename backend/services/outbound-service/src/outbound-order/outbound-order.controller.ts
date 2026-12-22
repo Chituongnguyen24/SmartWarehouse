@@ -279,10 +279,10 @@ export class OutboundOrderController {
   }
 
   @Post(':id/stop-fulfillment')
-  stop(@Param('id') id: string, @Body() body: { returned?: boolean }, @Ip() ip: string,
+  stop(@Param('id') id: string, @Body() body: { returned?: boolean; allowPackedCancel?: boolean }, @Ip() ip: string,
     @Headers('x-warehouse-key') key: string, @Headers('origin') origin?: string) {
     this.checkInternal(ip,key,origin);
-    return this.service.stopFulfillment(id, body?.returned === true);
+    return this.service.stopFulfillment(id, body?.returned === true, body?.allowPackedCancel === true);
   }
 
   @Patch(':id/payment')
