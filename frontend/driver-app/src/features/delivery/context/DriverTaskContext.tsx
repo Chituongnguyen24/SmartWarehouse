@@ -136,10 +136,13 @@ const reoptimizeTasksOrder = (
   depot: { lat: number; lng: number },
 ): DeliveryTask[] => {
   const remaining = list.filter(t => t.status === 'ASSIGNED' || t.status === 'IN_TRANSIT');
-  const finished = list.filter(t => t.status !== 'ASSIGNED' && t.status !== 'IN_TRANSIT');
+  const finished = list
+    .filter(t => t.status !== 'ASSIGNED' && t.status !== 'IN_TRANSIT')
+    .sort((a, b) => (a.sequenceOrder || 0) - (b.sequenceOrder || 0));
+  const seqOffset = finished.length;
   if (remaining.length <= 1) {
     return [
-      ...remaining.map((t, idx) => ({ ...t, sequenceOrder: idx + 1 })),
+      ...remaining.map((t, idx) => ({ ...t, sequenceOrder: seqOffset + idx + 1 })),
       ...finished,
     ];
   }
@@ -156,7 +159,7 @@ const reoptimizeTasksOrder = (
   const k = groups.length;
   if (k <= 1) {
     return [
-      ...remaining.map((t, idx) => ({ ...t, sequenceOrder: idx + 1 })),
+      ...remaining.map((t, idx) => ({ ...t, sequenceOrder: seqOffset + idx + 1 })),
       ...finished,
     ];
   }
@@ -261,7 +264,7 @@ const reoptimizeTasksOrder = (
 
   const reorderedRemaining = order.flatMap(gIdx => groups[gIdx]).map((t, idx) => ({
     ...t,
-    sequenceOrder: idx + 1,
+    sequenceOrder: seqOffset + idx + 1,
   }));
   return [...reorderedRemaining, ...finished];
 };
