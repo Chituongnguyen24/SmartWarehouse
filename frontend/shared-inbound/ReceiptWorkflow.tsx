@@ -71,6 +71,9 @@ type Slot = {
   availableKg: number;
   maxWeightKg?: number;
   currentWeightKg?: number;
+  availableVolumeLiters?: number;
+  maxVolumeLiters?: number;
+  currentVolumeLiters?: number;
 };
 type Props = {
   role?: string;
@@ -86,21 +89,62 @@ const money = (n: number) => n.toLocaleString('vi-VN') + ' ₫';
 const zoneName: Record<string, string> = { COLD: 'Kho Mát', COOL: 'Kho Mát', FROZEN: 'Kho Đông', DRY: 'Kho Khô' };
 const slotZoneLabel = (s: Slot) => zoneName[s.zone?.toUpperCase()] || (s.zoneName ? s.zoneName.split(' - ')[0] : s.zone);
 const shortSlotCode = (code: string) => code.replace(/^WH-\d+_/, '');
+const estimateUnitSpec = (productName: string, unit: string): { weightKg: number; volumeLiters: number } => {
+  const text = `${productName || ''} ${unit || ''}`.toLowerCase();
+  const u = (unit || '').toLowerCase();
+
+  if (u === 'kg') return { weightKg: 1.0, volumeLiters: 1.3 };
+  if (u === 'g' || u === 'gr') return { weightKg: 0.001, volumeLiters: 0.0015 };
+  if (u === 'l' || u === 'lít' || u === 'lit') return { weightKg: 1.0, volumeLiters: 1.1 };
+  if (u === 'ml') return { weightKg: 0.001, volumeLiters: 0.0011 };
+
+  const kgMatch = text.match(/(\d+(?:[.,]\d+)?)\s*kg/);
+  if (kgMatch) {
+    const w = parseFloat(kgMatch[1].replace(',', '.'));
+    if (Number.isFinite(w) && w > 0) return { weightKg: w, volumeLiters: +(w * 1.3).toFixed(2) };
+  }
+  const gMatch = text.match(/(\d+(?:[.,]\d+)?)\s*(?:g|gr|gram)\b/);
+  if (gMatch) {
+    const w = parseFloat(gMatch[1].replace(',', '.')) / 1000;
+    if (Number.isFinite(w) && w > 0) return { weightKg: +Math.max(0.05, w).toFixed(3), volumeLiters: +Math.max(0.15, w * 1.6).toFixed(3) };
+  }
+  const lMatch = text.match(/(\d+(?:[.,]\d+)?)\s*(?:l|lít|lit)\b/);
+  if (lMatch) {
+    const v = parseFloat(lMatch[1].replace(',', '.'));
+    if (Number.isFinite(v) && v > 0) return { weightKg: v, volumeLiters: +(v * 1.15).toFixed(2) };
+  }
+  const mlMatch = text.match(/(\d+(?:[.,]\d+)?)\s*ml\b/);
+  if (mlMatch) {
+    const v = parseFloat(mlMatch[1].replace(',', '.')) / 1000;
+    if (Number.isFinite(v) && v > 0) return { weightKg: +Math.max(0.1, v).toFixed(3), volumeLiters: +Math.max(0.15, v * 1.2).toFixed(3) };
+  }
+
+  if (u.includes('thùng') || u.includes('két')) return { weightKg: 6.0, volumeLiters: 14.0 };
+  if (u.includes('bao')) return { weightKg: 10.0, volumeLiters: 14.0 };
+  if (u.includes('lốc')) return { weightKg: 1.2, volumeLiters: 2.0 };
+  if (u.includes('túi') || u.includes('bịch')) return { weightKg: 0.8, volumeLiters: 1.2 };
+  if (u.includes('chai') || u.includes('hộp') || u.includes('vỉ') || u.includes('hũ')) return { weightKg: 0.5, volumeLiters: 0.8 };
+  if (u.includes('gói')) return { weightKg: 0.25, volumeLiters: 0.45 };
+  return { weightKg: 0.5, volumeLiters: 0.8 };
+};
+
 const slotOptionLabel = (s: Slot) => {
   const cap =
-    s.rackUsedQty != null && s.rackMaxCapacity != null
-      ? `${s.rackUsedQty}/${s.rackMaxCapacity}`
+    s.availableVolumeLiters != null
+      ? `còn ${s.availableKg} kg · ${s.availableVolumeLiters} lít`
       : `còn ${s.availableKg} kg`;
   return `${s.rackCode ? `Kệ ${s.rackCode} · ` : ''}${shortSlotCode(s.code)} · ${slotZoneLabel(s)} · ${cap}`;
 };
 const slotCapacity = (s: Slot) => {
-  if (s.rackUsedQty != null && s.rackMaxCapacity != null) {
-    const left = Math.max(0, Math.round((s.rackMaxCapacity - s.rackUsedQty) * 100) / 100);
-    return `Sức chứa kệ ${s.rackUsedQty}/${s.rackMaxCapacity} (còn ${left})`;
-  }
-  return s.maxWeightKg != null && s.currentWeightKg != null
-    ? `Ô còn ${s.availableKg}/${s.maxWeightKg} kg`
-    : `Ô còn ${s.availableKg} kg`;
+  const kgPart =
+    s.maxWeightKg != null
+      ? `Còn ${s.availableKg}/${s.maxWeightKg} kg`
+      : `Còn ${s.availableKg} kg`;
+  const volPart =
+    s.availableVolumeLiters != null && s.maxVolumeLiters != null
+      ? ` · ${s.availableVolumeLiters}/${s.maxVolumeLiters} lít`
+      : '';
+  return `${kgPart}${volPart}`;
 };
 const returnConditions: Record<string, string> = {
   INTACT: 'Đúng sản phẩm, còn nguyên niêm phong',
@@ -502,17 +546,15 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
   };
   const fits = (s: Slot, i: (typeof rows)[number]) => {
     const qty = Number(i.acceptedQuantity || 0);
-    const kg =
-      i.unit?.toLowerCase() === 'kg'
-        ? qty
-        : i.unit?.toLowerCase() === 'g'
-          ? qty / 1000
-          : 0;
+    const spec = estimateUnitSpec(i.productName || '', i.unit || '');
+    const kg = +(qty * spec.weightKg).toFixed(3);
+    const vol = +(qty * spec.volumeLiters).toFixed(3);
     const rackOk =
       s.rackUsedQty == null || s.rackMaxCapacity == null
         ? true
         : s.rackUsedQty + qty <= s.rackMaxCapacity;
-    return (!i.storageType || s.zone === i.storageType) && s.availableKg >= kg && rackOk;
+    const volOk = s.availableVolumeLiters == null || s.availableVolumeLiters >= vol;
+    return (!i.storageType || s.zone === i.storageType) && s.availableKg >= kg && volOk && rackOk;
   };
   const suggest = () => {
     const used = new Set(rows.map((i) => i.assignedSlotId).filter(Boolean));
@@ -681,6 +723,12 @@ function Steps({ order, save, inventoryUrl, scan, locate, role, twin }: Props) {
                 <>
                   {' '}
                   · Đạt <b>{good}</b>
+                  {storing && good > 0 && (() => {
+                    const spec = estimateUnitSpec(row.productName || '', row.unit || '');
+                    const needKg = +(good * spec.weightKg).toFixed(2);
+                    const needVol = +(good * spec.volumeLiters).toFixed(2);
+                    return <> · Tải trọng: <b>~{needKg} kg · ~{needVol} lít</b></>;
+                  })()}
                 </>
               )}
               {counted && delta !== 0 && (

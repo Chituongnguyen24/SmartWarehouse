@@ -514,7 +514,26 @@ export class InventoryService implements OnModuleInit {
       where: [{ warehouseCode, remainingQty: MoreThan(0) }, { warehouseCode, reservedQty: MoreThan(0) }],
       select: ['location', 'zone', 'remainingQty', 'reservedQty', 'productId'],
     });
+    const uniqueProductIds = Array.from(new Set(lots.map(l => l.productId).filter(Boolean)));
+    const productMap = new Map<string, { name: string; unit: string }>();
+    await Promise.all(
+      uniqueProductIds.map(async pid => {
+        const p = await this.productService.findOneBySku(pid, true).catch(() => null);
+        if (p) productMap.set(pid, { name: p.name || '', unit: p.unit || 'SP' });
+      }),
+    );
+
     const occupied = new Set(lots.map(l => l.location));
+    const slotUsedKg = new Map<string, number>();
+    const slotUsedVol = new Map<string, number>();
+    for (const lot of lots) {
+      const qty = Number(lot.remainingQty || 0) + Number(lot.reservedQty || 0);
+      const pInfo = productMap.get(lot.productId);
+      const spec = this.estimateUnitSpec(pInfo?.name || '', pInfo?.unit || '');
+      slotUsedKg.set(lot.location, (slotUsedKg.get(lot.location) || 0) + qty * spec.weightKg);
+      slotUsedVol.set(lot.location, (slotUsedVol.get(lot.location) || 0) + qty * spec.volumeLiters);
+    }
+
     const emptyZoneCount = new Map<string, number>();
     for (const s of slots) {
       if (s.warehouseCode === warehouseCode && s.availableKg > 0 && !occupied.has(s.code)) {
@@ -554,8 +573,13 @@ export class InventoryService implements OnModuleInit {
     }
     return slots
       .filter(s => {
-        if (s.warehouseCode !== warehouseCode || s.availableKg <= 0) return false;
+        if (s.warehouseCode !== warehouseCode) return false;
         const z = (s.zone || 'DRY').toUpperCase();
+        const maxKg = Number(s.maxWeightKg || (z === 'FROZEN' ? 300 : 500));
+        const usedKg = slotUsedKg.get(s.code) || 0;
+        const maxVol = z === 'FROZEN' ? 300 : 450;
+        const usedVol = slotUsedVol.get(s.code) || 0;
+        if (maxKg - usedKg <= 0 || maxVol - usedVol <= 0) return false;
         const hasEmptyInZone = (emptyZoneCount.get(z) || 0) > 0;
         return !occupied.has(s.code) || !hasEmptyInZone;
       })
@@ -564,15 +588,72 @@ export class InventoryService implements OnModuleInit {
         const rackMaxCapacity = s.zone === 'COLD' || s.zone === 'COOL' ? 1500 : s.zone === 'FROZEN' ? 1500 : 2000;
         const rackUsedQty = rackCode ? Math.round((rackUsed.get(rackCode) || 0) * 100) / 100 : 0;
         const z = (s.zone || 'DRY').toUpperCase();
+        const maxWeightKg = Number(s.maxWeightKg || (z === 'FROZEN' ? 300 : 500));
+        const currentWeightKg = +(slotUsedKg.get(s.code) || 0).toFixed(2);
+        const availableKg = Math.max(0, +(maxWeightKg - currentWeightKg).toFixed(2));
+        const maxVolumeLiters = z === 'FROZEN' ? 300 : 450;
+        const currentVolumeLiters = +(slotUsedVol.get(s.code) || 0).toFixed(2);
+        const availableVolumeLiters = Math.max(0, +(maxVolumeLiters - currentVolumeLiters).toFixed(2));
         const allowSharedBin = (emptyZoneCount.get(z) || 0) === 0;
-        return { ...s, rackCode, rackUsedQty, rackMaxCapacity, allowSharedBin };
+        return {
+          ...s,
+          rackCode,
+          rackUsedQty,
+          rackMaxCapacity,
+          maxWeightKg,
+          currentWeightKg,
+          availableKg,
+          maxVolumeLiters,
+          currentVolumeLiters,
+          availableVolumeLiters,
+          allowSharedBin,
+        };
       })
       .sort((a, b) => {
         const aOcc = occupied.has(a.code) ? 1 : 0;
         const bOcc = occupied.has(b.code) ? 1 : 0;
         if (aOcc !== bOcc) return aOcc - bOcc;
-        return (a.rackUsedQty ?? 0) - (b.rackUsedQty ?? 0) || a.code.localeCompare(b.code);
+        return (a.currentWeightKg ?? 0) - (b.currentWeightKg ?? 0) || a.code.localeCompare(b.code);
       });
+  }
+
+  private estimateUnitSpec(productName: string, unit: string): { weightKg: number; volumeLiters: number } {
+    const text = `${productName || ''} ${unit || ''}`.toLowerCase();
+    const u = (unit || '').toLowerCase();
+
+    if (u === 'kg') return { weightKg: 1.0, volumeLiters: 1.3 };
+    if (u === 'g' || u === 'gr') return { weightKg: 0.001, volumeLiters: 0.0015 };
+    if (u === 'l' || u === 'lít' || u === 'lit') return { weightKg: 1.0, volumeLiters: 1.1 };
+    if (u === 'ml') return { weightKg: 0.001, volumeLiters: 0.0011 };
+
+    const kgMatch = text.match(/(\d+(?:[.,]\d+)?)\s*kg/);
+    if (kgMatch) {
+      const w = parseFloat(kgMatch[1].replace(',', '.'));
+      if (Number.isFinite(w) && w > 0) return { weightKg: w, volumeLiters: +(w * 1.3).toFixed(2) };
+    }
+    const gMatch = text.match(/(\d+(?:[.,]\d+)?)\s*(?:g|gr|gram)\b/);
+    if (gMatch) {
+      const w = parseFloat(gMatch[1].replace(',', '.')) / 1000;
+      if (Number.isFinite(w) && w > 0) return { weightKg: +Math.max(0.05, w).toFixed(3), volumeLiters: +Math.max(0.15, w * 1.6).toFixed(3) };
+    }
+    const lMatch = text.match(/(\d+(?:[.,]\d+)?)\s*(?:l|lít|lit)\b/);
+    if (lMatch) {
+      const v = parseFloat(lMatch[1].replace(',', '.'));
+      if (Number.isFinite(v) && v > 0) return { weightKg: v, volumeLiters: +(v * 1.15).toFixed(2) };
+    }
+    const mlMatch = text.match(/(\d+(?:[.,]\d+)?)\s*ml\b/);
+    if (mlMatch) {
+      const v = parseFloat(mlMatch[1].replace(',', '.')) / 1000;
+      if (Number.isFinite(v) && v > 0) return { weightKg: +Math.max(0.1, v).toFixed(3), volumeLiters: +Math.max(0.15, v * 1.2).toFixed(3) };
+    }
+
+    if (u.includes('thùng') || u.includes('két')) return { weightKg: 6.0, volumeLiters: 14.0 };
+    if (u.includes('bao')) return { weightKg: 10.0, volumeLiters: 14.0 };
+    if (u.includes('lốc')) return { weightKg: 1.2, volumeLiters: 2.0 };
+    if (u.includes('túi') || u.includes('bịch')) return { weightKg: 0.8, volumeLiters: 1.2 };
+    if (u.includes('chai') || u.includes('hộp') || u.includes('vỉ') || u.includes('hũ')) return { weightKg: 0.5, volumeLiters: 0.8 };
+    if (u.includes('gói')) return { weightKg: 0.25, volumeLiters: 0.45 };
+    return { weightKg: 0.5, volumeLiters: 0.8 };
   }
 
   async postReceipt(input: InventoryReceipt, operator: string) {
@@ -616,11 +697,15 @@ export class InventoryService implements OnModuleInit {
         if (!p || p.sku !== line.sku || p.unit !== line.unit)
           throw new BadRequestException(`Kiểm tra SKU và đơn vị tính của ${line.sku}.`);
         const slot = slots.find(s => s.code === line.location);
-        const weight = /^kg$/i.test(line.unit) ? line.quantity : /^g$/i.test(line.unit) ? line.quantity / 1000 : 0;
+        const unitSpec = this.estimateUnitSpec(p.name, line.unit);
+        const weight = +(line.quantity * unitSpec.weightKg).toFixed(3);
+        const volume = +(line.quantity * unitSpec.volumeLiters).toFixed(3);
         const rackFull =
           slot?.rackUsedQty != null &&
           slot?.rackMaxCapacity != null &&
           slot.rackUsedQty + line.quantity > slot.rackMaxCapacity;
+        const volumeFull =
+          slot?.availableVolumeLiters != null && volume > slot.availableVolumeLiters;
         const isReturnReceipt = String(orderCode || '').startsWith('RET-');
         const productKeys = Array.from(new Set([p.id, p.sku].filter(Boolean)));
         const existingOriginalLot = isReturnReceipt && line.batchNumber
@@ -644,10 +729,16 @@ export class InventoryService implements OnModuleInit {
         );
 
         const slotInvalid = existingOriginalLot
-          ? (slot ? (slot.zone !== p.storageType || weight > slot.availableKg || rackFull) : false)
-          : (!slot || slot.zone !== p.storageType || weight > slot.availableKg || rackFull);
+          ? (slot ? (slot.zone !== p.storageType || weight > slot.availableKg || volumeFull || rackFull) : false)
+          : (!slot || slot.zone !== p.storageType || weight > slot.availableKg || volumeFull || rackFull);
         if (slotInvalid || (!existingOriginalLot && occupyingLots.length > 0 && occupiedByDifferentProduct && !(slot as any)?.allowSharedBin))
-          throw new BadRequestException(`Ô ${line.location} đã có hàng, sai vùng hoặc không đủ sức chứa.`);
+          throw new BadRequestException(`Ô ${line.location} đã có hàng, sai vùng hoặc vượt sức chứa khối lượng/thể tích.`);
+        if (slot) {
+          slot.availableKg = Math.max(0, +(slot.availableKg - weight).toFixed(2));
+          if (slot.availableVolumeLiters != null) {
+            slot.availableVolumeLiters = Math.max(0, +(slot.availableVolumeLiters - volume).toFixed(2));
+          }
+        }
         if (slot?.rackCode) {
           for (const s of slots) {
             if (s.rackCode === slot.rackCode && s.rackUsedQty != null) s.rackUsedQty += line.quantity;
