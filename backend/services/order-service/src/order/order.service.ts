@@ -1147,15 +1147,41 @@ export class OrderService {
       order: { createdAt: 'DESC' },
     });
 
-    const driverOrders = allOrders.filter(o => {
-      const assigned = (o.assignedDriverId || '').trim();
-      const phone = (o.assignedDriverPhone || '').replace(/\s+/g, '');
-      const targetClean = cleanDriverId.replace(/\s+/g, '');
+    // Đồng bộ thêm các đơn được gán tài xế ở outbound-service (:3007) nhưng chưa kịp cập nhật assignedDriverId ở order-service
+    const targetClean = cleanDriverId.replace(/\s+/g, '');
+    const isSameDriver = (dId?: string | null, dPhone?: string | null, dName?: string | null) => {
+      const assigned = (dId || '').trim();
+      const phone = (dPhone || '').replace(/\s+/g, '');
       return (
-        assigned.toUpperCase() === cleanDriverId.toUpperCase() ||
-        phone === targetClean ||
-        (o.assignedDriverName || '').includes(cleanDriverId)
+        (assigned && assigned.toUpperCase() === cleanDriverId.toUpperCase()) ||
+        (phone && phone === targetClean) ||
+        (dName && dName.includes(cleanDriverId))
       );
+    };
+
+    const obMatchedIds = new Set<string>();
+    try {
+      const obUrl = (process.env.OUTBOUND_SERVICE_URL || 'http://localhost:3007') + '/outbound-orders?limit=500';
+      const obRes = await fetch(obUrl, { signal: AbortSignal.timeout(4000) });
+      if (obRes.ok) {
+        const obData: any = await obRes.json();
+        const obList: any[] = Array.isArray(obData) ? obData : (obData?.items || obData?.data || []);
+        for (const ob of obList) {
+          if (!isSameDriver(ob.assignedDriverId, ob.assignedDriverPhone, ob.assignedDriverName)) continue;
+          const noteMatch = String(ob.notes || '').match(/\[(?:ORDER_)?ID:([^\]]+)\]/i);
+          if (noteMatch?.[1]) obMatchedIds.add(noteMatch[1].toLowerCase().trim());
+          const codeMatch = String(ob.orderCode || '').toUpperCase().match(/^ECOMM-([0-9A-F]{8})/);
+          if (codeMatch?.[1]) obMatchedIds.add(codeMatch[1].toLowerCase());
+        }
+      }
+    } catch {
+      // Fallback silently to order-service DB
+    }
+
+    const driverOrders = allOrders.filter(o => {
+      if (isSameDriver(o.assignedDriverId, o.assignedDriverPhone, o.assignedDriverName)) return true;
+      const oid = o.id.toLowerCase();
+      return obMatchedIds.has(oid) || obMatchedIds.has(oid.slice(0, 8));
     });
 
     const shiftOrders = driverOrders.filter(o => {
