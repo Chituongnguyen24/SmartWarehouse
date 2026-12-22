@@ -28,9 +28,6 @@ export interface ReceivingSlot {
   rackCode?: string;
   rackUsedQty?: number;
   rackMaxCapacity?: number;
-  availableKg: number;
-  maxWeightKg?: number;
-  currentWeightKg?: number;
   availableVolumeLiters?: number;
   maxVolumeLiters?: number;
   currentVolumeLiters?: number;
