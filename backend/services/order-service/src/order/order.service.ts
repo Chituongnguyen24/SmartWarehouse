@@ -1136,7 +1136,9 @@ export class OrderService {
    */
   async getDriverCodSummary(driverId: string, dateStr?: string) {
     const cleanDriverId = (driverId || '').trim();
-    const targetDate = dateStr || new Date().toISOString().slice(0, 10);
+    const toVnDateStr = (d: Date | string) =>
+      new Date(new Date(d).getTime() + 7 * 3600000).toISOString().slice(0, 10);
+    const targetDate = dateStr || toVnDateStr(new Date());
 
     const allOrders = await this.orderRepository.find({
       order: { createdAt: 'DESC' },
@@ -1154,8 +1156,8 @@ export class OrderService {
     });
 
     const shiftOrders = driverOrders.filter(o => {
-      const orderDate = new Date(o.createdAt).toISOString().slice(0, 10);
-      const updateDate = o.updatedAt ? new Date(o.updatedAt).toISOString().slice(0, 10) : '';
+      const orderDate = toVnDateStr(o.createdAt);
+      const updateDate = o.updatedAt ? toVnDateStr(o.updatedAt) : '';
       return orderDate === targetDate || updateDate === targetDate || shiftOrdersLengthFallback(driverOrders.length);
     });
 
@@ -1179,11 +1181,12 @@ export class OrderService {
       return sum + amt;
     }, 0);
 
-    const settlements = await this.codSettlementRepository.find({
+    const allSettlements = await this.codSettlementRepository.find({
       where: { driverId: cleanDriverId },
       order: { createdAt: 'DESC' },
     }).catch(() => [] as CodSettlement[]);
 
+    const settlements = allSettlements.filter((s) => s.shiftDate === targetDate);
     const totalSettled = settlements
       .filter((s) => s.status !== 'PENDING_CASHIER')
       .reduce((sum, s) => sum + Number(s.settledAmount || 0), 0);
